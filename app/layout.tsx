@@ -1,5 +1,11 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Monoton, Space_Grotesk } from "next/font/google";
+import {
+  Cormorant_Garamond,
+  Geist,
+  Geist_Mono,
+  Monoton,
+  Space_Grotesk,
+} from "next/font/google";
 import "./globals.css";
 import { Analytics } from "@vercel/analytics/next";
 
@@ -30,6 +36,13 @@ const monoton = Monoton({
   weight: "400",
 });
 
+// High-contrast editorial serif for Studio monumental backdrop
+const cormorant = Cormorant_Garamond({
+  variable: "--font-cormorant",
+  subsets: ["latin"],
+  weight: ["500"],
+});
+
 // metadata for seo and social sharing (title, description, favicon, image)
 export const metadata: Metadata = {
   title: "David Ordonez | Software Engineer & Applied AI",
@@ -54,7 +67,7 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} ${monoton.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} ${monoton.variable} ${cormorant.variable} antialiased`}
       >
         {/* render all content on page */}
         {children}

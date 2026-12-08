@@ -1,0 +1,276 @@
+/**
+ * Dedicated OffscreenCanvas Web Worker for the 90,000-particle WebGL2 engine.
+ *
+ * Keeps binary decoding, "Hi." target generation, shader compilation, GPU
+ * pre-warming, and the VSync-aligned Transform Feedback loop completely
+ * isolated from React hydration, Next.js scheduler tasks, font swaps, and
+ * main-thread GC.
+ */
+
+import {
+  FaceParticleEngine,
+  parsePointCloud,
+  type PointCloudData,
+} from "./particleEngine";
+
+export type StudioWorkerInMessage =
+  | {
+      type: "init";
+      canvas: OffscreenCanvas;
+      origin: string;
+      cssWidth: number;
+      cssHeight: number;
+      dpr: number;
+      reduceMotion: boolean;
+      maxCount: number;
+    }
+  | { type: "resize"; cssWidth: number; cssHeight: number; dpr: number }
+  | { type: "fontsReady" }
+  | { type: "pointer"; ndcX: number; ndcY: number; active: boolean }
+  | { type: "held"; held: boolean }
+  | { type: "visibility"; hidden: boolean }
+  | { type: "reduceMotion"; reduceMotion: boolean }
+  | { type: "dispose" };
+
+export type StudioWorkerOutMessage =
+  | { type: "ready" }
+  | { type: "settled" }
+  | { type: "error" };
+
+let engine: FaceParticleEngine | null = null;
+let canvasRef: OffscreenCanvas | null = null;
+let cloudData: PointCloudData | null = null;
+let rafId = 0;
+let lastTime = 0;
+let morphOriginMs: number | null = null;
+let pausedMorphSec = 0;
+let fontsReady = false;
+let engineReady = false;
+let loopStarted = false;
+let fontFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let hidden = false;
+let reduceMotion = false;
+let settledPosted = false;
+let maxCount = 90000;
+let cssWidth = 1;
+let cssHeight = 1;
+let dpr = 1;
+let disposed = false;
+
+const post = (msg: StudioWorkerOutMessage) => {
+  (self as unknown as { postMessage: (m: StudioWorkerOutMessage) => void }).postMessage(
+    msg
+  );
+};
+
+function stopLoop() {
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+  if (engine && morphOriginMs !== null) {
+    pausedMorphSec = engine.currentMorphTime;
+  }
+  lastTime = 0;
+}
+
+function tick(now: number) {
+  if (disposed || !engine) return;
+  if (hidden) {
+    stopLoop();
+    return;
+  }
+  if (morphOriginMs === null) {
+    morphOriginMs = now - pausedMorphSec * 1000;
+  }
+  const dt = lastTime === 0 ? 0.016 : (now - lastTime) * 0.001;
+  lastTime = now;
+  const wallMorphSec = (now - morphOriginMs) * 0.001;
+
+  engine.step(dt, wallMorphSec);
+
+  if (!settledPosted && engine.isMorphComplete) {
+    settledPosted = true;
+    post({ type: "settled" });
+  }
+
+  if (!reduceMotion) {
+    rafId = requestAnimationFrame(tick);
+  } else {
+    rafId = 0;
+  }
+}
+
+function startLoop() {
+  if (disposed || !engine || hidden || rafId) return;
+  lastTime = 0;
+  morphOriginMs = null;
+  rafId = requestAnimationFrame(tick);
+}
+
+/**
+ * Waits until BOTH the GPU prewarm AND main-thread font/backdrop rasterization
+ * have completed, then measures 3 clean VSync ticks to auto-detect the monitor
+ * refresh interval (60/120/144/240Hz) and prime the OffscreenCanvas swapchain
+ * before anchoring the monotonic wall-clock morph origin.
+ */
+function maybeBeginAlignedMorph() {
+  if (disposed || !engine || !engineReady || !fontsReady || loopStarted) return;
+  loopStarted = true;
+  if (fontFallbackTimer !== null) {
+    clearTimeout(fontFallbackTimer);
+    fontFallbackTimer = null;
+  }
+
+  post({ type: "ready" });
+  if (reduceMotion) {
+    engine.step(0.016);
+    if (!settledPosted && engine.isMorphComplete) {
+      settledPosted = true;
+      post({ type: "settled" });
+    }
+    return;
+  }
+
+  let warmCount = 0;
+  let prevWarm = 0;
+  const intervals: number[] = [];
+
+  const warmTick = (now: number) => {
+    if (disposed || !engine) return;
+    if (prevWarm > 0) {
+      intervals.push((now - prevWarm) * 0.001);
+    }
+    prevWarm = now;
+    warmCount++;
+
+    engine.renderStaticFrame();
+
+    if (warmCount < 4) {
+      rafId = requestAnimationFrame(warmTick);
+      return;
+    }
+
+    if (intervals.length > 0) {
+      intervals.sort((a, b) => a - b);
+      engine.initFrameInterval(intervals[Math.floor(intervals.length / 2)]);
+    }
+    lastTime = now;
+    morphOriginMs = now;
+    pausedMorphSec = 0;
+    rafId = requestAnimationFrame(tick);
+  };
+
+  rafId = requestAnimationFrame(warmTick);
+}
+
+function buildEngine() {
+  if (!canvasRef || !cloudData || disposed) return;
+  try {
+    engine?.dispose();
+    engine = new FaceParticleEngine(canvasRef, cloudData, {
+      reduceMotion,
+      maxCount,
+    });
+    engine.resize(cssWidth, cssHeight, dpr);
+    engine.prewarmGpu();
+    settledPosted = false;
+    engineReady = true;
+    loopStarted = false;
+
+    if (!fontsReady && fontFallbackTimer === null) {
+      fontFallbackTimer = setTimeout(() => {
+        fontFallbackTimer = null;
+        fontsReady = true;
+        maybeBeginAlignedMorph();
+      }, 600);
+    }
+    maybeBeginAlignedMorph();
+  } catch {
+    post({ type: "error" });
+  }
+}
+
+self.onmessage = (event: MessageEvent<StudioWorkerInMessage>) => {
+  const msg = event.data;
+  if (msg.type === "init") {
+    canvasRef = msg.canvas;
+    cssWidth = msg.cssWidth;
+    cssHeight = msg.cssHeight;
+    dpr = msg.dpr;
+    reduceMotion = msg.reduceMotion;
+    maxCount = msg.maxCount;
+    disposed = false;
+
+    canvasRef.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      stopLoop();
+      engine?.dispose();
+      engine = null;
+    });
+    canvasRef.addEventListener("webglcontextrestored", () => {
+      if (!disposed) buildEngine();
+    });
+
+    fetch(`${msg.origin}/scenes/face-particles.bin`)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.arrayBuffer();
+      })
+      .then((buf) => {
+        if (disposed) return;
+        cloudData = parsePointCloud(buf);
+        buildEngine();
+      })
+      .catch(() => {
+        if (!disposed) post({ type: "error" });
+      });
+  } else if (msg.type === "resize") {
+    cssWidth = msg.cssWidth;
+    cssHeight = msg.cssHeight;
+    dpr = msg.dpr;
+    if (engine) {
+      engine.resize(cssWidth, cssHeight, dpr);
+      if (reduceMotion) engine.step(0.016);
+    }
+  } else if (msg.type === "fontsReady") {
+    fontsReady = true;
+    maybeBeginAlignedMorph();
+  } else if (msg.type === "pointer") {
+    engine?.setPointerNdc(msg.ndcX, msg.ndcY, msg.active);
+  } else if (msg.type === "held") {
+    engine?.setPointerHeld(msg.held);
+  } else if (msg.type === "visibility") {
+    hidden = msg.hidden;
+    if (hidden) {
+      engine?.setPointerHeld(false);
+      stopLoop();
+    } else {
+      startLoop();
+    }
+  } else if (msg.type === "reduceMotion") {
+    reduceMotion = msg.reduceMotion;
+    engine?.setReduceMotion(reduceMotion);
+    if (reduceMotion) {
+      stopLoop();
+      engine?.step(0.016);
+      if (!settledPosted && engine?.isMorphComplete) {
+        settledPosted = true;
+        post({ type: "settled" });
+      }
+    } else {
+      startLoop();
+    }
+  } else if (msg.type === "dispose") {
+    disposed = true;
+    if (fontFallbackTimer !== null) {
+      clearTimeout(fontFallbackTimer);
+      fontFallbackTimer = null;
+    }
+    stopLoop();
+    engine?.dispose();
+    engine = null;
+    cloudData = null;
+    canvasRef = null;
+  }
+};

@@ -3,7 +3,7 @@
 import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Mail, Terminal, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Mail, Sparkles, Terminal, X } from "lucide-react";
 import {
   Backdrop,
   BackdropSwitch,
@@ -129,7 +129,13 @@ function getNavServerSnapshot() {
   return true;
 }
 
-function TopNav({ onSwitch }: { onSwitch: () => void }) {
+function TopNav({
+  onSwitch,
+  onOpenStudio,
+}: {
+  onSwitch: () => void;
+  onOpenStudio?: () => void;
+}) {
   const visible = useSyncExternalStore(subscribeNav, getNavSnapshot, getNavServerSnapshot);
 
   return (
@@ -142,6 +148,16 @@ function TopNav({ onSwitch }: { onSwitch: () => void }) {
       }`}
     >
       <SectionNav />
+      {onOpenStudio && (
+        <button
+          type="button"
+          onClick={onOpenStudio}
+          className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line-soft bg-ink-800/70 px-4 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-cyan hover:text-fg"
+        >
+          <Sparkles size={14} aria-hidden="true" />
+          Studio view
+        </button>
+      )}
       <button
         type="button"
         onClick={onSwitch}
@@ -154,7 +170,13 @@ function TopNav({ onSwitch }: { onSwitch: () => void }) {
   );
 }
 
-export default function MainSite({ onSwitch }: { onSwitch: () => void }) {
+export default function MainSite({
+  onSwitch,
+  onOpenStudio,
+}: {
+  onSwitch: () => void;
+  onOpenStudio?: () => void;
+}) {
   const [scene, setScene] = useState<BackdropId>(DEFAULT_BACKDROP);
   return (
     <div className="relative min-h-screen bg-ink text-fg">
@@ -167,7 +189,7 @@ export default function MainSite({ onSwitch }: { onSwitch: () => void }) {
 
       <Backdrop id={scene} />
 
-      <TopNav onSwitch={onSwitch} />
+      <TopNav onSwitch={onSwitch} onOpenStudio={onOpenStudio} />
 
       <SocialRail className="hidden lg:flex" />
 

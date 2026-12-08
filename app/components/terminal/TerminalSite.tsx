@@ -34,7 +34,13 @@ import {
  * monospace face, on a page that is almost entirely small text, the edges are
  * worth more. The rain behind it supplies the atmosphere instead.
  */
-export default function TerminalSite({ onSwitch }: { onSwitch: () => void }) {
+export default function TerminalSite({
+  onSwitch,
+  onOpenStudio,
+}: {
+  onSwitch: () => void;
+  onOpenStudio?: () => void;
+}) {
   const paneRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(SECTIONS[0].id);
 
@@ -119,7 +125,16 @@ export default function TerminalSite({ onSwitch }: { onSwitch: () => void }) {
           keeps the same control. Square and hairline rather than a pill: the
           position is what carries the consistency, the styling still belongs to
           whichever layout it is in. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-end p-4 sm:p-7">
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-end gap-2 p-4 sm:p-7">
+        {onOpenStudio && (
+          <button
+            type="button"
+            onClick={onOpenStudio}
+            className="pointer-events-auto inline-flex min-h-9 items-center border border-line-soft bg-ink-900/70 px-3.5 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
+          >
+            Studio view
+          </button>
+        )}
         <button
           type="button"
           onClick={onSwitch}

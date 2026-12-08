@@ -570,6 +570,31 @@
   white-space: nowrap;
 }
 
+/* Monochrome architectural palette for the 3rd Studio particle view */
+.theme-studio {
+  --ink-900: #050608;
+  --ink-800: #0a0c10;
+  --ink-700: #12151c;
+  --surface: rgba(10, 12, 16, 0.76);
+  --fg: #eef1f5;
+  --fg-dim: #9aa3af;
+  --fg-faint: #6a727e;
+  --line: rgba(255, 255, 255, 0.22);
+  --line-soft: rgba(255, 255, 255, 0.1);
+}
+
+.studio-chip {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--font-geist-mono), monospace;
+  font-size: 0.6875rem;
+  letter-spacing: 0.06em;
+  padding: 0.2rem 0.5rem;
+  color: rgba(238, 241, 245, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+}
+
 /* Section heading rule: the hairline runs from the title to the right edge, so
    the eye gets a hard horizontal to hang the column on. */
 .tty-rule {
