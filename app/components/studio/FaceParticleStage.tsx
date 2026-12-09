@@ -111,7 +111,9 @@ export default function FaceParticleStage({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const settledCbRef = useRef(onSettled);
-  settledCbRef.current = onSettled;
+  useEffect(() => {
+    settledCbRef.current = onSettled;
+  }, [onSettled]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -167,7 +169,12 @@ export default function FaceParticleStage({
         post({ type: "resize", cssWidth: w, cssHeight: h, dpr: d });
       };
 
+      let heroVisible = true;
+      const syncVisibility = () =>
+        post({ type: "visibility", hidden: document.hidden || !heroVisible });
+
       const sendPointer = (e: PointerEvent) => {
+        if (!heroVisible) return;
         const rect = canvas.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
         const u = (e.clientX - rect.left) / rect.width;
@@ -177,9 +184,18 @@ export default function FaceParticleStage({
       };
 
       const onPointerDown = (e: PointerEvent) => {
-        if (e.button !== 0) return;
+        if (!heroVisible || e.button !== 0) return;
         const target = e.target as HTMLElement | null;
         if (target?.closest("a, button")) return;
+        const rect = canvas.getBoundingClientRect();
+        if (
+          e.clientX < rect.left ||
+          e.clientX > rect.right ||
+          e.clientY < rect.top ||
+          e.clientY > rect.bottom
+        ) {
+          return;
+        }
         sendPointer(e);
         post({ type: "held", held: true });
       };
@@ -187,8 +203,7 @@ export default function FaceParticleStage({
       const onPointerUp = () => post({ type: "held", held: false });
       const onPointerLeave = () =>
         post({ type: "pointer", ndcX: 0, ndcY: 0, active: false });
-      const onVisibility = () =>
-        post({ type: "visibility", hidden: document.hidden });
+      const onVisibility = () => syncVisibility();
       const onMotionChange = (e: MediaQueryListEvent) =>
         post({ type: "reduceMotion", reduceMotion: e.matches });
 
@@ -196,6 +211,18 @@ export default function FaceParticleStage({
 
       const observer = new ResizeObserver(sendResize);
       observer.observe(canvas);
+      const visibilityObserver = new IntersectionObserver(
+        (entries) => {
+          heroVisible = Boolean(entries[0]?.isIntersecting);
+          if (!heroVisible) {
+            post({ type: "held", held: false });
+            post({ type: "pointer", ndcX: 0, ndcY: 0, active: false });
+          }
+          syncVisibility();
+        },
+        { threshold: 0 }
+      );
+      visibilityObserver.observe(canvas);
       window.addEventListener("pointermove", sendPointer, { passive: true });
       window.addEventListener("pointerdown", onPointerDown, { passive: true });
       window.addEventListener("pointerup", onPointerUp, { passive: true });
@@ -209,6 +236,7 @@ export default function FaceParticleStage({
         fontsCancelled = true;
         bridge.onMessage = null;
         observer.disconnect();
+        visibilityObserver.disconnect();
         window.removeEventListener("pointermove", sendPointer);
         window.removeEventListener("pointerdown", onPointerDown);
         window.removeEventListener("pointerup", onPointerUp);
@@ -383,7 +411,7 @@ export default function FaceParticleStage({
     <canvas
       ref={canvasRef}
       aria-label="Interactive 90,000-particle portrait"
-      className="fixed inset-0 z-10 block h-full w-full select-none bg-transparent"
+      className="absolute inset-0 z-10 block h-full w-full select-none bg-transparent"
     />
   );
 }

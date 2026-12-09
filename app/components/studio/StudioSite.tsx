@@ -3,6 +3,7 @@
 import { useCallback, useState } from "react";
 import DavidBackdrop from "./DavidBackdrop";
 import FaceParticleStage from "./FaceParticleStage";
+import StudioSections from "./StudioSections";
 
 export default function StudioSite({
   onToSynthwave,
@@ -15,11 +16,9 @@ export default function StudioSite({
   const handleSettled = useCallback(() => setSettled(true), []);
 
   return (
-    <div className="relative h-dvh w-full overflow-hidden bg-[#050608]">
-      <DavidBackdrop revealed={settled} />
-      <FaceParticleStage onSettled={handleSettled} />
-
-      <div className="pointer-events-none fixed inset-x-0 top-0 z-20 flex justify-end gap-2 p-4 sm:p-6">
+    <div className="relative min-h-screen w-full bg-[#050608] text-white">
+      {/* Top-right view switchers */}
+      <div className="pointer-events-none fixed inset-x-0 top-0 z-40 flex justify-end gap-2 p-4 sm:p-6">
         <button
           type="button"
           onClick={onToSynthwave}
@@ -35,6 +34,15 @@ export default function StudioSite({
           Terminal view
         </button>
       </div>
+
+      {/* Full-viewport 90k-particle portrait hero */}
+      <section className="relative h-dvh w-full overflow-hidden bg-[#050608]">
+        <DavidBackdrop revealed={settled} />
+        <FaceParticleStage onSettled={handleSettled} />
+      </section>
+
+      {/* Integrated Selected Works (3D cylinder) + Recognition (2D physics vault) + Footer */}
+      <StudioSections />
     </div>
   );
 }

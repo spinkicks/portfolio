@@ -43,8 +43,12 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     };
 
     const onMove = (e: PointerEvent) => {
-      const x = (e.clientX / Math.max(window.innerWidth, 1)) * 100;
-      const y = (e.clientY / Math.max(window.innerHeight, 1)) * 100;
+      const el = layerRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom < 0 || rect.top > window.innerHeight) return;
+      const x = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
+      const y = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100;
       schedule(x, y, 1.0);
     };
     const onLeave = () => schedule(54, 42, 0.55);
@@ -74,7 +78,7 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     <div
       ref={layerRef}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 flex select-none items-center justify-center overflow-hidden"
+      className="pointer-events-none absolute inset-0 z-0 flex select-none items-center justify-center overflow-hidden"
       style={{
         // 0.0001 quantizes to 0/255 alpha (completely invisible) while keeping
         // the GPU compositor layer pre-rasterized before "Hi." starts so the
