@@ -1,0 +1,319 @@
+"use client";
+
+import Image from "next/image";
+import React, { useEffect, useRef } from "react";
+
+const HEADLINE_WORDS = [
+  "Real",
+  "Code.",
+  "Real",
+  "Craft.",
+  "Real",
+  "Impact.",
+] as const;
+
+const EDITORIAL_CARDS = [
+  {
+    src: "/editorial/mepose1-film.jpg",
+    alt: "David Ordonez photographed in monochrome under an overhead spotlight with rising smoke",
+    objectPosition: "object-[50%_46%]",
+  },
+  {
+    src: "/editorial/mepose2-film.jpg",
+    alt: "David Ordonez seated in warm tungsten light holding a cut-crystal glass",
+    objectPosition: "object-[50%_42%]",
+  },
+  {
+    src: "/editorial/mepose3-film.jpg",
+    alt: "David Ordonez sitting on a snow-dusted park bench in a black wool overcoat",
+    objectPosition: "object-[50%_40%]",
+  },
+] as const;
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function smootherstep(t: number): number {
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
+function easeInOutSine(t: number): number {
+  return -(Math.cos(Math.PI * t) - 1) / 2;
+}
+
+export default function ConwestEditorialSection() {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const headlineRef = useRef<HTMLHeadingElement | null>(null);
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const cardRefs = useRef<(HTMLElement | null)[]>([]);
+
+  useEffect(() => {
+    const sectionEl = sectionRef.current;
+    const rowEl = rowRef.current;
+    if (!sectionEl || !rowEl) return;
+
+    const metrics = {
+      sectionTop: 0,
+      sectionH: 1,
+      vh: 1,
+    };
+
+    const reducedMotionQuery = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    );
+    let prefersReducedMotion = reducedMotionQuery.matches;
+    let isNearViewport = false;
+    let rafId: number | null = null;
+    let lastScrollY = Number.NaN;
+
+    const measureMetrics = () => {
+      const rect = sectionEl.getBoundingClientRect();
+      metrics.sectionTop = rect.top + window.scrollY;
+      metrics.sectionH = Math.max(rect.height, 1);
+      metrics.vh = Math.max(window.innerHeight, 1);
+      lastScrollY = Number.NaN;
+    };
+
+    const applyReducedMotionState = () => {
+      const headlineEl = headlineRef.current;
+
+      if (headlineEl) {
+        headlineEl.style.opacity = "0";
+      }
+      for (let i = 0; i < HEADLINE_WORDS.length; i++) {
+        const wordEl = wordRefs.current[i];
+        if (wordEl) {
+          wordEl.style.opacity = "0";
+          wordEl.style.transform = "translate3d(0, 0px, 0)";
+        }
+      }
+      rowEl.style.transform = "translate3d(-50%, -50%, 0)";
+      for (let dn = 0; dn < EDITORIAL_CARDS.length; dn++) {
+        const cardEl = cardRefs.current[dn];
+        if (cardEl) {
+          cardEl.style.opacity = "1";
+          cardEl.style.transform = "translate3d(0, 0px, 0) scale(1)";
+        }
+      }
+    };
+
+    const renderFrame = (force = false) => {
+      rafId = null;
+
+      if (prefersReducedMotion) {
+        applyReducedMotionState();
+        return;
+      }
+
+      const scrollY = window.scrollY;
+      if (!force && scrollY === lastScrollY) return;
+      lastScrollY = scrollY;
+
+      const { sectionTop, sectionH, vh } = metrics;
+      const scrolledPastTop = scrollY - sectionTop;
+
+      // Start smoothly right as the section enters the viewport (zero blank white top wait)
+      const entryLead = vh * 0.45;
+      const maxStickyScroll = Math.max(sectionH - vh, 1);
+      const contentEnd = Math.max(
+        1,
+        maxStickyScroll - Math.min(vh * 0.25, maxStickyScroll * 0.1)
+      );
+      const G = clamp(
+        (scrolledPastTop + entryLead) / (contentEnd + entryLead),
+        0,
+        1
+      );
+
+      // Background editorial headline: 6 staggered words + unified fade-out
+      const z = 0.045;
+      const k = 0.14;
+      let maxWordOpacity = 0;
+      for (let i = 0; i < HEADLINE_WORDS.length; i++) {
+        const wordEl = wordRefs.current[i];
+        const pn = smootherstep(clamp((G - i * z) / k, 0, 1));
+        if (pn > maxWordOpacity) maxWordOpacity = pn;
+        if (wordEl) {
+          wordEl.style.opacity = pn.toFixed(4);
+          wordEl.style.transform = `translate3d(0, ${lerp(34, 0, pn).toFixed(2)}px, 0)`;
+        }
+      }
+
+      const N = smootherstep(clamp((G - 0.84) / 0.1, 0, 1));
+      const headlineEl = headlineRef.current;
+      if (headlineEl) {
+        headlineEl.style.opacity = (maxWordOpacity * (1 - N)).toFixed(4);
+      }
+
+      // Per-card staggered rise, opacity, and subtle scale-in (cinematic, unhurried pace)
+      for (let dn = 0; dn < EDITORIAL_CARDS.length; dn++) {
+        const cardEl = cardRefs.current[dn];
+        if (!cardEl) continue;
+        const pn = easeInOutSine(
+          clamp((G - (0.16 + dn * 0.08)) / 0.56, 0, 1)
+        );
+        const startY = vh * (1.02 + dn * 0.075);
+        const cardY = lerp(startY, 0, pn);
+        const cardOpacity = smootherstep(clamp(pn * 1.12, 0, 1));
+        const cardScale = lerp(0.982, 1, pn);
+
+        cardEl.style.opacity = cardOpacity.toFixed(4);
+        cardEl.style.transform = `translate3d(0, ${cardY.toFixed(2)}px, 0) scale(${cardScale.toFixed(5)})`;
+      }
+
+      // Subtle whole-row vertical settle (no post-lock empty lift screen)
+      const S = easeInOutSine(clamp((G - 0.18) / 0.65, 0, 1));
+      const rowY = (G * 2 - 1) * -14 * (1 - S);
+      rowEl.style.transform = `translate3d(-50%, calc(-50% + ${rowY.toFixed(2)}px), 0)`;
+    };
+
+    const scheduleRender = (force = false) => {
+      if (force) lastScrollY = Number.NaN;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => renderFrame(force));
+    };
+
+    const onScroll = () => {
+      if (!isNearViewport || prefersReducedMotion) return;
+      scheduleRender(false);
+    };
+
+    const onResize = () => {
+      measureMetrics();
+      scheduleRender(true);
+    };
+
+    const onReducedMotionChange = (event: MediaQueryListEvent) => {
+      prefersReducedMotion = event.matches;
+      measureMetrics();
+      scheduleRender(true);
+    };
+
+    const resizeObserver = new ResizeObserver(() => {
+      measureMetrics();
+      if (isNearViewport || prefersReducedMotion) {
+        scheduleRender(true);
+      }
+    });
+    resizeObserver.observe(sectionEl);
+    resizeObserver.observe(rowEl);
+
+    const intersectionObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        const wasNear = isNearViewport;
+        isNearViewport = entry.isIntersecting;
+        if (isNearViewport) {
+          measureMetrics();
+          scheduleRender(true);
+        } else if (wasNear) {
+          // Commit the final clamped boundary frame when leaving viewport
+          scheduleRender(true);
+        }
+      },
+      { rootMargin: "200px 0px" }
+    );
+    intersectionObserver.observe(sectionEl);
+
+    measureMetrics();
+    renderFrame(true);
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    window.addEventListener("orientationchange", onResize, { passive: true });
+    reducedMotionQuery.addEventListener("change", onReducedMotionChange);
+
+    return () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("orientationchange", onResize);
+      reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
+      resizeObserver.disconnect();
+      intersectionObserver.disconnect();
+    };
+  }, []);
+
+  return (
+    <section
+      ref={sectionRef}
+      aria-label="Editorial photography and engineering ethos"
+      className="pointer-events-auto relative min-h-[380vh] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[460vh]"
+    >
+      <div className="sticky top-0 grid h-dvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]">
+        {/* Background Editorial Headline (z-1) */}
+        <h2
+          ref={headlineRef}
+          className="pointer-events-none absolute top-1/2 left-1/2 z-[1] flex w-[min(calc(100vw-48px),12em)] flex-wrap justify-center gap-x-[0.2em] gap-y-[0.03em] text-center font-medium text-[#1D1D1D] will-change-[opacity]"
+          style={{
+            fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
+            fontSize: "clamp(3.2rem, 7.6vw, 9.2rem)",
+            fontWeight: 500,
+            lineHeight: 0.92,
+            letterSpacing: "-0.035em",
+            transform: "translate3d(-50%, -50%, 0)",
+            opacity: 0,
+          }}
+        >
+          {HEADLINE_WORDS.map((word, index) => (
+            <span
+              key={`${word}-${index}`}
+              ref={(el) => {
+                wordRefs.current[index] = el;
+              }}
+              className="inline-block will-change-[transform,opacity]"
+              style={{
+                opacity: 0,
+                transform: "translate3d(0, 34px, 0)",
+              }}
+            >
+              {word}
+            </span>
+          ))}
+        </h2>
+
+        {/* 3-Card Staggered Media Row (z-2) */}
+        <div
+          ref={rowRef}
+          className="absolute top-[50svh] left-1/2 z-[2] grid w-[min(calc(100vw-clamp(36px,4vw,76px)),1560px)] grid-cols-3 gap-[clamp(12px,1.2vw,18px)] will-change-transform"
+          style={{
+            transform: "translate3d(-50%, -50%, 0)",
+          }}
+        >
+          {EDITORIAL_CARDS.map((card, dn) => (
+            <figure
+              key={card.src}
+              ref={(el) => {
+                cardRefs.current[dn] = el;
+              }}
+              className="relative m-0 aspect-[2/3] overflow-hidden rounded-[8px] bg-[#E5E3DC] will-change-[transform,opacity]"
+              style={{
+                opacity: 0,
+                transform: "translate3d(0, 100vh, 0) scale(0.982)",
+              }}
+            >
+              <Image
+                src={card.src}
+                alt={card.alt}
+                fill
+                quality={90}
+                sizes="(max-width: 720px) 32vw, (max-width: 1640px) 32vw, 510px"
+                className={`h-full w-full scale-[1.035] object-cover ${card.objectPosition}`}
+                draggable={false}
+              />
+            </figure>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}

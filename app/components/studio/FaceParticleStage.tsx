@@ -106,8 +106,10 @@ function getOrCreateWorkerBridge(
 
 export default function FaceParticleStage({
   onSettled,
+  visibilityTargetRef,
 }: {
   onSettled?: () => void;
+  visibilityTargetRef?: React.RefObject<HTMLElement | null>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const settledCbRef = useRef(onSettled);
@@ -155,7 +157,17 @@ export default function FaceParticleStage({
         }
       }
 
+      let cachedLeft = 0;
+      let cachedTop = 0;
+      let cachedW = canvas.clientWidth || window.innerWidth;
+      let cachedH = canvas.clientHeight || window.innerHeight;
+
       const sendResize = () => {
+        const rect = canvas.getBoundingClientRect();
+        cachedLeft = rect.left;
+        cachedTop = rect.top;
+        cachedW = rect.width || window.innerWidth;
+        cachedH = rect.height || window.innerHeight;
         const w = canvas.clientWidth;
         const h = canvas.clientHeight;
         const d = window.devicePixelRatio || 1;
@@ -174,11 +186,9 @@ export default function FaceParticleStage({
         post({ type: "visibility", hidden: document.hidden || !heroVisible });
 
       const sendPointer = (e: PointerEvent) => {
-        if (!heroVisible) return;
-        const rect = canvas.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-        const u = (e.clientX - rect.left) / rect.width;
-        const v = (e.clientY - rect.top) / rect.height;
+        if (!heroVisible || cachedW <= 0 || cachedH <= 0) return;
+        const u = (e.clientX - cachedLeft) / cachedW;
+        const v = (e.clientY - cachedTop) / cachedH;
         const inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
         post({ type: "pointer", ndcX: u * 2 - 1, ndcY: 1 - v * 2, active: inside });
       };
@@ -187,12 +197,11 @@ export default function FaceParticleStage({
         if (!heroVisible || e.button !== 0) return;
         const target = e.target as HTMLElement | null;
         if (target?.closest("a, button")) return;
-        const rect = canvas.getBoundingClientRect();
         if (
-          e.clientX < rect.left ||
-          e.clientX > rect.right ||
-          e.clientY < rect.top ||
-          e.clientY > rect.bottom
+          e.clientX < cachedLeft ||
+          e.clientX > cachedLeft + cachedW ||
+          e.clientY < cachedTop ||
+          e.clientY > cachedTop + cachedH
         ) {
           return;
         }
@@ -222,7 +231,7 @@ export default function FaceParticleStage({
         },
         { threshold: 0 }
       );
-      visibilityObserver.observe(canvas);
+      visibilityObserver.observe(visibilityTargetRef?.current ?? canvas);
       window.addEventListener("pointermove", sendPointer, { passive: true });
       window.addEventListener("pointerdown", onPointerDown, { passive: true });
       window.addEventListener("pointerup", onPointerUp, { passive: true });
@@ -405,7 +414,7 @@ export default function FaceParticleStage({
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
       engine?.dispose();
     };
-  }, []);
+  }, [visibilityTargetRef]);
 
   return (
     <canvas

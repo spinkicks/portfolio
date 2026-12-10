@@ -43,12 +43,12 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     };
 
     const onMove = (e: PointerEvent) => {
-      const el = layerRef.current;
-      if (!el) return;
-      const rect = el.getBoundingClientRect();
-      if (rect.bottom < 0 || rect.top > window.innerHeight) return;
-      const x = ((e.clientX - rect.left) / Math.max(rect.width, 1)) * 100;
-      const y = ((e.clientY - rect.top) / Math.max(rect.height, 1)) * 100;
+      // Hero is covered once scrolled past the tilted sheet entry — zero work when hidden
+      const vh = Math.max(window.innerHeight, 1);
+      if (window.scrollY > vh * 0.85) return;
+      const vw = Math.max(window.innerWidth, 1);
+      const x = (e.clientX / vw) * 100;
+      const y = (e.clientY / vh) * 100;
       schedule(x, y, 1.0);
     };
     const onLeave = () => schedule(54, 42, 0.55);
@@ -78,7 +78,7 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     <div
       ref={layerRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 z-0 flex select-none items-center justify-center overflow-hidden"
+      className="pointer-events-none absolute inset-0 z-[2] flex select-none items-center justify-center overflow-hidden"
       style={{
         // 0.0001 quantizes to 0/255 alpha (completely invisible) while keeping
         // the GPU compositor layer pre-rasterized before "Hi." starts so the
@@ -90,22 +90,22 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
         contain: "strict",
       }}
     >
-      {/* Subtle warm-alabaster studio ambient wash */}
+      {/* Subtle warm-paper gallery ambient wash */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(50% 56% at var(--lx, 54%) var(--ly, 42%), rgba(246,242,234,0.065) 0%, rgba(180,174,164,0.02) 44%, transparent 76%)",
+            "radial-gradient(50% 56% at var(--lx, 54%) var(--ly, 42%), rgba(226,221,212,0.16) 0%, rgba(235,231,224,0.06) 44%, transparent 76%)",
         }}
       />
 
-      {/* Base monumental letterforms */}
+      {/* Base monumental letterforms in architectural dark-graphite ink */}
       <span
         className="whitespace-nowrap text-center text-transparent"
         style={{
           ...typeStyle,
           backgroundImage:
-            "linear-gradient(180deg, rgba(250,248,243,0.44) 0%, rgba(226,222,213,0.26) 48%, rgba(145,140,132,0.08) 100%)",
+            "linear-gradient(180deg, rgba(14,17,23,0.30) 0%, rgba(24,28,36,0.20) 50%, rgba(14,17,23,0.12) 100%)",
           WebkitBackgroundClip: "text",
           backgroundClip: "text",
         }}
@@ -113,13 +113,13 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
         DAVID
       </span>
 
-      {/* Live cursor-tracked warm ivory specular gleam clipped strictly to the glyphs */}
+      {/* Live cursor-tracked graphite specular darkening clipped strictly to the glyphs */}
       <span
         className="absolute whitespace-nowrap text-center text-transparent"
         style={{
           ...typeStyle,
           backgroundImage:
-            "radial-gradient(34vw 38vh at var(--lx, 54%) var(--ly, 42%), rgba(255,253,248,0.54) 0%, rgba(245,241,233,0.18) 44%, transparent 74%)",
+            "radial-gradient(34vw 38vh at var(--lx, 54%) var(--ly, 42%), rgba(10,12,18,0.34) 0%, rgba(20,24,32,0.14) 44%, transparent 74%)",
           WebkitBackgroundClip: "text",
           backgroundClip: "text",
           opacity: "var(--la, 0.55)",

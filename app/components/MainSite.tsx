@@ -152,19 +152,23 @@ function TopNav({
         <button
           type="button"
           onClick={onOpenStudio}
-          className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line-soft bg-ink-800/70 px-4 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-cyan hover:text-fg"
+          aria-label="Switch to v3 (Studio)"
+          title="Switch to v3 (Studio)"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line-soft bg-ink-800/70 px-3.5 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-cyan hover:text-fg"
         >
           <Sparkles size={14} aria-hidden="true" />
-          Studio view
+          v3
         </button>
       )}
       <button
         type="button"
         onClick={onSwitch}
-        className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line-soft bg-ink-800/70 px-4 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-magenta hover:text-fg"
+        aria-label="Switch to v1 (Terminal)"
+        title="Switch to v1 (Terminal)"
+        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line-soft bg-ink-800/70 px-3.5 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-magenta hover:text-fg"
       >
         <Terminal size={14} aria-hidden="true" />
-        Terminal view
+        v1
       </button>
     </header>
   );

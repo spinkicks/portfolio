@@ -1,0 +1,486 @@
+/// <reference lib="webworker" />
+
+import * as THREE from "three";
+import {
+  createVitrineChassis,
+  type VitrineChassisHandle,
+} from "./monolithScene/vitrineChassis";
+import {
+  populateBotanicalDioramas,
+  type DioramasHandle,
+} from "./monolithScene/botanicalDioramas";
+
+export type MonolithWorkerIn =
+  | {
+      type: "init";
+      canvas: OffscreenCanvas;
+      width: number;
+      height: number;
+      dpr: number;
+    }
+  | {
+      type: "textures";
+      bitmaps: ImageBitmap[];
+    }
+  | {
+      type: "cloudTextures";
+      bitmaps: ImageBitmap[];
+    }
+  | {
+      type: "resize";
+      width: number;
+      height: number;
+      dpr: number;
+    }
+  | {
+      type: "scroll";
+      targetAngleY: number;
+    }
+  | {
+      type: "pointer";
+      nx: number;
+      ny: number;
+    }
+  | {
+      type: "drag";
+      dragging: boolean;
+      deltaX?: number;
+    }
+  | {
+      type: "visibility";
+      inView: boolean;
+    }
+  | {
+      type: "dispose";
+    };
+
+/**
+ * Instant (<0.2ms) luminous museum daylight + crisp studio skylight reflection map
+ * for the sunlit botanical dioramas inside the optical crystal vitrine.
+ */
+function createGalleryDaylightEnvMap(): THREE.DataTexture {
+  const w = 64;
+  const h = 32;
+  const data = new Uint8Array(w * h * 4);
+
+  for (let y = 0; y < h; y++) {
+    const v = y / (h - 1);
+    for (let x = 0; x < w; x++) {
+      const u = x / (w - 1);
+
+      let r = 98 + v * 92;
+      let g = 96 + v * 92;
+      let b = 94 + v * 94;
+
+      const topStrip = Math.max(0, 1 - Math.abs(v - 0.88) / 0.16);
+      const topVal = Math.pow(topStrip, 1.5) * 125;
+      r += topVal;
+      g += topVal;
+      b += topVal;
+
+      const dxL = Math.min(Math.abs(u - 0.22), 1 - Math.abs(u - 0.22));
+      const dyL = Math.abs(v - 0.62);
+      const leftBox = Math.max(0, 1 - Math.hypot(dxL / 0.18, dyL / 0.28));
+      const leftVal = Math.pow(leftBox, 1.4) * 155;
+      r += leftVal;
+      g += leftVal * 0.94;
+      b += leftVal * 0.84;
+
+      const dxR = Math.min(Math.abs(u - 0.78), 1 - Math.abs(u - 0.78));
+      const dyR = Math.abs(v - 0.56);
+      const rightBox = Math.max(0, 1 - Math.hypot(dxR / 0.14, dyR / 0.28));
+      const rightVal = Math.pow(rightBox, 1.6) * 84;
+      r += rightVal * 0.86;
+      g += rightVal * 0.95;
+      b += rightVal;
+
+      const horizonDark = Math.max(0, 1 - Math.abs(v - 0.34) / 0.18);
+      const darkCut = Math.pow(horizonDark, 1.5) * 76;
+      r -= darkCut;
+      g -= darkCut * 1.02;
+      b -= darkCut * 1.06;
+
+      const idx = (y * w + x) * 4;
+      data[idx] = Math.max(0, Math.min(255, Math.round(r)));
+      data[idx + 1] = Math.max(0, Math.min(255, Math.round(g)));
+      data[idx + 2] = Math.max(0, Math.min(255, Math.round(b)));
+      data[idx + 3] = 255;
+    }
+  }
+
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createTerrariumShadowTexture(): THREE.DataTexture {
+  const size = 128;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const dx = (x + 0.5) / size - 0.5;
+      const dy = (y + 0.5) / size - 0.5;
+      const d = Math.hypot(dx, dy) * 2;
+      let a = 0;
+      if (d < 1) {
+        const t = 1 - d;
+        a = Math.pow(t, 2.4) * 0.26;
+      }
+      const idx = (y * size + x) * 4;
+      data[idx] = 8;
+      data[idx + 1] = 18;
+      data[idx + 2] = 24;
+      data[idx + 3] = Math.round(a * 255);
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+let renderer: THREE.WebGLRenderer | null = null;
+let scene: THREE.Scene | null = null;
+let camera: THREE.PerspectiveCamera | null = null;
+let monolithGroup: THREE.Group | null = null;
+
+let chassis: VitrineChassisHandle | null = null;
+let dioramas: DioramasHandle | null = null;
+let shadowMesh: THREE.Mesh | null = null;
+
+let keyLight: THREE.DirectionalLight | null = null;
+let galleryEnvTex: THREE.DataTexture | null = null;
+let shadowTex: THREE.DataTexture | null = null;
+let shadowGeo: THREE.BufferGeometry | null = null;
+let shadowMat: THREE.MeshBasicMaterial | null = null;
+const textTextures: THREE.Texture[] = [];
+const cloudTextures: THREE.Texture[] = [];
+
+let canvasW = 760;
+let rafId = 0;
+let disposed = false;
+let inView = false;
+let targetAngleY = -0.28;
+let currentAngleY = -0.28;
+let dragOffsetY = 0;
+let dragVelY = 0;
+let dragging = false;
+let pointerX = 0;
+let pointerY = 0;
+let smoothPtrX = 0;
+let smoothPtrY = 0;
+let prevTime = 0;
+
+function renderOnce() {
+  if (!renderer || !scene || !camera) return;
+  renderer.render(scene, camera);
+}
+
+function updateCameraDistance() {
+  if (!camera) return;
+  camera.position.set(0, 0.04, canvasW < 520 ? 9.4 : 8.15);
+  camera.updateProjectionMatrix();
+}
+
+function tick(now: number) {
+  if (
+    disposed ||
+    !inView ||
+    !renderer ||
+    !scene ||
+    !camera ||
+    !monolithGroup ||
+    !keyLight
+  ) {
+    rafId = 0;
+    return;
+  }
+  rafId = self.requestAnimationFrame(tick);
+
+  const dt = Math.max(0.001, Math.min((now - prevTime) * 0.001, 0.05));
+  prevTime = now;
+
+  if (!dragging) {
+    dragOffsetY += dragVelY;
+    dragVelY *= Math.exp(-dt * 6.5);
+    dragOffsetY *= Math.exp(-dt * 2.2);
+  }
+
+  const desiredY = targetAngleY + dragOffsetY;
+  const follow = 1 - Math.exp(-dt * 9.0);
+  const prevY = currentAngleY;
+  currentAngleY += (desiredY - currentAngleY) * follow;
+  const spinVel = (currentAngleY - prevY) / Math.max(dt, 0.008);
+
+  const ptrFollow = 1 - Math.exp(-dt * 6.5);
+  smoothPtrX += (pointerX - smoothPtrX) * ptrFollow;
+  smoothPtrY += (pointerY - smoothPtrY) * ptrFollow;
+
+  const tSec = now * 0.001;
+  const viewAngleY = currentAngleY + smoothPtrX * 0.14;
+  monolithGroup.rotation.y = viewAngleY;
+  monolithGroup.rotation.x =
+    0.035 +
+    smoothPtrY * 0.085 +
+    Math.max(-0.08, Math.min(0.08, spinVel * 0.01));
+  monolithGroup.rotation.z =
+    Math.max(-0.05, Math.min(0.05, -spinVel * 0.007)) - smoothPtrX * 0.022;
+
+  const bob = Math.sin(tSec * 1.35) * 0.045;
+  monolithGroup.position.y = bob;
+  if (shadowMesh) {
+    shadowMesh.rotation.z = -viewAngleY;
+    const shadowScale = 1 - bob * 0.5;
+    shadowMesh.scale.set(shadowScale, shadowScale, 1);
+  }
+
+  keyLight.position.set(
+    -4.0 + smoothPtrX * 2.2,
+    5.4 - smoothPtrY * 1.4,
+    6.4
+  );
+
+  chassis?.update(tSec, viewAngleY);
+  dioramas?.update(tSec, dt);
+
+  renderer.render(scene, camera);
+}
+
+function startLoop() {
+  if (!rafId && !disposed && inView && renderer) {
+    prevTime = performance.now();
+    rafId = self.requestAnimationFrame(tick);
+  }
+}
+
+function stopLoop() {
+  if (rafId) {
+    self.cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+}
+
+function initScene(
+  canvas: OffscreenCanvas,
+  width: number,
+  height: number,
+  dpr: number
+) {
+  canvasW = Math.max(1, width);
+  renderer = new THREE.WebGLRenderer({
+    canvas: canvas as unknown as HTMLCanvasElement,
+    alpha: true,
+    antialias: true,
+    powerPreference: "high-performance",
+  });
+  renderer.setPixelRatio(Math.min(dpr || 1, 1.5));
+  renderer.setSize(canvasW, Math.max(1, height), false);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  scene = new THREE.Scene();
+
+  galleryEnvTex = createGalleryDaylightEnvMap();
+  scene.environment = galleryEnvTex;
+  scene.environmentIntensity = 1.1;
+
+  camera = new THREE.PerspectiveCamera(
+    33,
+    canvasW / Math.max(1, height),
+    0.1,
+    40
+  );
+  updateCameraDistance();
+
+  const ambientLight = new THREE.HemisphereLight(0xfffaf0, 0x48523e, 0.88);
+  scene.add(ambientLight);
+
+  keyLight = new THREE.DirectionalLight(0xfff0d0, 2.75);
+  keyLight.position.set(-4.2, 5.4, 6.2);
+  scene.add(keyLight);
+
+  const rimLight = new THREE.DirectionalLight(0xd6ebff, 1.12);
+  rimLight.position.set(5.4, 2.6, -3.2);
+  scene.add(rimLight);
+
+  const frontFill = new THREE.DirectionalLight(0xfff5e2, 0.52);
+  frontFill.position.set(1.2, 0.8, 5.4);
+  scene.add(frontFill);
+
+  monolithGroup = new THREE.Group();
+  monolithGroup.rotation.y = currentAngleY;
+  monolithGroup.rotation.x = 0.035;
+  scene.add(monolithGroup);
+
+  chassis = createVitrineChassis();
+  monolithGroup.add(chassis.group);
+  dioramas = populateBotanicalDioramas(chassis.alcoveRoots);
+  chassis.update(0, currentAngleY);
+
+  shadowTex = createTerrariumShadowTexture();
+  shadowGeo = new THREE.PlaneGeometry(3.9, 3.9);
+  shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.85,
+  });
+  shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+  shadowMesh.rotation.x = -Math.PI * 0.5;
+  shadowMesh.position.set(0, -2.04, 0);
+  scene.add(shadowMesh);
+
+  renderer.compile(scene, camera);
+  renderOnce();
+}
+
+function applyTextOverlays(bitmaps: ImageBitmap[]) {
+  const mats = chassis?.textMaterials;
+  if (!renderer || !mats || disposed) {
+    for (const b of bitmaps) b.close();
+    return;
+  }
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+
+  for (const t of textTextures) t.dispose();
+  textTextures.length = 0;
+
+  for (const t of cloudTextures) t.dispose();
+  cloudTextures.length = 0;
+
+  bitmaps.forEach((bmp, idx) => {
+    const tex = new THREE.Texture(bmp);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = maxAniso;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    textTextures.push(tex);
+    const mat = mats[idx];
+    if (mat) {
+      mat.map = tex;
+      mat.needsUpdate = true;
+    }
+  });
+
+  if (scene && camera) {
+    renderOnce();
+  }
+}
+
+function applyCloudTextures(bitmaps: ImageBitmap[]) {
+  if (!renderer || !chassis || disposed) {
+    for (const b of bitmaps) b.close();
+    return;
+  }
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+
+  for (const t of cloudTextures) t.dispose();
+  cloudTextures.length = 0;
+
+  for (const bmp of bitmaps) {
+    const tex = new THREE.Texture(bmp);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = maxAniso;
+    tex.flipY = false;
+    tex.needsUpdate = true;
+    cloudTextures.push(tex);
+  }
+
+  chassis.setCloudTextures(cloudTextures);
+
+  if (scene && camera) {
+    renderOnce();
+  }
+}
+
+function disposeAll() {
+  disposed = true;
+  stopLoop();
+  if (monolithGroup && chassis) {
+    monolithGroup.remove(chassis.group);
+  }
+  if (scene && shadowMesh) {
+    scene.remove(shadowMesh);
+  }
+  dioramas?.dispose();
+  dioramas = null;
+  chassis?.dispose();
+  chassis = null;
+  shadowMesh = null;
+
+  for (const t of textTextures) t.dispose();
+  textTextures.length = 0;
+
+  for (const t of cloudTextures) t.dispose();
+  cloudTextures.length = 0;
+
+  shadowGeo?.dispose();
+  shadowMat?.dispose();
+  shadowTex?.dispose();
+  galleryEnvTex?.dispose();
+  renderer?.dispose();
+  renderer = null;
+  scene = null;
+  camera = null;
+}
+
+self.onmessage = (e: MessageEvent<MonolithWorkerIn>) => {
+  const msg = e.data;
+  switch (msg.type) {
+    case "init":
+      initScene(msg.canvas, msg.width, msg.height, msg.dpr);
+      break;
+    case "textures":
+      applyTextOverlays(msg.bitmaps);
+      break;
+    case "cloudTextures":
+      applyCloudTextures(msg.bitmaps);
+      break;
+    case "resize":
+      if (renderer && camera) {
+        canvasW = Math.max(1, msg.width);
+        renderer.setPixelRatio(Math.min(msg.dpr || 1, 1.5));
+        renderer.setSize(canvasW, Math.max(1, msg.height), false);
+        camera.aspect = canvasW / Math.max(1, msg.height);
+        updateCameraDistance();
+        if (inView) renderOnce();
+      }
+      break;
+    case "scroll":
+      targetAngleY = msg.targetAngleY;
+      if (!rafId && inView) startLoop();
+      break;
+    case "pointer":
+      pointerX = msg.nx;
+      pointerY = msg.ny;
+      break;
+    case "drag":
+      dragging = msg.dragging;
+      if (dragging && typeof msg.deltaX === "number") {
+        dragOffsetY += msg.deltaX * 0.0095;
+        dragVelY = msg.deltaX * 0.008;
+      } else if (dragging) {
+        dragVelY = 0;
+      }
+      break;
+    case "visibility":
+      inView = msg.inView;
+      if (inView) startLoop();
+      else stopLoop();
+      break;
+    case "dispose":
+      disposeAll();
+      break;
+  }
+};

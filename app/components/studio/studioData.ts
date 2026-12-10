@@ -1,8 +1,7 @@
 /**
- * Zero-slop distilled portfolio data for the 6 Studio layout prototypes.
- * Sourced strictly from app/content.ts. Raw third-party webpage captures
- * (e.g. Hugging Face model cards) are intentionally omitted so every image
- * shown is genuine product craft.
+ * Distilled portfolio data for the Studio showcase sections.
+ * Curated into 4 monumental featured works (horizontal runway) and
+ * 6 archive works (minimal index list with hover previews).
  */
 
 export const identity = {
@@ -87,15 +86,34 @@ export type ProtoProject = {
   objectPosition?: string;
 };
 
-export const protoProjects: ProtoProject[] = [
+/** Exactly 4 featured works for the horizontal sideways-scrolling runway */
+export const featuredWorks: ProtoProject[] = [
   {
-    name: "UTMap",
-    discipline: "3D Geospatial",
+    name: "Alta Systems",
+    discipline: "Hi-Fi Audio · Web",
     year: "2026",
-    line: "3D UT Austin campus explorer with 350 buildings and live shuttle telemetry.",
-    href: "https://www.utmap.app/",
-    image: "/projects/utmap.png",
-    objectPosition: "85% center",
+    line: "Custom home theater and architectural sound systems studio in Austin.",
+    href: "https://altaatx.vercel.app/",
+    image: "/projects/alta.png",
+    objectPosition: "center",
+  },
+  {
+    name: "Virgilio Acoustics",
+    discipline: "Acoustic Design · Studio",
+    year: "2026",
+    line: "Bespoke acoustic design practice and custom sound system engineering.",
+    href: "https://www.virgilio.systems/",
+    image: "/projects/virgil.png",
+    objectPosition: "center",
+  },
+  {
+    name: "Astronom",
+    discipline: "Agentic Platform · HackTX",
+    year: "2026",
+    line: "Autonomous AI agent builder and workflow orchestration platform.",
+    href: "https://github.com/IEXDevs/HACKTX26/",
+    image: "/projects/astronom.png",
+    objectPosition: "center",
   },
   {
     name: "Subwoofer Central",
@@ -106,15 +124,10 @@ export const protoProjects: ProtoProject[] = [
     image: "/projects/subwoofercentral.png",
     objectPosition: "center",
   },
-  {
-    name: "Blazing Audio",
-    discipline: "Interactive Learning",
-    year: "2026",
-    line: "Top-10 Alpha AI interactive physics platform with 24 custom audio exercises.",
-    href: "https://blazing-audio-alpha.web.app/",
-    image: "/projects/blazingaudio.png",
-    objectPosition: "top",
-  },
+];
+
+/** Remaining 6 works for the clean minimal list with hover preview & direct click */
+export const archiveWorks: ProtoProject[] = [
   {
     name: "UTMAX",
     discipline: "Schedule Solver · MCP",
@@ -125,11 +138,30 @@ export const protoProjects: ProtoProject[] = [
     objectPosition: "top",
   },
   {
+    name: "keyAC",
+    discipline: "C++20 · Win32",
+    year: "2026",
+    line: "Zero-dependency Win32 input engine with stochastic AR(1) and QPC timing.",
+    image: "/projects/keyac.png",
+    objectPosition: "50% 24%",
+  },
+  {
+    name: "UTMap",
+    discipline: "3D Geospatial",
+    year: "2026",
+    line: "3D UT Austin campus explorer with 350 buildings and live shuttle telemetry.",
+    href: "https://www.utmap.app/",
+    image: "/projects/utmap.png",
+    objectPosition: "85% center",
+  },
+  {
     name: "Audio SLM",
     discipline: "Fine-Tuned LLM",
     year: "2026",
     line: "1.7B Qwen3 model routing acoustic math to an 80-tool Python solver (94.4% acc).",
     href: "https://huggingface.co/audiuphile/blazing-audio-slm-v7-4-dev",
+    image: "/projects/audioSLM.png",
+    objectPosition: "top",
   },
   {
     name: "Speedrun",
@@ -144,15 +176,9 @@ export const protoProjects: ProtoProject[] = [
     year: "2026",
     line: "Sub-250ms C++17 runtime ranker hitting 99.67% local pairwise accuracy.",
   },
-  {
-    name: "keyAC",
-    discipline: "C++20 · Win32",
-    year: "2026",
-    line: "Zero-dependency Win32 input engine with stochastic AR(1) and QPC timing.",
-    image: "/projects/keyac.png",
-    objectPosition: "50% 24%",
-  },
 ];
+
+export const protoProjects: ProtoProject[] = [...featuredWorks, ...archiveWorks];
 
 export type ProtoAward = {
   title: string;

@@ -1,0 +1,717 @@
+"use client";
+
+import Image from "next/image";
+import { useEffect, useRef } from "react";
+import type { HeroBgProps } from "./types";
+
+const FOG_VERT_SRC = `#version 300 es
+precision highp float;
+const vec2 POS[3] = vec2[3](
+  vec2(-1.0, -1.0),
+  vec2( 3.0, -1.0),
+  vec2(-1.0,  3.0)
+);
+out vec2 vUv;
+void main() {
+  vec2 p = POS[gl_VertexID];
+  vUv = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}
+`;
+
+/**
+ * Lightweight high-precision 4-octave quintic gradient-fBm valley fog shader.
+ * Renders silky, feathery, translucent warm-white alpine valley mist drifting
+ * continuously across the bottom ~22% over the foreground emerald ridge and
+ * softly veiling the lower edge of David's blazer with zero seams or hash artifacts.
+ */
+const FOG_FRAG_SRC = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform float uTime;
+uniform vec2 uResolution;
+uniform vec2 uParallax;
+uniform float uPresence;
+
+// Precision-safe 2D gradient hash (zero mediump overflow, zero grid seams across +/- coords)
+vec2 grad2(vec2 i) {
+  vec2 p = mod(i, 289.0);
+  float h = fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  float a = h * 6.28318530718;
+  return vec2(cos(a), sin(a));
+}
+
+// Smooth C2 quintic Perlin gradient noise in [0, 1]
+float pnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  float a = dot(grad2(i), f);
+  float b = dot(grad2(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0));
+  float c = dot(grad2(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0));
+  float d = dot(grad2(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0));
+
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y) * 0.5 + 0.5;
+}
+
+float fbm(vec2 p) {
+  float v = 0.0;
+  float amp = 0.50;
+  mat2 rot = mat2(0.84, 0.54, -0.54, 0.84);
+  for (int i = 0; i < 4; i++) {
+    v += amp * pnoise(p);
+    p = rot * p * 2.02 + vec2(17.3, 9.7);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  // vUv.y = 0 at bottom of Hero, 1 at top of fog band (~34% up viewport)
+  float aspect = uResolution.x / max(uResolution.y, 1.0);
+  // Strictly vertical-only parallax coupling so mist breathes coherently over the foreground ridge
+  vec2 p = vec2(
+    (vUv.x - 0.5) * aspect * 0.55 + 24.0,
+    vUv.y * 1.10 - uParallax.y * 0.028 + 12.0
+  );
+
+  float t = uTime;
+
+  // Gentle organic domain warp so mist filaments curl lazily like alpine valley vapor
+  vec2 warpCoord = p * vec2(1.45, 2.2) + vec2(-t * 0.035, t * 0.008);
+  float w1 = fbm(warpCoord);
+  float w2 = fbm(warpCoord * 1.35 + vec2(5.2 + t * 0.022, -t * 0.011));
+  vec2 warp = vec2(w1 - 0.5, w2 - 0.5) * 0.36;
+
+  // Horizontally stretched silky mist sheets drifting smoothly across the valley
+  float mistBroad = fbm((p + warp * 0.65) * vec2(1.55, 3.4) + vec2(-t * 0.052, -t * 0.006));
+  float mistWisps = fbm((p - warp * 0.45) * vec2(2.85, 4.8) + vec2(-t * 0.095, t * 0.010));
+  float mistFine = fbm((p + warp * 0.30) * vec2(4.60, 6.2) + vec2(-t * 0.135, -t * 0.009));
+
+  // Gentle valley pocket modulation: softly pools across the full width, dipping smoothly
+  // over the center saddle (feathering David's lower blazer) & right-side sunlit hollow
+  float centerSaddle = exp(-pow((vUv.x - 0.48) / 0.28, 2.0)) * 0.11;
+  float rightHollow = exp(-pow((vUv.x - 0.90) / 0.22, 2.0)) * 0.13;
+  float leftHollow = exp(-pow((vUv.x - 0.12) / 0.24, 2.0)) * 0.08;
+  float ridgeLift = centerSaddle + rightHollow + leftHollow;
+
+  // Soft undulating upper mist height (never harsh, never blocky); gently tracks vertical parallax
+  // while clamping downward travel so David's lower blazer edge stays cleanly veiled at every cursor Y.
+  float verticalShift = clamp(uParallax.y, -0.35, 1.45) * 0.032;
+  float yShaped = vUv.y - ridgeLift - verticalShift - (mistBroad - 0.5) * 0.24;
+
+  // 1) Wide, luminous, feathery ground mist veil hugging the bottom ~0-12% of the Hero
+  float baseVeil = 1.0 - smoothstep(-0.06, 0.44, yShaped);
+  baseVeil = pow(clamp(baseVeil, 0.0, 1.0), 1.45) * (0.64 + 0.36 * mistBroad);
+
+  // 2) Translucent drifting mid-valley mist ribbons curling across bottom ~6-22%
+  float ribbonMask = (1.0 - smoothstep(0.04, 0.78, yShaped)) * smoothstep(-0.04, 0.18, vUv.y);
+  float ribbonDensity = smoothstep(0.28, 0.78, mistBroad * 0.52 + mistWisps * 0.36 + mistFine * 0.18);
+  float ribbons = ribbonMask * ribbonDensity * 0.54;
+
+  // 3) Ultra-delicate gossamer vapor kissing the lower blazer / hill crest transition
+  float kissMask = (1.0 - smoothstep(0.22, 0.90, vUv.y - ridgeLift * 0.85)) * smoothstep(0.08, 0.32, vUv.y);
+  float kiss = kissMask * smoothstep(0.42, 0.84, mistWisps * 0.65 + mistFine * 0.35) * 0.24;
+
+  // Absolute zero safety taper before canvas top so zero seam can ever exist
+  float topSafety = 1.0 - smoothstep(0.74, 0.98, vUv.y);
+
+  // Cap alpha around 0.84 so deep velvety emerald hills breathe luminously beneath the silky mist
+  float alpha = clamp((baseVeil * 0.74 + ribbons + kiss) * topSafety * uPresence, 0.0, 0.84);
+
+  // Soft golden-champagne morning light on upper/right wisps, serene alabaster-ivory on left
+  vec3 coolAlabaster = vec3(0.922, 0.936, 0.946);
+  vec3 warmIvory = vec3(0.982, 0.970, 0.944);
+  vec3 dawnCream = vec3(0.996, 0.984, 0.952);
+
+  float sunMix = smoothstep(0.18, 0.92, vUv.x) * 0.60 + smoothstep(0.25, 0.75, mistWisps) * 0.40;
+  vec3 fogColor = mix(coolAlabaster, warmIvory, clamp(sunMix, 0.0, 1.0));
+  fogColor = mix(fogColor, dawnCream, smoothstep(0.45, 0.96, vUv.x) * smoothstep(0.15, 0.70, vUv.y) * 0.42);
+
+  // Premultiplied alpha output for spotless luminous compositing
+  fragColor = vec4(fogColor * alpha, alpha);
+}
+`;
+
+function compileShader(
+  gl: WebGL2RenderingContext,
+  type: number,
+  source: string
+): WebGLShader | null {
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function createFogProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
+  const vs = compileShader(gl, gl.VERTEX_SHADER, FOG_VERT_SRC);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FOG_FRAG_SRC);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+  return program;
+}
+
+type LayerSpec = {
+  mult: number;
+  scale: number;
+};
+
+const LAYERS: readonly LayerSpec[] = [
+  { mult: 0.25, scale: 1.04 }, // sky-dawn
+  { mult: 0.65, scale: 1.06 }, // far-mountains
+  { mult: 1.2, scale: 1.08 }, // mid-emerald-hills
+  { mult: 2.5, scale: 1.1 }, // fg-emerald-ridge
+] as const;
+
+/**
+ * Hero Theme D02 — Sandwiched Between Misty Alpine Emerald Hills & Valley Fog.
+ *
+ * Rear layer (`z-0`): dawn sky + distant misty alpine mountains + sunlit mid-ground
+ * emerald pastures behind `DAVID` (`z-[2]`) and David's particle bust (`z-10`).
+ *
+ * Foreground layer (`z-20`): closer velvety sunlit emerald hill ridge passing cleanly
+ * in front of David's lower blazer, crowned by a lightweight WebGL2 procedural fBm
+ * valley fog layer drifting continuously across the bottom ~22%.
+ */
+export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
+  const skyRef = useRef<HTMLDivElement>(null);
+  const farRef = useRef<HTMLDivElement>(null);
+  const midRef = useRef<HTMLDivElement>(null);
+  const fgRef = useRef<HTMLDivElement>(null);
+  const fogCanvasRef = useRef<HTMLCanvasElement>(null);
+
+  const pausedRef = useRef(paused);
+  const settledRef = useRef(settled);
+  const fogControlRef = useRef<{
+    start: () => void;
+    stop: () => void;
+  } | null>(null);
+  const parallaxStateRef = useRef({
+    curY: 0,
+    targetY: 0,
+    curScrollY: 0,
+    targetScrollY: 0,
+  });
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    if (paused) {
+      fogControlRef.current?.stop();
+    } else {
+      fogControlRef.current?.start();
+    }
+  }, [paused]);
+
+  useEffect(() => {
+    settledRef.current = settled;
+  }, [settled]);
+
+  // Self-sleeping GPU translate3d strictly vertical-only parallax across all 4 isolated depth layers
+  useEffect(() => {
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let reduceMotion = motionQuery.matches;
+    let rafId = 0;
+    let lastTime = 0;
+    let vh = window.innerHeight || 900;
+
+    const readScrollProgress = () =>
+      Math.max(0, Math.min(1, window.scrollY / Math.max(vh, 1)));
+
+    const getLayerEls = (): readonly (HTMLDivElement | null)[] => [
+      skyRef.current,
+      farRef.current,
+      midRef.current,
+      fgRef.current,
+    ];
+
+    const applyTransforms = (ny: number, scrollNorm: number) => {
+      // Strictly vertical-only depth parallax (tx = 0px permanently):
+      // Scales proportionally with viewport height so every layer stays comfortably inside
+      // its scale() vertical overscan (zero top/bottom gaps) while foreground ridge + fog
+      // cleanly cover David's lower blazer edge across all vertical cursor & scroll positions.
+      const baseY = Math.min(8.4, vh * 0.0094);
+      const effY = Math.max(-1, Math.min(1.5, ny + scrollNorm * 0.52));
+      const els = getLayerEls();
+
+      for (let i = 0; i < LAYERS.length; i++) {
+        const el = els[i];
+        if (!el) continue;
+        const { mult, scale } = LAYERS[i];
+        const ty = (-effY * baseY * mult).toFixed(2);
+        el.style.transform = `translate3d(0px, ${ty}px, 0) scale(${scale})`;
+      }
+    };
+
+    if (!reduceMotion) {
+      const initialScroll = readScrollProgress();
+      parallaxStateRef.current.curScrollY = initialScroll;
+      parallaxStateRef.current.targetScrollY = initialScroll;
+    }
+
+    // Initialize rest overscan transforms immediately
+    applyTransforms(
+      reduceMotion ? 0 : parallaxStateRef.current.curY,
+      reduceMotion ? 0 : parallaxStateRef.current.curScrollY
+    );
+
+    if (paused) {
+      return;
+    }
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (pausedRef.current || reduceMotion) return;
+
+      const dt = lastTime > 0 ? Math.min((now - lastTime) * 0.001, 0.05) : 0.016;
+      lastTime = now;
+
+      const st = parallaxStateRef.current;
+      const lerp = 1 - Math.exp(-dt * 7.5);
+      st.curY += (st.targetY - st.curY) * lerp;
+      st.curScrollY += (st.targetScrollY - st.curScrollY) * lerp;
+
+      const dy = Math.abs(st.targetY - st.curY);
+      const ds = Math.abs(st.targetScrollY - st.curScrollY);
+
+      if (dy < 0.0005 && ds < 0.0005) {
+        st.curY = st.targetY;
+        st.curScrollY = st.targetScrollY;
+        applyTransforms(st.curY, st.curScrollY);
+        lastTime = 0;
+        return; // Sleep at 0% CPU once settled
+      }
+
+      applyTransforms(st.curY, st.curScrollY);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    const wake = () => {
+      if (pausedRef.current || reduceMotion) return;
+      if (!rafId) {
+        lastTime = 0;
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      if (pausedRef.current || reduceMotion) return;
+      if (window.scrollY > vh * 0.92) return;
+      const ny = Math.max(-1, Math.min(1, (e.clientY / Math.max(vh, 1)) * 2 - 1));
+      parallaxStateRef.current.targetY = ny;
+      wake();
+    };
+
+    const onPointerLeave = () => {
+      parallaxStateRef.current.targetY = 0;
+      wake();
+    };
+
+    const onScroll = () => {
+      if (pausedRef.current || reduceMotion) return;
+      parallaxStateRef.current.targetScrollY = readScrollProgress();
+      wake();
+    };
+
+    const onResize = () => {
+      vh = window.innerHeight || 900;
+      if (!reduceMotion) {
+        parallaxStateRef.current.targetScrollY = readScrollProgress();
+      }
+      applyTransforms(
+        reduceMotion ? 0 : parallaxStateRef.current.curY,
+        reduceMotion ? 0 : parallaxStateRef.current.curScrollY
+      );
+    };
+
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reduceMotion = e.matches;
+      if (reduceMotion) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        parallaxStateRef.current.curY = 0;
+        parallaxStateRef.current.targetY = 0;
+        parallaxStateRef.current.curScrollY = 0;
+        parallaxStateRef.current.targetScrollY = 0;
+        applyTransforms(0, 0);
+      }
+    };
+
+    window.addEventListener("pointermove", onPointerMove, { passive: true });
+    document.addEventListener("pointerleave", onPointerLeave);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    motionQuery.addEventListener("change", onMotionChange);
+
+    // Resume smoothly if parallax was mid-flight when unpaused
+    const st = parallaxStateRef.current;
+    if (
+      Math.abs(st.targetY - st.curY) > 0.0005 ||
+      Math.abs(st.targetScrollY - st.curScrollY) > 0.0005
+    ) {
+      wake();
+    }
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerleave", onPointerLeave);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      motionQuery.removeEventListener("change", onMotionChange);
+    };
+  }, [paused]);
+
+  // Lightweight procedural WebGL2 (with 2D fallback) drifting valley fog canvas
+  useEffect(() => {
+    const canvas = fogCanvasRef.current;
+    if (!canvas) return;
+
+    const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let reduceMotion = motionQuery.matches;
+    let disposed = false;
+    let rafId = 0;
+    let simTime = 18.0; // Start mid-drift so opening frame already has organic wisps
+    let lastTimestamp = 0;
+    let presence = settledRef.current ? 1.0 : 0.86;
+
+    // Try WebGL2 first; keep low resolution (~0.62x CSS) for ultra-silky ~120 FPS mist
+    const gl = canvas.getContext("webgl2", {
+      alpha: true,
+      premultipliedAlpha: true,
+      antialias: false,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
+      powerPreference: "low-power",
+    });
+
+    let program: WebGLProgram | null = null;
+    let vao: WebGLVertexArrayObject | null = null;
+    let uTimeLoc: WebGLUniformLocation | null = null;
+    let uResLoc: WebGLUniformLocation | null = null;
+    let uParallaxLoc: WebGLUniformLocation | null = null;
+    let uPresenceLoc: WebGLUniformLocation | null = null;
+    let ctx2d: CanvasRenderingContext2D | null = null;
+
+    if (gl) {
+      program = createFogProgram(gl);
+      if (program) {
+        vao = gl.createVertexArray();
+        uTimeLoc = gl.getUniformLocation(program, "uTime");
+        uResLoc = gl.getUniformLocation(program, "uResolution");
+        uParallaxLoc = gl.getUniformLocation(program, "uParallax");
+        uPresenceLoc = gl.getUniformLocation(program, "uPresence");
+      }
+    }
+
+    if (!gl || !program) {
+      ctx2d = canvas.getContext("2d");
+    }
+
+    const syncCanvasSize = () => {
+      const rect = canvas.getBoundingClientRect();
+      const cssW = Math.max(1, Math.round(rect.width || window.innerWidth));
+      const cssH = Math.max(1, Math.round(rect.height || window.innerHeight * 0.34));
+      // Smooth low-frequency fog needs only ~0.62x CSS resolution — 25x less GPU fill
+      const scale = gl && program ? 0.62 : 0.5;
+      const targetW = Math.max(160, Math.round(cssW * scale));
+      const targetH = Math.max(64, Math.round(cssH * scale));
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      if (gl && program) {
+        gl.viewport(0, 0, canvas.width, canvas.height);
+      }
+    };
+
+    const drawFrame = () => {
+      if (disposed) return;
+      const w = canvas.width;
+      const h = canvas.height;
+      if (w === 0 || h === 0) return;
+
+      const st = parallaxStateRef.current;
+      const effY = reduceMotion
+        ? 0
+        : Math.max(-1, Math.min(1.5, st.curY + st.curScrollY * 0.52));
+
+      if (gl && program && vao) {
+        gl.useProgram(program);
+        gl.bindVertexArray(vao);
+        gl.uniform1f(uTimeLoc, simTime);
+        gl.uniform2f(uResLoc, w, h);
+        gl.uniform2f(uParallaxLoc, 0, effY);
+        gl.uniform1f(uPresenceLoc, presence);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else if (ctx2d) {
+        ctx2d.clearRect(0, 0, w, h);
+        // Base valley mist gradient
+        const baseGrad = ctx2d.createLinearGradient(0, h, 0, 0);
+        baseGrad.addColorStop(0, `rgba(249, 246, 240, ${(0.84 * presence).toFixed(3)})`);
+        baseGrad.addColorStop(0.42, `rgba(247, 245, 239, ${(0.42 * presence).toFixed(3)})`);
+        baseGrad.addColorStop(0.85, "rgba(247, 245, 239, 0)");
+        ctx2d.fillStyle = baseGrad;
+        ctx2d.fillRect(0, 0, w, h);
+
+        // Drifting warm-white valley mist puffs (vertical-only parallax coupling)
+        for (let i = 0; i < 8; i++) {
+          const speed = 0.012 + (i % 3) * 0.006;
+          const phase = ((i * 0.17 + simTime * speed) % 1.4) - 0.2;
+          const cx = phase * w;
+          const cy =
+            h * (0.62 + Math.sin(i * 1.9 + simTime * 0.2) * 0.14) - effY * 9;
+          const rx = w * (0.22 + (i % 4) * 0.05);
+          const ry = h * (0.34 + (i % 3) * 0.08);
+          ctx2d.save();
+          ctx2d.translate(cx, cy);
+          ctx2d.scale(1, ry / rx);
+          const g = ctx2d.createRadialGradient(0, 0, 0, 0, 0, rx);
+          g.addColorStop(0, `rgba(253, 250, 244, ${(0.34 * presence).toFixed(3)})`);
+          g.addColorStop(0.55, `rgba(247, 245, 239, ${(0.14 * presence).toFixed(3)})`);
+          g.addColorStop(1, "rgba(247, 245, 239, 0)");
+          ctx2d.fillStyle = g;
+          ctx2d.beginPath();
+          ctx2d.arc(0, 0, rx, 0, Math.PI * 2);
+          ctx2d.fill();
+          ctx2d.restore();
+        }
+      }
+    };
+
+    const stopLoop = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      lastTimestamp = 0;
+    };
+
+    const loop = (timestamp: number) => {
+      rafId = 0;
+      if (disposed || pausedRef.current || reduceMotion) return;
+
+      const dt =
+        lastTimestamp > 0 ? Math.min((timestamp - lastTimestamp) * 0.001, 0.05) : 0.016;
+      lastTimestamp = timestamp;
+      simTime += dt;
+
+      const targetPresence = settledRef.current ? 1.0 : 0.86;
+      presence += (targetPresence - presence) * (1 - Math.exp(-dt * 2.4));
+
+      drawFrame();
+      rafId = requestAnimationFrame(loop);
+    };
+
+    const startLoop = () => {
+      if (disposed || pausedRef.current) return;
+      if (reduceMotion) {
+        drawFrame();
+        return;
+      }
+      if (!rafId) {
+        lastTimestamp = 0;
+        rafId = requestAnimationFrame(loop);
+      }
+    };
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      stopLoop();
+    };
+
+    const onContextRestored = () => {
+      if (disposed || !gl) return;
+      program = createFogProgram(gl);
+      if (program) {
+        vao = gl.createVertexArray();
+        uTimeLoc = gl.getUniformLocation(program, "uTime");
+        uResLoc = gl.getUniformLocation(program, "uResolution");
+        uParallaxLoc = gl.getUniformLocation(program, "uParallax");
+        uPresenceLoc = gl.getUniformLocation(program, "uPresence");
+        syncCanvasSize();
+        startLoop();
+      }
+    };
+
+    const onMotionChange = (e: MediaQueryListEvent) => {
+      reduceMotion = e.matches;
+      if (reduceMotion) {
+        stopLoop();
+        drawFrame();
+      } else if (!pausedRef.current) {
+        startLoop();
+      }
+    };
+
+    const observer = new ResizeObserver(() => {
+      syncCanvasSize();
+      drawFrame();
+    });
+    observer.observe(canvas);
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
+    motionQuery.addEventListener("change", onMotionChange);
+
+    fogControlRef.current = { start: startLoop, stop: stopLoop };
+
+    syncCanvasSize();
+    drawFrame();
+
+    if (!pausedRef.current) {
+      startLoop();
+    }
+
+    return () => {
+      disposed = true;
+      fogControlRef.current = null;
+      stopLoop();
+      observer.disconnect();
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      motionQuery.removeEventListener("change", onMotionChange);
+      if (gl) {
+        if (vao) gl.deleteVertexArray(vao);
+        if (program) gl.deleteProgram(program);
+      }
+    };
+  }, []);
+
+  return (
+    <>
+      {/* Rear atmospheric landscape (z-0): sits behind DAVID (z-[2]) and David's particle bust (z-10) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
+      >
+        {/* Layer 1: Pale periwinkle dawn sky warming into champagne-ivory horizon glow (0.25x parallax) */}
+        <div
+          ref={skyRef}
+          className="absolute inset-0"
+          style={{
+            transform: "translate3d(0px, 0px, 0) scale(1.04)",
+            willChange: "transform",
+          }}
+        >
+          <Image
+            src="/hero/d02/sky-dawn.webp"
+            alt=""
+            fill
+            unoptimized
+            priority
+            draggable={false}
+            sizes="100vw"
+            className="object-cover object-center"
+          />
+        </div>
+
+        {/* Layer 2: Distant misty blue-grey alpine mountain range silhouettes (0.65x parallax) */}
+        <div
+          ref={farRef}
+          className="absolute inset-0"
+          style={{
+            transform: "translate3d(0px, 0px, 0) scale(1.06)",
+            willChange: "transform",
+          }}
+        >
+          <Image
+            src="/hero/d02/far-mountains.webp"
+            alt=""
+            fill
+            unoptimized
+            priority
+            draggable={false}
+            sizes="100vw"
+            className="object-cover object-center"
+          />
+        </div>
+
+        {/* Layer 3: Sunlit velvety rolling emerald pastures behind DAVID and bust (1.2x parallax) */}
+        <div
+          ref={midRef}
+          className="absolute inset-0"
+          style={{
+            transform: "translate3d(0px, 0px, 0) scale(1.08)",
+            willChange: "transform",
+          }}
+        >
+          <Image
+            src="/hero/d02/mid-emerald-hills.webp"
+            alt=""
+            fill
+            unoptimized
+            priority
+            draggable={false}
+            sizes="100vw"
+            className="object-cover object-center"
+          />
+        </div>
+      </div>
+
+      {/* Foreground depth plane (z-20): rises cleanly IN FRONT OF David's lower blazer + drifting valley fog */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none"
+      >
+        {/* Layer 4: Closer foreground sunlit emerald hill ridge framing David's lower chest (2.5x parallax) */}
+        <div
+          ref={fgRef}
+          className="absolute inset-0"
+          style={{
+            transform: "translate3d(0px, 0px, 0) scale(1.10)",
+            willChange: "transform",
+          }}
+        >
+          <Image
+            src="/hero/d02/fg-emerald-ridge.webp"
+            alt=""
+            fill
+            unoptimized
+            priority
+            draggable={false}
+            sizes="100vw"
+            className="object-cover object-center"
+          />
+        </div>
+
+        {/* Layer 5: Live procedural WebGL2 drifting warm-white alpine valley fog across bottom ~22% */}
+        <canvas
+          ref={fogCanvasRef}
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-[34%] w-full"
+        />
+      </div>
+    </>
+  );
+}

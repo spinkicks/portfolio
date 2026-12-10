@@ -8,7 +8,7 @@
  * - Fragment shader hoisted to vertex shader (zero normalize/pow/fract per pixel)
  * - Explicit GPU pipeline pre-warm (gl.finish()) off-thread in OffscreenCanvas worker
  * - True 2-octave analytical Simplex curl noise + 12-point cursor wake trail +
- *   curl-sheared hold-to-vortex + idle ghost cursor
+ *   curl-sheared hold-to-vortex
  */
 
 import { generateIntroTextTargets } from "./introTextTargets";
@@ -444,7 +444,7 @@ void main() {
     float speed = 0.14 + aSeed * 0.11;
     float age = fract(uTime * speed + aSeed * 13.7);
     float lifeAlpha = smoothstep(0.0, 0.18, age) * smoothstep(1.0, 0.52, age);
-    float wispFade = lifeAlpha * smoothstep(0.85, 1.0, morph) * 0.68;
+    float wispFade = lifeAlpha * smoothstep(0.85, 1.0, morph) * 0.56;
 
     if (wispFade < 0.02) {
       gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
@@ -459,11 +459,11 @@ void main() {
     gl_Position = vec4(aPos * uScale, clamp(microZ, -0.95, 0.95), 1.0);
     gl_PointSize = clamp(uPointSizeBase * mix(0.95, 0.48, age) * (0.7 + 0.5 * aSeed), 1.6, 8.5);
 
-    float baseTone = mix(mix(0.45, 0.88, shade), 0.95, energy * 0.6);
+    float baseTone = mix(mix(0.14, 0.48, shade), 0.10, energy * 0.55);
     vCursorDir = cursorDir;
     vCursorHalf = cursorHalf;
-    vMidCol = vec3(0.74, 0.79, 0.86);
-    vParams = vec4(baseTone * beadVar, 0.22 + 0.78 * baseTone + 0.35 * energy, cursorDiffW, cursorSpecW);
+    vMidCol = vec3(0.24, 0.27, 0.33);
+    vParams = vec4(baseTone * beadVar, 0.25 + 0.45 * (1.0 - baseTone) + 0.35 * energy, cursorDiffW, cursorSpecW);
     vFade = wispFade;
     return;
   }
@@ -483,15 +483,15 @@ void main() {
   pt += energy * uPointSizeBase * 0.52;
   gl_PointSize = clamp(pt, 1.8, 11.5);
 
-  float hiTone = mix(0.84, 0.98, aSeed);
+  float hiTone = mix(0.04, 0.14, aSeed);
   float vShade = mix(hiTone, shade, morph);
-  float baseTone = mix(vShade, min(1.0, vShade * 0.48 + 0.68), energy * 0.85);
-  baseTone = mix(baseTone, min(1.0, baseTone + 0.20 * atten), uVortex * 0.7);
+  float baseTone = mix(vShade, vShade * 0.68, energy * 0.65);
+  baseTone = mix(baseTone, baseTone * 0.78, uVortex * 0.55 * atten);
 
   vCursorDir = cursorDir;
   vCursorHalf = cursorHalf;
-  vMidCol = vec3(0.68, 0.72, 0.78);
-  vParams = vec4(baseTone * beadVar, 0.22 + 0.78 * baseTone + 0.35 * energy, cursorDiffW, cursorSpecW);
+  vMidCol = vec3(0.22, 0.25, 0.31);
+  vParams = vec4(baseTone * beadVar, 0.22 + 0.48 * (1.0 - baseTone) + 0.35 * energy, cursorDiffW, cursorSpecW);
   vFade = entryFade;
 }
 `;
@@ -541,12 +541,14 @@ void main() {
   // Cheap smooth AO approximation (avoids a second sqrt per fragment!)
   float sphereAO = 0.48 + 0.52 * (nz * (1.5 - 0.5 * nz));
 
-  float sphereLight = (0.24 + 0.86 * wrapDiff + 0.22 * rim) * sphereAO;
-  float lit = vParams.x * sphereLight + spec * vParams.y;
+  // Gallery-white obsidian & graphite micro-sphere shading
+  float sphereLight = (0.58 + 0.54 * wrapDiff + 0.16 * rim) * (0.64 + 0.36 * sphereAO);
+  float tone = clamp(vParams.x, 0.0, 1.0);
 
-  vec3 col = mix(vec3(0.08, 0.095, 0.12), vMidCol, smoothstep(0.02, 0.56, lit));
-  col = mix(col, vec3(0.97, 0.985, 1.0), smoothstep(0.54, 0.98, lit));
-  col *= (0.05 + 1.03 * min(lit, 1.25));
+  vec3 col = mix(vec3(0.038, 0.046, 0.065), vMidCol, smoothstep(0.08, 0.50, tone));
+  col = mix(col, vec3(0.70, 0.73, 0.78), smoothstep(0.46, 0.96, tone));
+  col = col * sphereLight + vec3(0.88, 0.91, 0.96) * (spec * vParams.y * 0.42);
+  col = min(col, vec3(0.84, 0.86, 0.90));
 
   float alpha = edgeAlpha * vFade;
   if (alpha < 0.04) discard;
@@ -666,8 +668,6 @@ export class FaceParticleEngine {
   private ptrVelY = 0;
   private pointerOver = false;
   private pointerActive = 0;
-  private idleSeconds = 10;
-  private ghostActive = 0;
   private radiusScale = 1.0;
 
   private trail = new Float32Array(TRAIL_LEN * 4);
@@ -964,13 +964,6 @@ export class FaceParticleEngine {
   setPointerNdc(ndcX: number, ndcY: number, active: boolean) {
     const nx = ndcX / Math.max(this.scaleX, 1e-4);
     const ny = ndcY / Math.max(this.scaleY, 1e-4);
-    if (
-      active &&
-      (Math.hypot(nx - this.targetPtrX, ny - this.targetPtrY) > 0.004 ||
-        !this.pointerOver)
-    ) {
-      this.idleSeconds = 0;
-    }
     this.targetPtrX = nx;
     this.targetPtrY = ny;
     this.pointerOver = active;
@@ -1091,32 +1084,6 @@ export class FaceParticleEngine {
       }
     }
 
-    if (this.pointerHeld) {
-      this.idleSeconds = 0;
-    } else {
-      this.idleSeconds += dt;
-    }
-    const morphSettled = this.morphTime > 1.75;
-    const useGhost =
-      morphSettled &&
-      (!this.pointerOver || this.idleSeconds > 1.8) &&
-      !this.pointerHeld;
-    this.ghostActive +=
-      ((useGhost ? 1.0 : 0.0) - this.ghostActive) * (1.0 - Math.exp(-dt * 3.5));
-
-    const gt = this.time * 0.72;
-    const ghostX = 0.56 * Math.sin(gt * 0.78) + 0.16 * Math.cos(gt * 1.53);
-    const ghostY = 0.48 * Math.sin(gt * 0.57 + 1.1) - 0.14 * Math.cos(gt * 1.19);
-    const ghostVx =
-      (0.56 * 0.78 * Math.cos(gt * 0.78) - 0.16 * 1.53 * Math.sin(gt * 1.53)) *
-      0.72 *
-      0.65;
-    const ghostVy =
-      (0.48 * 0.57 * Math.cos(gt * 0.57 + 1.1) +
-        0.14 * 1.19 * Math.sin(gt * 1.19)) *
-      0.72 *
-      0.65;
-
     const follow = 1.0 - Math.exp(-dt * 18.0);
     this.ptrX += (this.targetPtrX - this.ptrX) * follow;
     this.ptrY += (this.targetPtrY - this.ptrY) * follow;
@@ -1135,32 +1102,24 @@ export class FaceParticleEngine {
     this.prevPtrY = this.ptrY;
     this.hasPrevPtr = this.pointerOver;
 
-    const effX = useGhost ? ghostX : this.ptrX;
-    const effY = useGhost ? ghostY : this.ptrY;
-    const effVx = useGhost ? ghostVx * this.ghostActive : this.ptrVelX;
-    const effVy = useGhost ? ghostVy * this.ghostActive : this.ptrVelY;
-    const effActive = useGhost
-      ? this.ghostActive * 0.72
-      : this.pointerOver
-        ? 1.0
-        : 0.0;
+    const effX = this.ptrX;
+    const effY = this.ptrY;
+    const effVx = this.ptrVelX;
+    const effVy = this.ptrVelY;
+    const effActive = this.pointerOver ? 1.0 : 0.0;
 
-    this.radiusScale +=
-      ((useGhost ? 0.52 : 1.0) - this.radiusScale) * (1.0 - Math.exp(-dt * 6.0));
+    this.radiusScale = 1.0;
 
     const lightFollow = 1.0 - Math.exp(-dt * 8.5);
     this.lightX += (effX - this.lightX) * lightFollow;
     this.lightY += (effY - this.lightY) * lightFollow;
-    const targetLightMix = useGhost
-      ? this.ghostActive * 0.65
-      : this.pointerOver
-        ? 1.0
-        : 0.0;
+    const targetLightMix = this.pointerOver ? 1.0 : 0.0;
     this.lightMix +=
       (targetLightMix - this.lightMix) * (1.0 - Math.exp(-dt * 5.0));
 
     this.pointerActive +=
       (effActive - this.pointerActive) * (1.0 - Math.exp(-dt * 10.0));
+    if (this.pointerActive < 0.001) this.pointerActive = 0;
 
     const vortexTarget = this.pointerHeld && this.pointerOver ? 1.0 : 0.0;
     const vortexRate = vortexTarget > 0.5 ? 9.5 : 14.0;

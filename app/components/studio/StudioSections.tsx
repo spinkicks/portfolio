@@ -1,715 +1,614 @@
 "use client";
 
-import React, {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  identity,
+  archiveWorks,
+  featuredWorks,
   protoAwards,
-  protoProjects,
   type ProtoProject,
 } from "./studioData";
 
 /* ============================================================================
-   TYPOGRAPHY & PALETTE HELPERS
-   High-contrast architectural obsidian palette (#050608 / #FFFFFF / #E0DED7 / #B5B3AB)
+   TYPOGRAPHY & GALLERY WHITE PALETTE TOKENS
+   Crisp gallery alabaster/white (#FFFFFF / #F8F7F4 / #111215 / #55575F)
    ============================================================================ */
 
+const FONT_DISPLAY =
+  "var(--font-harvey), var(--font-cormorant), Georgia, serif";
 const FONT_SERIF = "var(--font-cormorant), Georgia, serif";
 const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
 const FONT_MONO = "var(--font-geist-mono), ui-monospace, monospace";
 
-
-/* ============================================================================
-   SECTION 2: SpatialCylinderGallery (3D EXHIBITION RING + MIRROR REFLECTIONS)
-   ============================================================================ */
-
-function SystemsSpotlightStrip({
-  project,
-  indexLabel,
-}: {
-  project: ProtoProject;
-  indexLabel: string;
-}) {
-  const stripRef = useRef<HTMLDivElement | null>(null);
-  const glowRef = useRef<HTMLDivElement | null>(null);
-
-  const onMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const el = stripRef.current;
-    const glow = glowRef.current;
-    if (!el || !glow) return;
-    const rect = el.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    glow.style.opacity = "1";
-    glow.style.background = `radial-gradient(360px circle at ${x}px ${y}px, rgba(255,255,255,0.13), rgba(255,255,255,0.03) 42%, transparent 72%)`;
-  };
-
-  const onLeave = () => {
-    if (glowRef.current) {
-      glowRef.current.style.opacity = "0";
-    }
-  };
-
-  const innerContent = (
-    <div
-      ref={stripRef}
-      onPointerMove={onMove}
-      onPointerLeave={onLeave}
-      className="group relative flex flex-col justify-between gap-4 overflow-hidden border-b border-white/[0.12] bg-[#06080C] px-6 py-6 transition-colors duration-300 hover:bg-[#0A0D14] sm:flex-row sm:items-center sm:px-8"
-    >
-      {/* Live cursor spotlight glow */}
-      <div
-        ref={glowRef}
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-300"
-      />
-
-      <div className="relative z-10 flex items-baseline gap-5">
-        <span
-          className="text-[11px] tracking-[0.2em] text-[#B5B3AB] tabular-nums"
-          style={{ fontFamily: FONT_MONO }}
-        >
-          {indexLabel}
-        </span>
-        <div>
-          <h3
-            className="text-[26px] leading-none tracking-[-0.02em] text-white sm:text-[32px]"
-            style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
-          >
-            {project.name}
-          </h3>
-          <p
-            className="mt-2 text-[13.5px] leading-snug text-[#E0DED7]"
-            style={{ fontFamily: FONT_SANS }}
-          >
-            {project.line}
-          </p>
-        </div>
-      </div>
-
-      <div className="relative z-10 flex items-center gap-6 sm:shrink-0">
-        <span
-          className="text-[11px] tracking-[0.18em] text-[#B5B3AB] uppercase"
-          style={{ fontFamily: FONT_MONO }}
-        >
-          {project.discipline} · {project.year}
-        </span>
-        {project.href ? (
-          <span
-            className="inline-flex h-8 w-8 items-center justify-center border border-white/20 text-[13px] text-white transition-transform duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:border-white/60"
-            aria-hidden="true"
-          >
-            ↗
-          </span>
-        ) : (
-          <span
-            className="border border-white/15 px-2.5 py-1 text-[10px] tracking-[0.18em] text-[#B5B3AB] uppercase"
-            style={{ fontFamily: FONT_MONO }}
-          >
-            Engine
-          </span>
-        )}
-      </div>
-    </div>
-  );
-
-  if (project.href) {
-    return (
-      <a
-        href={project.href}
-        target="_blank"
-        rel="noreferrer"
-        className="block focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
-      >
-        {innerContent}
-      </a>
-    );
-  }
-
-  return innerContent;
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
 }
 
-function SpatialCylinderGallery() {
-  const visualProjects = useMemo(
-    () => protoProjects.filter((p) => Boolean(p.image)),
-    [],
-  );
-  const systemsProjects = useMemo(
-    () => protoProjects.filter((p) => !p.image),
-    [],
-  );
+/* ============================================================================
+   PART A: FeaturedHorizontalRunway
+   4 Monumental Landscape Works — Sticky GPU Sideways Scroll Runway (120 FPS)
+   ============================================================================ */
 
-  const count = visualProjects.length; // 5
-  const stepDeg = 360 / count; // 72 deg
-
+function FeaturedHorizontalRunway() {
+  const sectionRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
-  const ringRef = useRef<HTMLDivElement | null>(null);
-  const plateRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const [radius, setRadius] = useState(520);
-  const [activeIndex, setActiveIndex] = useState(0);
-  const [inspected, setInspected] = useState<ProtoProject | null>(null);
+  const sheetRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLDivElement | null>(null);
 
-  const physRef = useRef({
-    angle: 0, // current ring rotation in degrees (front item i sits at angle = -i * stepDeg)
-    vel: 0,
-    targetAngle: 0 as number | null,
-    dragging: false,
-    captured: false,
-    startX: 0,
-    lastX: 0,
-    totalDragPx: 0,
-    lastActiveIdx: 0,
-  });
-
-  // Responsive cylinder radius (520px desktop, scaled cleanly for narrow screens)
   useEffect(() => {
-    const el = viewportRef.current;
-    if (!el) return;
-    const update = () => {
-      const w = el.clientWidth;
-      if (w < 540) setRadius(285);
-      else if (w < 820) setRadius(390);
-      else setRadius(520);
+    const sectionEl = sectionRef.current;
+    const viewportEl = viewportRef.current;
+    const sheetEl = sheetRef.current;
+    const trackEl = trackRef.current;
+    if (!sectionEl || !viewportEl || !sheetEl || !trackEl) return;
+
+    const metrics = {
+      sectionTop: 0,
+      maxStickyScroll: 1,
+      vh: 1,
+      maxDx: 0,
+      isDesktop: false,
     };
-    update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
 
-  // Close lightbox on Escape
-  useEffect(() => {
-    if (!inspected) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setInspected(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [inspected]);
-
-  const rotateToIndex = useCallback(
-    (targetIdx: number) => {
-      const st = physRef.current;
-      const desiredMod = -targetIdx * stepDeg;
-      // Shortest angular delta from current angle
-      let delta = ((desiredMod - st.angle) % 360 + 540) % 360 - 180;
-      if (Math.abs(delta) < 0.01) delta = 0;
-      st.vel = 0;
-      st.targetAngle = st.angle + delta;
-    },
-    [stepDeg],
-  );
-
-  const stepRing = useCallback(
-    (dir: 1 | -1) => {
-      const st = physRef.current;
-      const base =
-        st.targetAngle !== null
-          ? st.targetAngle
-          : Math.round(st.angle / stepDeg) * stepDeg;
-      st.vel = 0;
-      st.targetAngle = base - dir * stepDeg;
-    },
-    [stepDeg],
-  );
-
-  // 60-120fps rotational inertia + snap-to-nearest physics loop
-  useEffect(() => {
+    const reducedMotionQuery = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    );
+    let prefersReducedMotion = reducedMotionQuery.matches;
+    let isNearViewport = true;
     let rafId = 0;
-    let prev = performance.now();
+    let lastSheetTransform = "INIT";
+    let lastSheetVisible: boolean | null = null;
 
-    const tick = (now: number) => {
-      rafId = requestAnimationFrame(tick);
-      const dt = Math.min((now - prev) / 1000, 0.05);
-      const dt60 = dt * 60;
-      prev = now;
-
-      const st = physRef.current;
-
-      if (!st.dragging) {
-        if (st.targetAngle !== null) {
-          const diff = st.targetAngle - st.angle;
-          // Critically damped spring ease
-          const ease = 1 - Math.pow(0.84, dt60);
-          st.angle += diff * ease;
-          if (Math.abs(diff) < 0.05) {
-            st.angle = st.targetAngle;
-            st.targetAngle = null;
-          }
-        } else if (Math.abs(st.vel) > 0.01) {
-          st.angle += st.vel * dt60;
-          st.vel *= Math.pow(0.925, dt60);
-          // Once momentum softens, snap cleanly to nearest exhibition slot
-          if (Math.abs(st.vel) < 0.22) {
-            st.vel = 0;
-            st.targetAngle = Math.round(st.angle / stepDeg) * stepDeg;
-          }
-        }
+    const setSheetState = (visible: boolean, transform: string) => {
+      if (visible !== lastSheetVisible) {
+        lastSheetVisible = visible;
+        sheetEl.style.visibility = visible ? "visible" : "hidden";
+        sheetEl.style.pointerEvents = visible ? "auto" : "none";
       }
-
-      // Apply 3D ring transform directly (zero React re-renders per frame)
-      if (ringRef.current) {
-        ringRef.current.style.transform = `translateZ(${-radius}px) rotateY(${st.angle}deg)`;
-      }
-
-      // Compute front-most active index & per-plate spatial depth shading
-      const rawIdx = Math.round(-st.angle / stepDeg);
-      const normIdx = ((rawIdx % count) + count) % count;
-
-      if (normIdx !== st.lastActiveIdx) {
-        st.lastActiveIdx = normIdx;
-        setActiveIndex(normIdx);
-      }
-
-      for (let i = 0; i < count; i++) {
-        const node = plateRefs.current[i];
-        if (!node) continue;
-        const plateWorldDeg = i * stepDeg + st.angle;
-        const rad = (plateWorldDeg * Math.PI) / 180;
-        const frontness = (Math.cos(rad) + 1) * 0.5; // 1 = front, 0 = back
-        const opacity = 0.24 + 0.76 * Math.pow(frontness, 1.45);
-        const brightness = 0.45 + 0.55 * Math.pow(frontness, 1.2);
-        node.style.opacity = opacity.toFixed(3);
-        node.style.filter = `brightness(${brightness.toFixed(3)})`;
+      if (transform !== lastSheetTransform) {
+        lastSheetTransform = transform;
+        sheetEl.style.transform = transform;
       }
     };
 
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [count, radius, stepDeg]);
+    const applyProgress = () => {
+      rafId = 0;
 
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest("button")) return;
-    const st = physRef.current;
-    st.dragging = true;
-    st.captured = false;
-    st.targetAngle = null;
-    st.vel = 0;
-    st.startX = e.clientX;
-    st.lastX = e.clientX;
-    st.totalDragPx = 0;
-  };
+      const vh = metrics.vh;
+      const scrolledPastTop = window.scrollY - metrics.sectionTop;
 
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    const st = physRef.current;
-    if (!st.dragging) return;
-    const dx = e.clientX - st.lastX;
-    st.lastX = e.clientX;
-    st.totalDragPx += Math.abs(dx);
-    if (!st.captured && st.totalDragPx > 5) {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      st.captured = true;
-    }
-    const degDelta = dx * 0.26;
-    st.angle += degDelta;
-    st.vel = degDelta;
-  };
+      if (prefersReducedMotion) {
+        setSheetState(scrolledPastTop >= -2, "");
+        trackEl.style.transform = "";
+        return;
+      }
 
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
-    const st = physRef.current;
-    if (!st.dragging) return;
-    st.dragging = false;
-    st.captured = false;
-    // If released without momentum, snap to nearest plate
-    if (Math.abs(st.vel) < 0.25) {
-      st.vel = 0;
-      st.targetAngle = Math.round(st.angle / stepDeg) * stepDeg;
-    }
-  };
+      // 1:1 thelinestudio.com linear corner tilt: (15% X, 110% Y, +15deg) -> (0, 0, 0deg) over vh / 1.12
+      const enterSpan = vh / 1.12;
+      const pIn = clamp(scrolledPastTop / enterSpan, 0, 1);
 
-  const onWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    // Respond smoothly to horizontal trackpad swipe or Shift+Wheel without blocking normal vertical scroll
-    const horiz = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.shiftKey ? e.deltaY : 0;
-    if (Math.abs(horiz) > 4) {
-      const st = physRef.current;
-      st.targetAngle = null;
-      st.vel = Math.max(-5.5, Math.min(5.5, st.vel - horiz * 0.032));
-    }
-  };
+      if (pIn <= 0.0005) {
+        setSheetState(false, "translate3d(15%, 110%, 0) rotate(15deg)");
+      } else if (pIn >= 0.9995) {
+        setSheetState(true, "");
+      } else {
+        const rem = 1 - pIn;
+        const tx = 15 * rem;
+        const ty = 110 * rem;
+        const deg = 15 * rem;
+        setSheetState(
+          true,
+          `translate3d(${tx.toFixed(3)}%, ${ty.toFixed(3)}%, 0) rotate(${deg.toFixed(3)}deg)`,
+        );
+      }
 
-  const handlePlateClick = (idx: number, project: ProtoProject) => {
-    // Ignore clicks that were actually drags
-    if (physRef.current.totalDragPx > 10) return;
-    if (idx === activeIndex) {
-      setInspected(project);
-    } else {
-      rotateToIndex(idx);
-    }
-  };
+      if (!metrics.isDesktop || metrics.maxDx <= 0) {
+        trackEl.style.transform = "";
+        return;
+      }
+
+      // Hold dx = 0 while tilting so Alta Systems + Virgilio Acoustics ride cleanly on the slanted sheet,
+      // then glide smoothly across all 4 projects once the sheet settles flat (scrolledPastTop >= enterSpan * 0.92).
+      const horizStart = enterSpan * 0.92;
+      const horizSpan = Math.max(1, metrics.maxStickyScroll - horizStart);
+      const pHoriz = clamp((scrolledPastTop - horizStart) / horizSpan, 0, 1);
+      const dx = pHoriz * metrics.maxDx;
+
+      trackEl.style.transform =
+        dx <= 0.01 ? "" : `translate3d(${(-dx).toFixed(2)}px, 0, 0)`;
+    };
+
+    const measure = () => {
+      metrics.isDesktop = window.innerWidth >= 768;
+      metrics.vh = Math.max(1, window.innerHeight);
+      const rect = sectionEl.getBoundingClientRect();
+      metrics.sectionTop = rect.top + window.scrollY;
+      metrics.maxStickyScroll = Math.max(
+        1,
+        sectionEl.offsetHeight - metrics.vh,
+      );
+      metrics.maxDx = Math.max(0, trackEl.scrollWidth - viewportEl.clientWidth);
+      applyProgress();
+    };
+
+    const scheduleUpdate = () => {
+      if (!isNearViewport) return;
+      if (!rafId) {
+        rafId = requestAnimationFrame(applyProgress);
+      }
+    };
+
+    const onReducedMotionChange = (e: MediaQueryListEvent) => {
+      prefersReducedMotion = e.matches;
+      measure();
+    };
+
+    measure();
+
+    const ro = new ResizeObserver(measure);
+    ro.observe(sectionEl);
+    ro.observe(trackEl);
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        const intersecting = Boolean(entries[0]?.isIntersecting);
+        const wasNear = isNearViewport;
+        isNearViewport = intersecting;
+        if (intersecting) {
+          measure();
+        } else if (wasNear) {
+          // Commit clamped boundary frame cleanly when leaving viewport
+          applyProgress();
+        }
+      },
+      { rootMargin: "240px 0px" },
+    );
+    io.observe(sectionEl);
+
+    window.addEventListener("scroll", scheduleUpdate, { passive: true });
+    window.addEventListener("resize", measure, { passive: true });
+    reducedMotionQuery.addEventListener("change", onReducedMotionChange);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      ro.disconnect();
+      io.disconnect();
+      window.removeEventListener("scroll", scheduleUpdate);
+      window.removeEventListener("resize", measure);
+      reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
+    };
+  }, []);
 
   return (
     <section
-      aria-label="Selected Works — 3D Exhibition Ring"
-      className="relative w-full overflow-hidden border-b border-white/[0.12] bg-[#050608] py-20 md:py-28"
+      ref={sectionRef}
+      aria-label="Projects — Featured Horizontal Showcase"
+      className="pointer-events-none relative min-h-[195vh] w-full bg-transparent md:min-h-[400vh]"
     >
-      {/* Subtle architectural obsidian floor sheen horizon */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-[56%] h-px bg-gradient-to-r from-transparent via-white/15 to-transparent"
-      />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-[56%] h-56"
-        style={{
-          background:
-            "radial-gradient(60% 100% at 50% 0%, rgba(255,255,255,0.045) 0%, rgba(5,6,8,0) 75%)",
-        }}
-      />
-
-      {/* Section Header + Precision Controls */}
-      <div className="mx-auto flex w-full max-w-[1380px] flex-wrap items-end justify-between gap-6 px-6 sm:px-10">
-        <div>
-          <h2 className="text-[clamp(2.4rem,4.6vw,4rem)] leading-[0.96] tracking-[-0.025em] text-white"
-            style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
-          >
-            Selected Works
-          </h2>
-        </div>
-
-        <div className="flex items-center gap-4">
-          <span
-            className="text-[11px] tracking-[0.2em] text-[#B5B3AB] uppercase tabular-nums"
-            style={{ fontFamily: FONT_MONO }}
-          >
-            0{activeIndex + 1} / 0{count}
-          </span>
-          <div className="flex items-center border border-white/20 bg-[#080A0F]">
-            <button
-              type="button"
-              onClick={() => stepRing(-1)}
-              aria-label="Previous project"
-              className="px-3.5 py-2 font-mono text-[13px] text-[#E0DED7] transition-colors hover:bg-white hover:text-[#050608]"
-            >
-              ←
-            </button>
-            <span className="h-4 w-px bg-white/15" />
-            <button
-              type="button"
-              onClick={() => stepRing(1)}
-              aria-label="Next project"
-              className="px-3.5 py-2 font-mono text-[13px] text-[#E0DED7] transition-colors hover:bg-white hover:text-[#050608]"
-            >
-              →
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Full-Viewport 3D Cylindrical Ring */}
       <div
         ref={viewportRef}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        onWheel={onWheel}
-        className="relative mt-12 h-[430px] w-full touch-pan-y select-none cursor-grab active:cursor-grabbing sm:h-[500px] md:h-[540px]"
-        style={{
-          perspective: "1600px",
-          perspectiveOrigin: "50% 42%",
-        }}
+        className="pointer-events-none sticky top-0 min-h-dvh w-full overflow-hidden md:h-dvh"
       >
+        {/* 1:1 thelinestudio.com +15deg slanted crisp white paper sheet rising OVER the pinned Koi Pond */}
         <div
-          ref={ringRef}
-          className="absolute inset-0 m-auto"
+          ref={sheetRef}
+          className="pointer-events-auto relative flex min-h-dvh w-full origin-top-left flex-col justify-center py-20 will-change-transform md:h-full md:py-0"
           style={{
-            transformStyle: "preserve-3d",
-            transform: `translateZ(${-radius}px) rotateY(0deg)`,
+            transform: "translate3d(15%, 110%, 0) rotate(15deg)",
+            visibility: "hidden",
+            pointerEvents: "none",
           }}
         >
-          {visualProjects.map((project, i) => {
-            const isFront = i === activeIndex;
-            const slotAngle = i * stepDeg;
-            return (
-              <div
-                key={project.name}
-                ref={(el) => {
-                  plateRefs.current[i] = el;
-                }}
-                onClick={() => handlePlateClick(i, project)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    handlePlateClick(i, project);
-                  }
-                }}
-                aria-label={
-                  isFront
-                    ? `Inspect ${project.name}`
-                    : `Rotate ${project.name} to front`
-                }
-                className="group absolute left-1/2 top-[44%] w-[290px] -translate-x-1/2 -translate-y-1/2 sm:w-[410px] md:w-[490px]"
-                style={{
-                  transformStyle: "preserve-3d",
-                  transform: `rotateY(${slotAngle}deg) translateZ(${radius}px)`,
-                  backfaceVisibility: "visible",
-                }}
-              >
-                {/* Floating Architectural Project Plate */}
-                <div
-                  className={`relative overflow-hidden border bg-[#080A0F] transition-colors duration-300 ${
-                    isFront
-                      ? "border-white/40 shadow-[0_30px_90px_rgba(0,0,0,0.88)]"
-                      : "border-white/15"
-                  }`}
-                >
-                  {/* Top specular hairline */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-x-0 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white/60 to-transparent"
-                  />
+          {/* Crisp rectangular white paper surface starting at left: 0 (exposes sharp 90deg top-left corner) */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-0 -bottom-[32vh] z-0 w-[116vw] border-l border-t border-black/[0.08] bg-white shadow-[0_-18px_48px_rgba(0,0,0,0.28)]"
+          />
 
-                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#0A0D13]">
+          {/* Minimal Editorial Section Header */}
+          <div className="relative z-10 mx-auto mb-8 w-full max-w-[1380px] px-6 sm:px-10 md:mb-10">
+            <h2
+              className="text-[clamp(2.5rem,4.8vw,4.25rem)] leading-[0.95] tracking-[-0.025em] text-[#111215]"
+              style={{ fontFamily: FONT_DISPLAY, fontWeight: 400 }}
+            >
+              Projects
+            </h2>
+          </div>
+
+          {/* Horizontal Runway Track (native horizontal swipe on mobile, sticky GPU scroll-glide on desktop) */}
+          <div className="relative z-10 w-full overflow-x-auto snap-x snap-mandatory md:overflow-visible md:snap-none">
+            <div
+              ref={trackRef}
+              className="flex w-max items-start gap-6 px-6 will-change-transform sm:gap-8 sm:px-10 md:gap-9 md:pl-[max(2.5rem,calc((100vw-1380px)/2+2.5rem))] md:pr-[max(2.5rem,calc((100vw-1380px)/2+2.5rem))]"
+            >
+              {featuredWorks.map((project, idx) => (
+                <a
+                  key={project.name}
+                  href={project.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="group block w-[84vw] max-w-[640px] shrink-0 snap-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#111215] sm:w-[70vw] md:w-[min(46vw,640px)]"
+                >
+                  {/* Crisp Gallery Framed Screenshot */}
+                  <div className="relative aspect-[18/10] w-full overflow-hidden rounded-[4px] border border-black/10 bg-[#F5F4F0] shadow-[0_8px_28px_rgba(17,18,21,0.05)] transition-[border-color,box-shadow] duration-500 group-hover:border-black/25 group-hover:shadow-[0_18px_46px_rgba(17,18,21,0.11)]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={project.image}
                       alt={project.name}
                       draggable={false}
-                      className="h-full w-full object-cover transition-transform duration-700 group-hover:scale-[1.025]"
+                      loading={idx < 2 ? "eager" : "lazy"}
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
                       style={{
                         objectPosition: project.objectPosition ?? "center",
                       }}
                     />
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#050608] via-[#050608]/25 to-transparent"
-                    />
-                    {isFront && (
-                      <div
-                        className="absolute right-3.5 top-3.5 border border-white/30 bg-[#050608]/80 px-2.5 py-1 text-[10px] tracking-[0.18em] text-white uppercase backdrop-blur-sm"
-                        style={{ fontFamily: FONT_MONO }}
-                      >
-                        Inspect
-                      </div>
-                    )}
                   </div>
 
-                  {/* Crisp High-Contrast Plate Caption */}
-                  <div className="flex items-end justify-between gap-4 border-t border-white/[0.1] bg-[#07090E] px-5 py-4">
+                  {/* Clean Title + 1-Line Description + Minimal External Arrow */}
+                  <div className="mt-4 flex items-start justify-between gap-4">
                     <div className="min-w-0">
-                      <p
-                        className="text-[10px] tracking-[0.18em] text-[#B5B3AB] uppercase"
-                        style={{ fontFamily: FONT_MONO }}
-                      >
-                        {project.discipline} · {project.year}
-                      </p>
                       <h3
-                        className="mt-1 truncate text-[26px] leading-none tracking-[-0.02em] text-white sm:text-[30px]"
+                        className="text-[28px] leading-[1.06] tracking-[-0.02em] text-[#111215] transition-transform duration-300 group-hover:translate-x-0.5 sm:text-[33px]"
                         style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
                       >
                         {project.name}
                       </h3>
+                      <p
+                        className="mt-1.5 line-clamp-2 text-[14px] leading-snug text-[#55575F]"
+                        style={{ fontFamily: FONT_SANS }}
+                      >
+                        {project.line}
+                      </p>
                     </div>
+
                     <span
-                      className="shrink-0 text-[11px] tracking-[0.16em] text-[#E0DED7] uppercase"
-                      style={{ fontFamily: FONT_MONO }}
+                      aria-hidden="true"
+                      className="mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-black/15 text-[14px] text-[#111215] transition-all duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:border-[#111215] group-hover:bg-[#111215] group-hover:text-white"
                     >
-                      0{i + 1}
+                      ↗
                     </span>
                   </div>
-                </div>
-
-                {/* Glossy Obsidian Floor Reflection directly beneath plate */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none relative mt-2.5 h-[96px] w-full overflow-hidden sm:h-[120px]"
-                  style={{
-                    WebkitMaskImage:
-                      "linear-gradient(to bottom, rgba(0,0,0,0.46) 0%, rgba(0,0,0,0.16) 40%, rgba(0,0,0,0) 88%)",
-                    maskImage:
-                      "linear-gradient(to bottom, rgba(0,0,0,0.46) 0%, rgba(0,0,0,0.16) 40%, rgba(0,0,0,0) 88%)",
-                  }}
-                >
-                  <div
-                    className="h-full w-full overflow-hidden border border-white/15 bg-[#080A0F]"
-                    style={{
-                      transform: "scaleY(-1)",
-                      filter: "blur(1.2px) saturate(0.85)",
-                    }}
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={project.image}
-                      alt=""
-                      draggable={false}
-                      className="h-[190px] w-full object-cover"
-                      style={{
-                        objectPosition: project.objectPosition ?? "center",
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                </a>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
-
-      {/* Active Front Plate Summary Strip */}
-      <div className="mx-auto mt-2 flex w-full max-w-[1380px] flex-col items-center justify-between gap-4 px-6 sm:flex-row sm:px-10">
-        <p
-          className="text-center text-[14px] text-[#E0DED7] sm:text-left"
-          style={{ fontFamily: FONT_SANS }}
-        >
-          {visualProjects[activeIndex]?.line}
-        </p>
-        <div className="flex items-center gap-3">
-          {visualProjects.map((proj, idx) => (
-            <button
-              key={proj.name}
-              type="button"
-              onClick={() => rotateToIndex(idx)}
-              aria-label={`Jump to ${proj.name}`}
-              className={`h-1.5 transition-all duration-300 ${
-                idx === activeIndex
-                  ? "w-8 bg-white"
-                  : "w-2 bg-white/25 hover:bg-white/60"
-              }`}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* 3 Sculpted Monochrome Strips for Systems / ML Works */}
-      <div className="mx-auto mt-16 w-full max-w-[1380px] px-6 sm:px-10">
-        <div className="mb-4 flex items-center justify-between">
-          <span
-            className="text-[11px] tracking-[0.22em] text-[#B5B3AB] uppercase"
-            style={{ fontFamily: FONT_MONO }}
-          >
-            SYSTEMS &amp; MACHINE LEARNING ARTIFACTS
-          </span>
-          <span
-            className="text-[11px] tracking-[0.18em] text-[#B5B3AB] uppercase"
-            style={{ fontFamily: FONT_MONO }}
-          >
-            03 WORKS
-          </span>
-        </div>
-        <div className="border-t border-white/[0.12]">
-          {systemsProjects.map((project, idx) => (
-            <SystemsSpotlightStrip
-              key={project.name}
-              project={project}
-              indexLabel={`0${count + idx + 1}`}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Click-to-Inspect Lightbox Overlay */}
-      <AnimatePresence>
-        {inspected && (
-          <motion.div
-            key="project-lightbox"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.22 }}
-            onClick={() => setInspected(null)}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#050608]/92 p-5 backdrop-blur-xl sm:p-10"
-            role="dialog"
-            aria-modal="true"
-            aria-label={inspected.name}
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 14 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 10 }}
-              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-4xl overflow-hidden border border-white/25 bg-[#080A0F] shadow-[0_40px_120px_rgba(0,0,0,0.95)]"
-            >
-              {/* Top Bar */}
-              <div className="flex items-center justify-between border-b border-white/[0.12] px-6 py-4">
-                <span
-                  className="text-[11px] tracking-[0.2em] text-[#B5B3AB] uppercase"
-                  style={{ fontFamily: FONT_MONO }}
-                >
-                  {inspected.discipline} · {inspected.year}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setInspected(null)}
-                  className="border border-white/20 px-3 py-1 font-mono text-[11px] tracking-[0.18em] text-[#E0DED7] uppercase transition-colors hover:bg-white hover:text-[#050608]"
-                >
-                  Esc ×
-                </button>
-              </div>
-
-              {/* High-Res Screenshot */}
-              {inspected.image && (
-                <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#050608]">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={inspected.image}
-                    alt={inspected.name}
-                    className="h-full w-full object-cover"
-                    style={{
-                      objectPosition: inspected.objectPosition ?? "center",
-                    }}
-                  />
-                </div>
-              )}
-
-              {/* Lightbox Footer */}
-              <div className="flex flex-col justify-between gap-5 border-t border-white/[0.12] bg-[#07090E] px-6 py-6 sm:flex-row sm:items-center sm:px-8">
-                <div>
-                  <h3
-                    className="text-[34px] leading-none tracking-[-0.02em] text-white sm:text-[42px]"
-                    style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
-                  >
-                    {inspected.name}
-                  </h3>
-                  <p
-                    className="mt-2.5 text-[14px] text-[#E0DED7]"
-                    style={{ fontFamily: FONT_SANS }}
-                  >
-                    {inspected.line}
-                  </p>
-                </div>
-
-                {inspected.href ? (
-                  <a
-                    href={inspected.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex shrink-0 items-center justify-center gap-2 border border-white bg-white px-5 py-2.5 font-mono text-[11px] font-medium tracking-[0.18em] text-[#050608] uppercase transition-colors hover:bg-transparent hover:text-white"
-                  >
-                    <span>Visit</span>
-                    <span aria-hidden="true">↗</span>
-                  </a>
-                ) : (
-                  <span
-                    className="shrink-0 border border-white/20 px-4 py-2 text-[11px] tracking-[0.18em] text-[#B5B3AB] uppercase"
-                    style={{ fontFamily: FONT_MONO }}
-                  >
-                    Native Binary
-                  </span>
-                )}
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </section>
   );
 }
 
+/* ============================================================================
+   PART B: ArchiveProjectsList
+   Minimal Gallery White List with Uncropped Original-Aspect Hover Image Preview
+   ============================================================================ */
+
+const PREVIEW_MAX_W = 440;
+const PREVIEW_MAX_H = 300;
+
+function ArchiveRowContent({ project }: { project: ProtoProject }) {
+  return (
+    <div className="flex items-center justify-between gap-6">
+      <div className="min-w-0">
+        <h3
+          className="text-[28px] leading-[1.06] tracking-[-0.02em] text-[#111215] transition-transform duration-300 group-hover:translate-x-1 sm:text-[36px]"
+          style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
+        >
+          {project.name}
+        </h3>
+        <p
+          className="mt-2 max-w-2xl text-[14px] leading-relaxed text-[#55575F] sm:text-[14.5px]"
+          style={{ fontFamily: FONT_SANS }}
+        >
+          {project.line}
+        </p>
+      </div>
+
+      {project.href && (
+        <span
+          aria-hidden="true"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-black/15 text-[13px] text-[#111215] transition-all duration-300 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:border-[#111215] group-hover:bg-[#111215] group-hover:text-white"
+        >
+          ↗
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ArchiveProjectsList() {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const listRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const motionRef = useRef({
+    curX: 0,
+    curY: 0,
+    targetX: 0,
+    targetY: 0,
+    visible: false,
+    rafId: 0,
+  });
+
+  const [hoveredProject, setHoveredProject] = useState<ProtoProject | null>(
+    null,
+  );
+  const [renderedProject, setRenderedProject] = useState<ProtoProject | null>(
+    null,
+  );
+
+  // Pre-warm archive preview images once the section approaches the viewport
+  useEffect(() => {
+    const sec = sectionRef.current;
+    if (!sec) return;
+    let warmed = false;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!warmed && entries[0]?.isIntersecting) {
+          warmed = true;
+          for (const item of archiveWorks) {
+            if (item.image) {
+              const img = new window.Image();
+              img.src = item.image;
+            }
+          }
+          io.disconnect();
+        }
+      },
+      { rootMargin: "300px 0px" },
+    );
+    io.observe(sec);
+    return () => io.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const m = motionRef.current;
+    return () => {
+      if (m.rafId) cancelAnimationFrame(m.rafId);
+    };
+  }, []);
+
+  const ensureListRect = () => {
+    const el = listRef.current;
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    const rect = { left: r.left, top: r.top, width: r.width, height: r.height };
+    listRectRef.current = rect;
+    return rect;
+  };
+
+  const getPreviewDims = () => {
+    const el = previewRef.current;
+    const w = el && el.offsetWidth > 40 ? el.offsetWidth : PREVIEW_MAX_W;
+    const h = el && el.offsetHeight > 40 ? el.offsetHeight : 250;
+    return { w, h };
+  };
+
+  const commitPreviewPos = (x: number, y: number) => {
+    const previewEl = previewRef.current;
+    if (previewEl) {
+      previewEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
+    }
+  };
+
+  const startLerpLoop = () => {
+    const m = motionRef.current;
+    if (m.rafId) return;
+
+    const tick = () => {
+      const dx = m.targetX - m.curX;
+      const dy = m.targetY - m.curY;
+      m.curX += dx * 0.22;
+      m.curY += dy * 0.22;
+      commitPreviewPos(m.curX, m.curY);
+
+      if (Math.hypot(dx, dy) > 0.35 && m.visible) {
+        m.rafId = requestAnimationFrame(tick);
+      } else {
+        m.curX = m.targetX;
+        m.curY = m.targetY;
+        commitPreviewPos(m.curX, m.curY);
+        m.rafId = 0;
+      }
+    };
+
+    m.rafId = requestAnimationFrame(tick);
+  };
+
+  const computeTargetFromPointer = (clientX: number, clientY: number) => {
+    const rect = listRectRef.current ?? ensureListRect();
+    if (!rect) return null;
+    const { w: pw, h: ph } = getPreviewDims();
+    const relX = clientX - rect.left;
+    const relY = clientY - rect.top;
+
+    // Position gracefully to the right so it never obscures the project title or copy
+    const minX = Math.max(16, rect.width * 0.52);
+    const maxX = Math.max(minX, rect.width - pw - 64);
+    const desiredX = clamp(relX + 36, minX, maxX);
+
+    const maxY = Math.max(12, rect.height - ph - 12);
+    const desiredY = clamp(relY - ph * 0.5, 12, maxY);
+
+    return { x: desiredX, y: desiredY };
+  };
+
+  const handleRowPointerEnter = (
+    project: ProtoProject,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (e.pointerType === "touch") return;
+    ensureListRect();
+
+    if (!project.image) {
+      motionRef.current.visible = false;
+      setHoveredProject(null);
+      return;
+    }
+
+    const pos = computeTargetFromPointer(e.clientX, e.clientY);
+    const m = motionRef.current;
+    if (pos) {
+      m.targetX = pos.x;
+      m.targetY = pos.y;
+      if (!m.visible) {
+        m.curX = pos.x;
+        m.curY = pos.y;
+        commitPreviewPos(pos.x, pos.y);
+      } else {
+        startLerpLoop();
+      }
+    }
+    m.visible = true;
+    setRenderedProject(project);
+    setHoveredProject(project);
+  };
+
+  const handleRowPointerMove = (
+    hasImage: boolean,
+    e: React.PointerEvent<HTMLElement>,
+  ) => {
+    if (e.pointerType === "touch" || !hasImage) return;
+    const pos = computeTargetFromPointer(e.clientX, e.clientY);
+    if (!pos) return;
+    const m = motionRef.current;
+    m.targetX = pos.x;
+    m.targetY = pos.y;
+    startLerpLoop();
+  };
+
+  const handleRowFocus = (
+    project: ProtoProject,
+    e: React.FocusEvent<HTMLElement>,
+  ) => {
+    if (!project.image) {
+      motionRef.current.visible = false;
+      setHoveredProject(null);
+      return;
+    }
+    const rect = ensureListRect();
+    if (!rect) return;
+    const { w: pw, h: ph } = getPreviewDims();
+    const rowRect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(16, rect.width - pw - 64);
+    const maxY = Math.max(12, rect.height - ph - 12);
+    const y = clamp(
+      rowRect.top - rect.top + rowRect.height * 0.5 - ph * 0.5,
+      12,
+      maxY,
+    );
+    const m = motionRef.current;
+    m.curX = x;
+    m.curY = y;
+    m.targetX = x;
+    m.targetY = y;
+    m.visible = true;
+    commitPreviewPos(x, y);
+    setRenderedProject(project);
+    setHoveredProject(project);
+  };
+
+  const handleListLeave = () => {
+    listRectRef.current = null;
+    motionRef.current.visible = false;
+    setHoveredProject(null);
+  };
+
+  const isPreviewVisible = hoveredProject !== null;
+
+  return (
+    <section
+      ref={sectionRef}
+      aria-label="Additional Projects Archive"
+      className="relative w-full bg-white pb-20 pt-8 md:pb-28 md:pt-12"
+    >
+      <div className="mx-auto w-full max-w-[1380px] px-6 sm:px-10">
+        {/* Minimal Hairline Index List + Floating Uncropped GPU Preview */}
+        <div
+          ref={listRef}
+          onPointerLeave={handleListLeave}
+          className="relative border-t border-black/10"
+        >
+          {archiveWorks.map((project) => {
+            const hasImage = Boolean(project.image);
+            const rowClasses =
+              "group relative block w-full border-b border-black/10 px-2 py-7 transition-colors duration-250 hover:bg-[#F7F6F3] sm:px-4 sm:py-8";
+
+            if (project.href) {
+              return (
+                <a
+                  key={project.name}
+                  href={project.href}
+                  target="_blank"
+                  rel="noreferrer"
+                  onPointerEnter={(e) => handleRowPointerEnter(project, e)}
+                  onPointerMove={(e) => handleRowPointerMove(hasImage, e)}
+                  onFocus={(e) => handleRowFocus(project, e)}
+                  onBlur={handleListLeave}
+                  className={`${rowClasses} focus-visible:bg-[#F7F6F3] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#111215]`}
+                >
+                  <ArchiveRowContent project={project} />
+                </a>
+              );
+            }
+
+            return (
+              <div
+                key={project.name}
+                onPointerEnter={(e) => handleRowPointerEnter(project, e)}
+                onPointerMove={(e) => handleRowPointerMove(hasImage, e)}
+                className={rowClasses}
+              >
+                <ArchiveRowContent project={project} />
+              </div>
+            );
+          })}
+
+          {/* Floating GPU-Translated Original-Aspect Image Preview (Zero Crop, Zero Letterbox) */}
+          <div
+            ref={previewRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-0 z-30 hidden will-change-transform md:block"
+          >
+            <div
+              className={`inline-block overflow-hidden rounded-[6px] border border-black/12 bg-white shadow-[0_24px_60px_rgba(17,18,21,0.18)] transition-[opacity,transform] duration-200 ease-out ${
+                isPreviewVisible
+                  ? "scale-100 opacity-100"
+                  : "scale-[0.96] opacity-0"
+              }`}
+            >
+              {renderedProject?.image && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={renderedProject.image}
+                  src={renderedProject.image}
+                  alt=""
+                  draggable={false}
+                  decoding="async"
+                  className="block h-auto w-auto rounded-[5px]"
+                  style={{
+                    maxWidth: `${PREVIEW_MAX_W}px`,
+                    maxHeight: `${PREVIEW_MAX_H}px`,
+                  }}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
 
 /* ============================================================================
-   SECTION 4: HonorsPhysicsVault (REAL 2D RIGID-BODY COLLIDING OBSIDIAN PLAQUES)
+   PART C: HonorsPhysicsVault
+   Interactive 2D Rigid-Body Colliding Gallery-White Porcelain Plaques
    ============================================================================ */
 
 interface PlaqueBody {
@@ -747,9 +646,39 @@ function HonorsPhysicsVault() {
     throwVy: 0,
   });
 
+  const wakeVaultRef = useRef<() => void>(() => {});
+
   useEffect(() => {
     const vault = vaultRef.current;
     if (!vault) return;
+
+    let rafId = 0;
+    let prevTime = performance.now();
+    let inView = false;
+
+    const commitTransforms = () => {
+      const sim = simRef.current;
+      const bodies = sim.bodies;
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i];
+        const el = plaqueRefs.current[i];
+        if (el) {
+          const lift = i === sim.dragIdx ? 1.03 : 1.0;
+          el.style.transform = `translate3d(${b.x.toFixed(2)}px, ${b.y.toFixed(
+            2,
+          )}px, 0) rotate(${b.angle.toFixed(2)}deg) scale(${lift})`;
+        }
+        const sheenEl = sheenRefs.current[i];
+        if (sheenEl) {
+          const speed = Math.hypot(b.vx, b.vy);
+          const intensity = Math.min(
+            1,
+            0.22 + speed * 0.08 + (i === sim.dragIdx ? 0.45 : 0),
+          );
+          sheenEl.style.opacity = intensity.toFixed(3);
+        }
+      }
+    };
 
     const layoutBodies = (preserveMotion: boolean) => {
       const rect = vault.getBoundingClientRect();
@@ -817,17 +746,15 @@ function HonorsPhysicsVault() {
         }
       }
       sim.bodies = nextBodies;
+      commitTransforms();
     };
 
-    layoutBodies(false);
-    const ro = new ResizeObserver(() => layoutBodies(true));
-    ro.observe(vault);
-
-    let rafId = 0;
-    let prevTime = performance.now();
-
     const step = (now: number) => {
-      rafId = requestAnimationFrame(step);
+      if (!inView) {
+        rafId = 0;
+        return;
+      }
+
       const dt = Math.min((now - prevTime) / 1000, 0.04);
       const dt60 = dt * 60;
       prevTime = now;
@@ -845,13 +772,11 @@ function HonorsPhysicsVault() {
           continue;
         }
 
-        // Gentle spring pull back to architectural resting bay
         const dxHome = b.homeX - b.x;
         const dyHome = b.homeY - b.y;
         b.vx += dxHome * 0.015 * dt60;
         b.vy += dyHome * 0.015 * dt60;
 
-        // Cursor repulsion field physically nudging & pushing plaques away
         if (sim.cursorActive && sim.dragIdx === -1) {
           const cx = b.x + b.w * 0.5;
           const cy = b.y + b.h * 0.5;
@@ -866,16 +791,14 @@ function HonorsPhysicsVault() {
             const ny = ry / dist;
             b.vx += nx * strength;
             b.vy += ny * strength;
-            // Off-center torque for tactile physical twist
-            const torque = (nx * (sim.cursorY - cy) - ny * (sim.cursorX - cx)) * 0.0014;
+            const torque =
+              (nx * (sim.cursorY - cy) - ny * (sim.cursorX - cx)) * 0.0014;
             b.omega += torque * strength;
           }
         }
 
-        // Restoring angular spring back toward crisp horizontal alignment
         b.omega += -b.angle * 0.032 * dt60;
 
-        // Friction damping
         const linDamp = Math.pow(0.915, dt60);
         const angDamp = Math.pow(0.88, dt60);
         b.vx *= linDamp;
@@ -951,7 +874,8 @@ function HonorsPhysicsVault() {
         }
       }
 
-      // 3. Vault wall collisions with metallic deflection
+      // 3. Vault wall collisions + sleep detection
+      let maxActivity = 0;
       for (let i = 0; i < n; i++) {
         const b = bodies[i];
         const minX = wallPad;
@@ -988,33 +912,56 @@ function HonorsPhysicsVault() {
           }
         }
 
-        // Commit GPU-accelerated transform directly to plaque DOM node
-        const el = plaqueRefs.current[i];
-        if (el) {
-          const lift = i === sim.dragIdx ? 1.03 : 1.0;
-          el.style.transform = `translate3d(${b.x.toFixed(2)}px, ${b.y.toFixed(
-            2,
-          )}px, 0) rotate(${b.angle.toFixed(2)}deg) scale(${lift})`;
-        }
+        maxActivity = Math.max(
+          maxActivity,
+          Math.hypot(b.vx, b.vy),
+          Math.hypot(b.homeX - b.x, b.homeY - b.y) * 0.15,
+          Math.abs(b.omega),
+          Math.abs(b.angle) * 0.25,
+        );
+      }
 
-        // Dynamic metallic edge sheen driven by velocity + cursor proximity
-        const sheenEl = sheenRefs.current[i];
-        if (sheenEl) {
-          const speed = Math.hypot(b.vx, b.vy);
-          const sheenAngle = 115 + b.angle * 4 + b.vx * 3.5;
-          const intensity = Math.min(0.36, 0.07 + speed * 0.025 + (i === sim.dragIdx ? 0.14 : 0));
-          sheenEl.style.background = `linear-gradient(${sheenAngle.toFixed(
-            1,
-          )}deg, transparent 15%, rgba(255,255,255,${intensity.toFixed(
-            3,
-          )}) 48%, transparent 82%)`;
-        }
+      commitTransforms();
+
+      if (sim.cursorActive || sim.dragIdx !== -1 || maxActivity > 0.04) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        rafId = 0;
       }
     };
 
-    rafId = requestAnimationFrame(step);
+    const wake = () => {
+      if (!rafId && inView) {
+        prevTime = performance.now();
+        rafId = requestAnimationFrame(step);
+      }
+    };
+    wakeVaultRef.current = wake;
+
+    layoutBodies(false);
+    const ro = new ResizeObserver(() => {
+      layoutBodies(true);
+      wake();
+    });
+    ro.observe(vault);
+
+    const io = new IntersectionObserver(
+      (entries) => {
+        inView = Boolean(entries[0]?.isIntersecting);
+        if (inView) wake();
+        else if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      },
+      { rootMargin: "0px" },
+    );
+    io.observe(vault);
+
     return () => {
-      cancelAnimationFrame(rafId);
+      wakeVaultRef.current = () => {};
+      if (rafId) cancelAnimationFrame(rafId);
+      io.disconnect();
       ro.disconnect();
     };
   }, []);
@@ -1029,6 +976,7 @@ function HonorsPhysicsVault() {
     sim.cursorX = x;
     sim.cursorY = y;
     sim.cursorActive = true;
+    wakeVaultRef.current();
 
     if (sim.dragIdx !== -1) {
       const b = sim.bodies[sim.dragIdx];
@@ -1080,6 +1028,7 @@ function HonorsPhysicsVault() {
     sim.lastDragTime = e.timeStamp;
     sim.throwVx = 0;
     sim.throwVy = 0;
+    wakeVaultRef.current();
   };
 
   const onVaultPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1091,66 +1040,67 @@ function HonorsPhysicsVault() {
     if (sim.dragIdx !== -1) {
       const b = sim.bodies[sim.dragIdx];
       if (b) {
-        // Toss plaque with capped realistic velocity
         b.vx = Math.max(-22, Math.min(22, sim.throwVx * 1.15));
         b.vy = Math.max(-22, Math.min(22, sim.throwVy * 1.15));
         b.omega = (b.vx - b.vy) * 0.14;
       }
       sim.dragIdx = -1;
+      wakeVaultRef.current();
     }
   };
 
   return (
     <section
-      aria-label="Honors — Sculpted Obsidian Physics Vault"
-      className="relative w-full bg-[#050608] py-20 md:py-28"
+      aria-label="Recognition — Interactive Physics Vault"
+      className="relative w-full border-t border-black/10 bg-white py-20 md:py-28"
     >
       <div className="mx-auto w-full max-w-[1380px] px-6 sm:px-10">
         {/* Header */}
         <div className="mb-10 flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h2 className="text-[clamp(2.4rem,4.6vw,4rem)] leading-[0.96] tracking-[-0.025em] text-white"
-              style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
+            <h2
+              className="text-[clamp(2.4rem,4.6vw,4rem)] leading-[0.96] tracking-[-0.025em] text-[#111215]"
+              style={{ fontFamily: FONT_DISPLAY, fontWeight: 400 }}
             >
               Recognition
             </h2>
           </div>
           <span
-            className="text-[11px] tracking-[0.2em] text-[#B5B3AB] uppercase"
+            className="text-[11px] tracking-[0.2em] text-[#666870] uppercase"
             style={{ fontFamily: FONT_MONO }}
           >
             PUSH · GRAB · TOSS
           </span>
         </div>
 
-        {/* Interactive Hairline Physics Vault (h-[280px]) */}
+        {/* Interactive Hairline Gallery Vault (h-[280px]) */}
         <div
           ref={vaultRef}
           onPointerMove={onVaultPointerMove}
           onPointerLeave={onVaultPointerLeave}
           onPointerUp={onVaultPointerUp}
           onPointerCancel={onVaultPointerUp}
-          className="relative h-[280px] w-full overflow-hidden border border-white/20 bg-[#07090D] select-none touch-none"
+          className="relative h-[280px] w-full overflow-hidden rounded-[6px] border border-black/12 bg-[#F8F7F4] select-none touch-none"
         >
-          {/* Subtle architectural vault crosshairs & overhead studio lighting */}
+          {/* Whisper-subtle gallery crosshairs & overhead alabaster lighting */}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                "radial-gradient(65% 90% at 50% 0%, rgba(255,255,255,0.065) 0%, rgba(7,9,13,0) 72%)",
+                "radial-gradient(65% 90% at 50% 0%, rgba(255,255,255,0.92) 0%, rgba(248,247,244,0) 74%)",
             }}
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-white/[0.05]"
+            className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-black/[0.04]"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-white/[0.05]"
+            className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/[0.04]"
           />
 
-          {/* 4 Heavy Tactile Sculpted Obsidian-and-Silver Plaques */}
+          {/* 4 Tactile Sculpted Gallery-Porcelain Plaques */}
           {protoAwards.map((award, idx) => (
             <div
               key={award.title}
@@ -1158,44 +1108,50 @@ function HonorsPhysicsVault() {
                 plaqueRefs.current[idx] = el;
               }}
               onPointerDown={(e) => onPlaquePointerDown(idx, e)}
-              className="absolute left-0 top-0 flex cursor-grab flex-col justify-between overflow-hidden border border-white/25 bg-gradient-to-br from-[#11151E] via-[#090C12] to-[#050608] p-4 shadow-[0_14px_34px_rgba(0,0,0,0.85)] active:cursor-grabbing sm:p-5"
+              className="absolute left-0 top-0 flex cursor-grab flex-col justify-between overflow-hidden rounded-[4px] border border-black/15 bg-white p-4 text-[#111215] shadow-[0_12px_30px_rgba(0,0,0,0.08)] active:cursor-grabbing sm:p-5"
               style={{
                 willChange: "transform",
               }}
             >
-              {/* Metallic top specular bevel */}
+              {/* Crisp gallery top hairline accent */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-white/15 via-white/75 to-white/15"
+                className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-black/15 to-transparent"
               />
-              {/* Velocity-reactive metallic sheen */}
+              {/* Velocity-reactive alabaster sheen (opacity-only compositor layer) */}
               <div
                 ref={(el) => {
                   sheenRefs.current[idx] = el;
                 }}
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0"
+                style={{
+                  background:
+                    "linear-gradient(118deg, transparent 15%, rgba(17,18,21,0.05) 48%, transparent 82%)",
+                  opacity: 0.22,
+                  willChange: "opacity",
+                }}
               />
 
               <div className="relative z-10 flex items-center justify-between gap-2">
                 <span
-                  className="text-[10px] tracking-[0.2em] text-[#B5B3AB] uppercase tabular-nums"
+                  className="text-[10px] tracking-[0.2em] text-[#666870] uppercase tabular-nums"
                   style={{ fontFamily: FONT_MONO }}
                 >
                   {award.year}
                 </span>
-                <span className="h-1.5 w-1.5 bg-white/70" />
+                <span className="h-1.5 w-1.5 bg-[#111215]/75" />
               </div>
 
               <div className="relative z-10">
                 <h3
-                  className="text-[20px] leading-[1.06] tracking-[-0.015em] text-white sm:text-[23px]"
+                  className="text-[20px] leading-[1.08] tracking-[-0.015em] text-[#111215] sm:text-[23px]"
                   style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
                 >
                   {award.title}
                 </h3>
                 <p
-                  className="mt-1.5 text-[11px] tracking-[0.06em] text-[#E0DED7]"
+                  className="mt-1.5 text-[11.5px] tracking-[0.04em] text-[#55575F]"
                   style={{ fontFamily: FONT_SANS }}
                 >
                   {award.issuer}
@@ -1210,58 +1166,19 @@ function HonorsPhysicsVault() {
 }
 
 /* ============================================================================
-   MAIN COMPONENT EXPORT: ProtoIglooSpatial
+   MAIN COMPONENT EXPORT: StudioSections
    ============================================================================ */
 
 export default function StudioSections() {
   return (
-    <div className="relative z-10 w-full bg-[#050608] text-white selection:bg-white selection:text-[#050608]">
-{/* 2. Projects — Full-Viewport 3D Cylindrical Exhibition Ring + Mirror Reflections */}
-      <SpatialCylinderGallery />
-{/* 4. Honors — Real 2D Physics-Colliding Sculpted Obsidian Vault */}
-      <HonorsPhysicsVault />
-
-      {/* High-Contrast Architectural Footer */}
-      <footer className="border-t border-white/[0.12] bg-[#050608] pb-24 pt-12">
-        <div className="mx-auto flex w-full max-w-[1380px] flex-col justify-between gap-8 px-6 sm:flex-row sm:items-end sm:px-10">
-          <div>
-            <p
-              className="text-[28px] leading-none tracking-[-0.02em] text-white"
-              style={{ fontFamily: FONT_SERIF, fontWeight: 500 }}
-            >
-              {identity.name}
-            </p>
-            <a
-              href={`mailto:${identity.email}`}
-              className="mt-2.5 inline-block text-[13px] tracking-[0.12em] text-[#E0DED7] transition-colors hover:text-white"
-              style={{ fontFamily: FONT_MONO }}
-            >
-              {identity.email}
-            </a>
-          </div>
-
-          <nav aria-label="External profiles" className="flex flex-wrap gap-6">
-            {identity.links.map((link) => (
-              <a
-                key={link.label}
-                href={link.href}
-                target="_blank"
-                rel="noreferrer"
-                className="group inline-flex items-center gap-1.5 text-[11px] tracking-[0.2em] text-[#E0DED7] uppercase transition-colors hover:text-white"
-                style={{ fontFamily: FONT_MONO }}
-              >
-                <span>{link.label}</span>
-                <span
-                  aria-hidden="true"
-                  className="transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
-                >
-                  ↗
-                </span>
-              </a>
-            ))}
-          </nav>
-        </div>
-      </footer>
+    <div className="pointer-events-none relative z-10 w-full bg-transparent text-[#111215] selection:bg-[#111215] selection:text-white">
+      {/* A. Featured Projects — +15deg Slanted White Paper Tilt into Horizontal Sideways Runway */}
+      <FeaturedHorizontalRunway />
+      {/* B & C. Remaining Projects Archive + Recognition Physics Vault on Solid Gallery White */}
+      <div className="pointer-events-auto relative z-10 bg-white">
+        <ArchiveProjectsList />
+        <HonorsPhysicsVault />
+      </div>
     </div>
   );
 }

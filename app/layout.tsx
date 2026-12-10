@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
 import {
   Cormorant_Garamond,
+  DM_Serif_Display,
   Geist,
   Geist_Mono,
+  Inter,
+  JetBrains_Mono,
   Monoton,
   Space_Grotesk,
 } from "next/font/google";
@@ -36,11 +39,33 @@ const monoton = Monoton({
   weight: "400",
 });
 
-// High-contrast editorial serif for Studio monumental backdrop
+// High-contrast editorial serif for Studio DAVID hero backdrop
 const cormorant = Cormorant_Garamond({
   variable: "--font-cormorant",
   subsets: ["latin"],
+  weight: ["500", "600"],
+  style: ["normal"],
+});
+
+// Authoritative upright Harvey-style display serif for monolith & editorial headlines
+const dmSerifDisplay = DM_Serif_Display({
+  variable: "--font-harvey",
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal"],
+});
+
+// Exact deckerj.com hero floating glyph fonts (JetBrains Mono 500 + Inter 300)
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
+  subsets: ["latin"],
   weight: ["500"],
+});
+
+const inter = Inter({
+  variable: "--font-inter",
+  subsets: ["latin"],
+  weight: ["300"],
 });
 
 // metadata for seo and social sharing (title, description, favicon, image)
@@ -66,8 +91,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en">
+      <head>
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `if("scrollRestoration" in history){history.scrollRestoration="manual";}window.scrollTo(0,0);`,
+          }}
+        />
+      </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} ${monoton.variable} ${cormorant.variable} antialiased`}
+        className={`${geistSans.variable} ${geistMono.variable} ${spaceGrotesk.variable} ${monoton.variable} ${cormorant.variable} ${dmSerifDisplay.variable} ${jetbrainsMono.variable} ${inter.variable} antialiased`}
       >
         {/* render all content on page */}
         {children}

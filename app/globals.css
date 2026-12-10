@@ -629,3 +629,29 @@
     transform: translate3d(0, 0, 0);
   }
 }
+
+/* Pure GPU compositor-thread marquee for the Studio 3D monolith backdrop (0ms JS) */
+@keyframes studio-marquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.studio-marquee-track {
+  animation: studio-marquee 28s linear infinite;
+  animation-play-state: paused;
+  will-change: transform;
+}
+
+.studio-marquee-track.is-running {
+  animation-play-state: running;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .studio-marquee-track {
+    animation: none;
+  }
+}

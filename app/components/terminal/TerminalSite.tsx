@@ -130,17 +130,21 @@ export default function TerminalSite({
           <button
             type="button"
             onClick={onOpenStudio}
-            className="pointer-events-auto inline-flex min-h-9 items-center border border-line-soft bg-ink-900/70 px-3.5 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
+            aria-label="Switch to v3 (Studio)"
+            title="Switch to v3 (Studio)"
+            className="pointer-events-auto inline-flex min-h-9 cursor-pointer items-center border border-line-soft bg-ink-900/70 px-3 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
           >
-            Studio view
+            v3
           </button>
         )}
         <button
           type="button"
           onClick={onSwitch}
-          className="pointer-events-auto inline-flex min-h-9 items-center border border-line-soft bg-ink-900/70 px-3.5 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
+          aria-label="Switch to v2 (Synthwave)"
+          title="Switch to v2 (Synthwave)"
+          className="pointer-events-auto inline-flex min-h-9 cursor-pointer items-center border border-line-soft bg-ink-900/70 px-3 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
         >
-          Synthwave layout
+          v2
         </button>
       </div>
 
