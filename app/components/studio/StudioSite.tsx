@@ -6,9 +6,11 @@ import ConwestEditorialSection from "./ConwestEditorialSection";
 import CustomWindCursor from "./CustomWindCursor";
 import DavidBackdrop from "./DavidBackdrop";
 import FaceParticleStage from "./FaceParticleStage";
+import MonumentRidgelineFooter, {
+  MONUMENT_FOOTER_RUNWAY_DVH,
+} from "./MonumentRidgelineFooter";
 import SmoothScrollDamper from "./SmoothScrollDamper";
 import StudioSections from "./StudioSections";
-import SxlvxRevealFooter from "./SxlvxRevealFooter";
 
 // Permanent Hero atmosphere: Misty Alpine Emerald Hills & Valley Fog (D02)
 const HeroBgD02AlpineHills = dynamic(
@@ -124,13 +126,13 @@ export default function StudioSite({
         <div className="pointer-events-none relative z-20 -mt-[200dvh]">
           <StudioSections />
           <div className="pointer-events-auto relative z-10 bg-white">
-            <ConwestEditorialSection />
+            <ConwestEditorialSection tailHoldVh={MONUMENT_FOOTER_RUNWAY_DVH} />
           </div>
         </div>
       </div>
 
-      {/* Living Fukibokashi Cloud Canyon with 1:1 sxlvx.de sticky radial-ellipse circle-open reveal */}
-      <SxlvxRevealFooter />
+      {/* Minimal Evergreen Ridgeline Dither Footer with 1:1 monument.tv polygonal mountain reveal */}
+      <MonumentRidgelineFooter />
     </div>
   );
 }

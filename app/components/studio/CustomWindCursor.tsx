@@ -11,17 +11,18 @@ const SIM_RES = 128;
 const DYE_RES_HIGH = 1024;
 const DYE_RES_FALLBACK = 256;
 
-// Exact nineonelabs.co.kr Eulerian 2D Navier-Stokes solver parameters
-const CURL_STRENGTH = 3.0;
-const VELOCITY_DISSIPATION = 2.0;
-const DENSITY_DISSIPATION = 3.5;
+// Eulerian 2D Navier-Stokes solver parameters (tuned for curling eddies + light/dark legibility)
+const CURL_STRENGTH = 4.2;
+const VELOCITY_DISSIPATION = 1.45;
+const DENSITY_DISSIPATION = 2.75;
 const PRESSURE_DECAY = 0.1;
 const PRESSURE_ITERATIONS = 20;
-const SPLAT_RADIUS = 0.2;
+const SPLAT_RADIUS = 0.16;
 const SPLAT_FORCE = 6000;
 const MAX_DT = 0.016666;
 const IDLE_SLEEP_MS = 2000;
-const CLICK_COLOR_GAIN = 0.42;
+const CLICK_COLOR_GAIN = 0.4;
+const MAX_FRAME_POINTS = 64;
 
 // C04 Architectural Pointer Constants
 const INTERACTIVE_SELECTOR =
@@ -283,63 +284,71 @@ void main() {
   float dx = (hR - hL) * normScale;
   float dy = (hT - hB) * normScale;
 
-  // Fluid surface normal — silky atmospheric wind folds (not hard chrome)
-  vec3 n = normalize(vec3(dx * 2.0, dy * 2.0, 0.24));
+  // Airy glass-mist wind-fold normal (whisper-delicate silk vapour, zero heavy gel)
+  vec3 n = normalize(vec3(dx * 2.2, dy * 2.2, 0.32));
 
-  // nineonelabs.co.kr normal-gradient chromatic refraction
-  vec2 ca = n.xy * texelSize * 12.0;
+  // nineonelabs.co.kr normal-gradient chromatic refraction along curling edges
+  vec2 ca = n.xy * texelSize * 13.0;
   float rCh = texture(uTexture, vUv + ca).r;
   float gCh = texture(uTexture, vUv).g;
   float bCh = texture(uTexture, vUv - ca).b;
   vec3 refracted = vec3(rCh, gCh, bCh);
 
   float density = length(refracted);
-  if (density < 0.003) {
+  if (density < 0.0025) {
     fragColor = vec4(0.0);
     return;
   }
 
-  // Diffuse shading + glass Fresnel rim + subtle silk sheen
-  vec3 lightDir = normalize(vec3(-0.45, 0.62, 0.64));
+  // Broad atmospheric silk shading + soft Fresnel vapour rim (zero plastic specular hotspot)
+  vec3 lightDir = normalize(vec3(-0.48, 0.62, 0.62));
   float diffuse = clamp(dot(n, lightDir), 0.0, 1.0);
-  float fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.0);
+  float fresnel = pow(1.0 - clamp(n.z, 0.0, 1.0), 1.9);
   vec3 halfVec = normalize(lightDir + vec3(0.0, 0.0, 1.0));
-  float spec = pow(clamp(dot(n, halfVec), 0.0, 1.0), 14.0);
+  float silkSheen = pow(clamp(dot(n, halfVec), 0.0, 1.0), 5.0);
+
+  // Smooth vapour transmittance & feathery outer attenuation (airy glass mist)
+  float mist = 1.0 - exp(-density * 1.50);
+  float edgeFeather = smoothstep(0.003, 0.14, density);
 
   vec3 dispDelta = refracted - cC;
-  float dispStrength = clamp(length(dispDelta) * 5.5, 0.0, 1.0);
+  float dispStrength =
+    clamp(length(dispDelta) * 4.0, 0.0, 1.0) * smoothstep(0.025, 0.22, density);
+  float softRim = fresnel * mist * smoothstep(0.05, 0.42, density);
 
-  // Smooth vapour transmittance (feathery evaporating wind mist, zero hard bubble outline)
-  float mist = 1.0 - exp(-density * 1.42);
-  float softRim = fresnel * smoothstep(0.025, 0.36, density);
-
-  // Light + dark balanced mineral cool-slate / pale-cerulean / pearlescent mist body
-  vec3 slateShadow = vec3(0.24, 0.35, 0.46);
-  vec3 mineralMid  = vec3(0.47, 0.61, 0.72);
-  vec3 pearlCrest  = vec3(0.84, 0.91, 0.96);
+  // Calm editorial dual-surface glass-mist palette:
+  // Soft cool-slate shadow folds read delicately on #FFFFFF & D02 alpine sky;
+  // Luminous pearl-white crests whisper cleanly over dark Koi Pond & Fukibokashi.
+  vec3 slateShadow = vec3(0.26, 0.36, 0.48);
+  vec3 mineralMid  = vec3(0.42, 0.56, 0.70);
+  vec3 pearlCrest  = vec3(0.95, 0.98, 1.0);
 
   vec3 dyeDir = refracted / max(density, 0.001);
-  vec3 bodyColor = mix(slateShadow, mineralMid, smoothstep(0.10, 0.58, diffuse));
-  bodyColor = mix(bodyColor, pearlCrest, smoothstep(0.55, 0.95, diffuse) * 0.62 + spec * 0.34);
-  bodyColor = mix(bodyColor, bodyColor * (0.80 + 0.38 * dyeDir), 0.35);
+  vec3 bodyColor = mix(slateShadow, mineralMid, smoothstep(0.08, 0.56, diffuse));
+  bodyColor = mix(
+    bodyColor,
+    pearlCrest,
+    smoothstep(0.48, 0.94, diffuse) * 0.64 + silkSheen * 0.12
+  );
+  bodyColor = mix(bodyColor, bodyColor * (0.85 + 0.32 * dyeDir), 0.28);
 
-  // Delicate prismatic cyan-indigo-amber edge refraction along swirling filaments
-  vec3 prismCyan   = vec3(0.28, 0.76, 0.89);
-  vec3 prismIndigo = vec3(0.38, 0.45, 0.82);
-  vec3 prismAmber  = vec3(0.90, 0.70, 0.46);
+  // Delicate prismatic cyan-violet-warm-amber edge refraction along curling wisps
+  vec3 prismCyan   = vec3(0.24, 0.76, 0.91);
+  vec3 prismViolet = vec3(0.48, 0.42, 0.84);
+  vec3 prismAmber  = vec3(0.92, 0.70, 0.42);
 
   float sideMix = clamp(n.x * 0.5 + 0.5, 0.0, 1.0);
-  vec3 prismEdge = mix(prismIndigo, prismCyan, sideMix);
-  prismEdge = mix(prismEdge, prismAmber, smoothstep(0.16, 0.76, n.y) * 0.56);
+  vec3 prismEdge = mix(prismViolet, prismCyan, sideMix);
+  prismEdge = mix(prismEdge, prismAmber, smoothstep(0.14, 0.76, n.y) * 0.54);
 
-  float rimMix = clamp(softRim * 0.72 + dispStrength * 0.42, 0.0, 0.82);
-  vec3 finalColor = mix(bodyColor, prismEdge, rimMix * 0.64);
-  finalColor += pearlCrest * (softRim * 0.14 + spec * 0.12);
+  float rimMix = clamp(softRim * 0.72 + dispStrength * 0.44, 0.0, 0.74);
+  vec3 finalColor = mix(bodyColor, prismEdge, rimMix * 0.58);
+  finalColor += pearlCrest * (softRim * 0.10 + silkSheen * 0.05);
   finalColor = clamp(finalColor, 0.0, 1.0);
 
-  // Airy translucent mist alpha (soft feathery taper, never opaque gel)
-  float alpha = clamp((mist * 0.54 + softRim * 0.28 + dispStrength * 0.10) * 0.78, 0.0, 0.64);
-  alpha *= smoothstep(0.003, 0.065, density);
+  // Airy, whisper-delicate translucent glass-mist alpha (zero heavy smoke)
+  float alpha = clamp(mist * 0.44 + softRim * 0.24 + dispStrength * 0.11, 0.0, 0.52);
+  alpha *= edgeFeather;
 
   fragColor = vec4(finalColor * alpha, alpha);
 }
@@ -620,11 +629,12 @@ function destroyDoubleFBO(gl: WebGL2RenderingContext, target: DoubleFBO | null) 
 
 interface FluidEngine {
   resize: () => void;
-  splatPointer: (
-    prevX: number,
-    prevY: number,
-    x: number,
-    y: number,
+  splatFramePath: (
+    startX: number,
+    startY: number,
+    points: Float32Array,
+    pointCount: number,
+    dtMs: number,
     viewportWidth: number,
     viewportHeight: number
   ) => void;
@@ -916,61 +926,114 @@ function createFluidEngine(canvas: HTMLCanvasElement): FluidEngine | null {
     dye.swap();
   };
 
-  const splatPointer = (
-    prevX: number,
-    prevY: number,
-    x: number,
-    y: number,
+  const splatFramePath = (
+    startX: number,
+    startY: number,
+    points: Float32Array,
+    pointCount: number,
+    dtMs: number,
     viewportWidth: number,
     viewportHeight: number
   ) => {
-    if (!velocity || !dye || disposed || gl.isContextLost()) return;
+    if (!velocity || !dye || disposed || gl.isContextLost() || pointCount <= 0) {
+      return;
+    }
     const w = Math.max(1, viewportWidth);
     const h = Math.max(1, viewportHeight);
     const aspect = w / h;
 
-    const dxPx = x - prevX;
-    const dyPx = y - prevY;
-    const movementPx = Math.hypot(dxPx, dyPx);
-    if (movementPx < 0.25 || movementPx > 260) return;
+    let frameDistPx = 0;
+    let prevX = startX;
+    let prevY = startY;
+    for (let i = 0; i < pointCount; i++) {
+      const px = points[i * 2];
+      const py = points[i * 2 + 1];
+      frameDistPx += Math.hypot(px - prevX, py - prevY);
+      prevX = px;
+      prevY = py;
+    }
 
-    const t = smoothstep(2, 24, movementPx);
-    const dyeGain = 0.025 + 0.975 * t;
-    const radiusScale = 0.04 + 0.96 * t;
-    const forceGain = 0.15 + 0.85 * t;
+    if (frameDistPx < 0.25 || frameDistPx > 600) return;
 
-    const radius = Math.max(
-      0.00014,
-      (SPLAT_RADIUS / 100) * radiusScale
-    );
+    // Normalize cursor speed to an equivalent 16.67ms (60Hz) frame so
+    // 60Hz, 120Hz, 240Hz, and 1000Hz mice inject identical wind energy.
+    const safeDtMs = Math.max(dtMs, 4);
+    const equivPxPer60HzFrame = frameDistPx * (16.67 / safeDtMs);
+    const t = smoothstep(1.5, 16, equivPxPer60HzFrame);
+    const dyeGain = 0.14 + 0.86 * t;
+    const radiusScale = 0.24 + 0.76 * t;
+    const forceGain = 0.24 + 0.76 * t;
+    const dtScale = clamp(safeDtMs / 16.67, 0.24, 1.4);
 
-    const deltaUvX = correctDeltaX(dxPx / w, aspect);
-    const deltaUvY = correctDeltaY(-dyPx / h, aspect);
+    const radius = Math.max(0.00032, (SPLAT_RADIUS / 100) * radiusScale);
 
-    // Subdivide long fast flicks so ribbons never break into beads
+    // Subdivide longer frame paths so brisk curved sweeps never break into beads
     const substeps =
-      movementPx > 26 ? Math.min(6, Math.ceil(movementPx / 16)) : 1;
+      frameDistPx > 18 ? Math.min(6, Math.ceil(frameDistPx / 16)) : 1;
     const energyWeight = 1 / Math.pow(substeps, 0.72);
 
-    const vx = deltaUvX * SPLAT_FORCE * forceGain * energyWeight;
-    const vy = deltaUvY * SPLAT_FORCE * forceGain * energyWeight;
-
-    colorPhase += movementPx * 0.0042 + 0.02;
+    colorPhase += frameDistPx * 0.0046 + 0.024 * dtScale;
     const s1 = Math.sin(colorPhase);
     const s2 = Math.sin(colorPhase + 2.094);
     const s3 = Math.sin(colorPhase + 4.188);
 
-    const baseDye = 0.34 * dyeGain * energyWeight;
-    const dyeR = (0.34 + 0.17 * s1) * baseDye;
-    const dyeG = (0.48 + 0.17 * s2) * baseDye;
-    const dyeB = (0.59 + 0.17 * s3) * baseDye;
+    const baseDye = 0.44 * dyeGain * dtScale * energyWeight;
+    const dyeR = (0.36 + 0.18 * s1) * baseDye;
+    const dyeG = (0.5 + 0.18 * s2) * baseDye;
+    const dyeB = (0.62 + 0.18 * s3) * baseDye;
 
-    for (let i = 1; i <= substeps; i++) {
-      const frac = i / substeps;
-      const sx = prevX + dxPx * frac;
-      const sy = prevY + dyPx * frac;
+    if (substeps === 1) {
+      const endX = points[(pointCount - 1) * 2];
+      const endY = points[(pointCount - 1) * 2 + 1];
+      const deltaUvX = correctDeltaX((endX - startX) / w, aspect);
+      const deltaUvY = correctDeltaY(-(endY - startY) / h, aspect);
+      const vx = deltaUvX * SPLAT_FORCE * forceGain;
+      const vy = deltaUvY * SPLAT_FORCE * forceGain;
+      const uvX = clamp(endX / w, 0, 1);
+      const uvY = clamp(1 - endY / h, 0, 1);
+      splatVelocityAndDye(uvX, uvY, vx, vy, dyeR, dyeG, dyeB, radius, aspect);
+      return;
+    }
+
+    let segIndex = 0;
+    let segAx = startX;
+    let segAy = startY;
+    let segBx = points[0];
+    let segBy = points[1];
+    let segLen = Math.hypot(segBx - segAx, segBy - segAy);
+    let walked = 0;
+    let lastSubX = startX;
+    let lastSubY = startY;
+    const forceScale = substeps * energyWeight;
+
+    for (let k = 1; k <= substeps; k++) {
+      const targetDist = (k / substeps) * frameDistPx;
+      while (segIndex < pointCount - 1 && walked + segLen < targetDist) {
+        walked += segLen;
+        segIndex++;
+        segAx = segBx;
+        segAy = segBy;
+        segBx = points[segIndex * 2];
+        segBy = points[segIndex * 2 + 1];
+        segLen = Math.hypot(segBx - segAx, segBy - segAy);
+      }
+      const remain = targetDist - walked;
+      const frac = segLen > 0.0001 ? clamp(remain / segLen, 0, 1) : 1;
+      const sx = segAx + (segBx - segAx) * frac;
+      const sy = segAy + (segBy - segAy) * frac;
+
+      const subDx = sx - lastSubX;
+      const subDy = sy - lastSubY;
+      lastSubX = sx;
+      lastSubY = sy;
+
+      const deltaUvX = correctDeltaX(subDx / w, aspect);
+      const deltaUvY = correctDeltaY(-subDy / h, aspect);
+      const vx = deltaUvX * SPLAT_FORCE * forceGain * forceScale;
+      const vy = deltaUvY * SPLAT_FORCE * forceGain * forceScale;
       const uvX = clamp(sx / w, 0, 1);
       const uvY = clamp(1 - sy / h, 0, 1);
+
       splatVelocityAndDye(uvX, uvY, vx, vy, dyeR, dyeG, dyeB, radius, aspect);
     }
   };
@@ -1130,8 +1193,28 @@ function createFluidEngine(canvas: HTMLCanvasElement): FluidEngine | null {
     blit(null);
   };
 
+  const clearFBO = (target: FBO | null) => {
+    if (!target) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.viewport(0, 0, target.width, target.height);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  };
+
   const clearScreen = () => {
     if (disposed || gl.isContextLost()) return;
+    if (dye) {
+      clearFBO(dye.read);
+      clearFBO(dye.write);
+    }
+    if (velocity) {
+      clearFBO(velocity.read);
+      clearFBO(velocity.write);
+    }
+    if (pressure) {
+      clearFBO(pressure.read);
+      clearFBO(pressure.write);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clearColor(0, 0, 0, 0);
@@ -1156,7 +1239,7 @@ function createFluidEngine(canvas: HTMLCanvasElement): FluidEngine | null {
 
   return {
     resize,
-    splatPointer,
+    splatFramePath,
     splatClickBurst,
     stepAndRender,
     clearScreen,
@@ -1291,7 +1374,15 @@ export default function CustomWindCursor() {
 
     let rafId = 0;
     let lastFrameMs = 0;
+    let lastSplatMs = 0;
     let lastActivityMs = 0;
+
+    // Lightweight reusable per-frame pointer queue (zero allocation per pointermove)
+    const framePoints = new Float32Array(MAX_FRAME_POINTS * 2);
+    let framePointCount = 0;
+    let frameStartX = 0;
+    let frameStartY = 0;
+    let hasFrameStart = false;
 
     let pointerActive = false;
     let pointerVisible = false;
@@ -1409,12 +1500,19 @@ export default function CustomWindCursor() {
       }
     };
 
+    const resetFrameQueue = () => {
+      framePointCount = 0;
+      hasFrameStart = false;
+    };
+
     const stopFluidLoop = (clearCanvas: boolean) => {
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
       lastFrameMs = 0;
+      lastSplatMs = 0;
+      resetFrameQueue();
       if (clearCanvas && engine) {
         engine.clearScreen();
       }
@@ -1435,10 +1533,28 @@ export default function CustomWindCursor() {
         return;
       }
 
-      const dt = lastFrameMs
-        ? Math.min(MAX_DT, Math.max(0.001, (now - lastFrameMs) * 0.001))
-        : MAX_DT;
+      const frameDtMs = lastFrameMs ? Math.max(1, now - lastFrameMs) : 16.67;
+      const dt = Math.min(MAX_DT, Math.max(0.001, frameDtMs * 0.001));
       lastFrameMs = now;
+
+      if (framePointCount > 0 && hasFrameStart) {
+        const splatDtMs =
+          lastSplatMs > 0 && now - lastSplatMs <= 60
+            ? Math.max(4, now - lastSplatMs)
+            : Math.max(4, Math.min(33.33, frameDtMs));
+        lastSplatMs = now;
+
+        engine.splatFramePath(
+          frameStartX,
+          frameStartY,
+          framePoints,
+          framePointCount,
+          splatDtMs,
+          window.innerWidth,
+          window.innerHeight
+        );
+        resetFrameQueue();
+      }
 
       engine.stepAndRender(dt);
       rafId = window.requestAnimationFrame(tickFluid);
@@ -1471,15 +1587,24 @@ export default function CustomWindCursor() {
       crosshairPos.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0)`;
 
       if (engine && hasPrevPos) {
-        engine.splatPointer(
-          pointerX,
-          pointerY,
-          x,
-          y,
-          window.innerWidth,
-          window.innerHeight
-        );
-        wakeFluidLoop();
+        const segDist = Math.hypot(x - pointerX, y - pointerY);
+        if (segDist > 300) {
+          resetFrameQueue();
+        } else if (segDist >= 0.25) {
+          if (!hasFrameStart) {
+            frameStartX = pointerX;
+            frameStartY = pointerY;
+            hasFrameStart = true;
+            framePointCount = 0;
+          }
+          const idx =
+            framePointCount < MAX_FRAME_POINTS
+              ? framePointCount++
+              : MAX_FRAME_POINTS - 1;
+          framePoints[idx * 2] = x;
+          framePoints[idx * 2 + 1] = y;
+          wakeFluidLoop();
+        }
       }
 
       pointerX = x;
@@ -1501,6 +1626,7 @@ export default function CustomWindCursor() {
     const onPointerDown = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;
       activateCursor();
+      resetFrameQueue();
       pointerX = e.clientX;
       pointerY = e.clientY;
       hasPrevPos = true;
@@ -1534,6 +1660,8 @@ export default function CustomWindCursor() {
         setCursorVisible(false);
         setPressedVisual(false);
         hasPrevPos = false;
+        lastSplatMs = 0;
+        resetFrameQueue();
       }
     };
 
@@ -1541,6 +1669,8 @@ export default function CustomWindCursor() {
       setCursorVisible(false);
       setPressedVisual(false);
       hasPrevPos = false;
+      lastSplatMs = 0;
+      resetFrameQueue();
     };
 
     const onScroll = () => {
@@ -1635,7 +1765,7 @@ export default function CustomWindCursor() {
         ref={canvasRef}
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-[9998] h-full w-full"
-        style={{ display: "none" }}
+        style={{ display: "none", opacity: 0.76 }}
       />
 
       {/* Part B1: C04 Sumi-e Architectural Hairline Crosshair (+) — Zero-Lag Position */}

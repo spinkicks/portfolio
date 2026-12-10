@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef } from "react";
 import FukibokashiCanvas, {
   type FukibokashiCompositorHandle,
 } from "./FukibokashiBackdropCanvas";
-import { identity } from "./studioData";
+import { identity } from "../../studioData";
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;

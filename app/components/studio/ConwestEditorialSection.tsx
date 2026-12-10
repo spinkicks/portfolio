@@ -46,7 +46,11 @@ function easeInOutSine(t: number): number {
   return -(Math.cos(Math.PI * t) - 1) / 2;
 }
 
-export default function ConwestEditorialSection() {
+export default function ConwestEditorialSection({
+  tailHoldVh = 0,
+}: {
+  tailHoldVh?: number;
+}) {
   const sectionRef = useRef<HTMLElement | null>(null);
   const headlineRef = useRef<HTMLHeadingElement | null>(null);
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
@@ -120,7 +124,8 @@ export default function ConwestEditorialSection() {
 
       // Start smoothly right as the section enters the viewport (zero blank white top wait)
       const entryLead = vh * 0.45;
-      const maxStickyScroll = Math.max(sectionH - vh, 1);
+      const tailHoldPx = vh * (tailHoldVh / 100);
+      const maxStickyScroll = Math.max(sectionH - vh - tailHoldPx, 1);
       const contentEnd = Math.max(
         1,
         maxStickyScroll - Math.min(vh * 0.25, maxStickyScroll * 0.1)
@@ -241,13 +246,18 @@ export default function ConwestEditorialSection() {
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
     };
-  }, []);
+  }, [tailHoldVh]);
 
   return (
     <section
       ref={sectionRef}
       aria-label="Editorial photography and engineering ethos"
-      className="pointer-events-auto relative min-h-[380vh] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[460vh]"
+      className="pointer-events-auto relative min-h-[calc(380vh+var(--conwest-tail,0px))] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[calc(460vh+var(--conwest-tail,0px))]"
+      style={
+        tailHoldVh > 0
+          ? ({ "--conwest-tail": `${tailHoldVh}dvh` } as React.CSSProperties)
+          : undefined
+      }
     >
       <div className="sticky top-0 grid h-dvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]">
         {/* Background Editorial Headline (z-1) */}
