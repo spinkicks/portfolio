@@ -30,6 +30,35 @@ export interface WatercolorRidgeOptions {
   crestRim?: boolean;
 }
 
+const STATIC_WATERCOLOR_MAX_WIDTH = 960;
+const FOG_BAND_MAX_WIDTH = 768;
+const FOG_BAND_MAX_HEIGHT = 96;
+
+let ridgeScratchCanvas: HTMLCanvasElement | null = null;
+let fogTileScratchCanvas: HTMLCanvasElement | null = null;
+
+function acquireScratchCanvas(
+  existing: HTMLCanvasElement | null,
+  width: number,
+  height: number,
+): {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+} | null {
+  const canvas = existing ?? document.createElement("canvas");
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  const sctx = canvas.getContext("2d");
+  if (!sctx) return null;
+  sctx.globalCompositeOperation = "source-over";
+  sctx.globalAlpha = 1;
+  sctx.setTransform(1, 0, 0, 1, 0, 0);
+  sctx.clearRect(0, 0, width, height);
+  return { canvas, ctx: sctx };
+}
+
 /**
  * Paints a soft, multi-glaze translucent mineral-watercolor mountain ridge.
  * Uses 3 organically jittered glaze passes + vertical pigment-to-fog dissolution
@@ -60,18 +89,22 @@ export function paintWatercolorRidge(
     return clamp(base + undulation, 0.04, 0.96) * h;
   };
 
-  const scratch = document.createElement("canvas");
-  scratch.width = ctx.canvas.width;
-  scratch.height = ctx.canvas.height;
-  const sctx = scratch.getContext("2d");
-  if (!sctx) return crestYAt;
+  const scratchBundle = acquireScratchCanvas(
+    ridgeScratchCanvas,
+    ctx.canvas.width,
+    ctx.canvas.height,
+  );
+  if (!scratchBundle) return crestYAt;
+  ridgeScratchCanvas = scratchBundle.canvas;
+  const scratch = scratchBundle.canvas;
+  const sctx = scratchBundle.ctx;
 
   const dprX = ctx.canvas.width / Math.max(w, 1);
   const dprY = ctx.canvas.height / Math.max(h, 1);
   sctx.setTransform(dprX, 0, 0, dprY, 0, 0);
 
   let minY = h;
-  const steps = Math.max(120, Math.round(w / 5));
+  const steps = Math.max(120, Math.round(Math.min(w, STATIC_WATERCOLOR_MAX_WIDTH) / 5));
   for (let i = 0; i <= steps; i++) {
     const y = crestYAt((i / steps) * w);
     if (y < minY) minY = y;
@@ -458,13 +491,19 @@ export function mountStaticWatercolorCanvas(
     lastW = cssW;
     lastH = cssH;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = Math.round(cssW * dpr);
-    canvas.height = Math.round(cssH * dpr);
+    // Strictly cap backing dimensions to dpr=1.0 and maxWidth=1280 (soft washes upscale cleanly)
+    const scale =
+      cssW > STATIC_WATERCOLOR_MAX_WIDTH
+        ? STATIC_WATERCOLOR_MAX_WIDTH / cssW
+        : 1;
+    const backingW = Math.max(1, Math.round(cssW * scale));
+    const backingH = Math.max(1, Math.round(cssH * scale));
+    canvas.width = backingW;
+    canvas.height = backingH;
 
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(backingW / cssW, 0, 0, backingH / cssH, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
     paint(ctx, cssW, cssH);
     applyBottomMistFeather(ctx, cssW, cssH);
@@ -533,6 +572,9 @@ export const FOG_KEYFRAMES_CSS = `
   .sgb-fog-drift-rev {
     animation: sgbFogDriftB 78s linear infinite;
   }
+  .sgb-parallax-layer {
+    contain: layout style paint;
+  }
   .sgb-root:not(.sgb-paused) .sgb-fog-drift-a,
   .sgb-root:not(.sgb-paused) .sgb-fog-drift-b,
   .sgb-root:not(.sgb-paused) .sgb-fog-drift-rev,
@@ -572,36 +614,48 @@ export function paintSeamlessFogStrip(
   seed: number,
   density: number,
   tint: readonly [number, number, number],
+  tileW = FOG_BAND_MAX_WIDTH / 2,
+  tileH = FOG_BAND_MAX_HEIGHT,
 ): void {
-  const tileW = 960;
-  const tileH = 180;
-  canvas.width = tileW * 2;
-  canvas.height = tileH;
+  const clampedTileW = Math.min(
+    Math.floor(FOG_BAND_MAX_WIDTH / 2),
+    Math.max(120, Math.round(tileW)),
+  );
+  const clampedTileH = Math.min(
+    FOG_BAND_MAX_HEIGHT,
+    Math.max(48, Math.round(tileH)),
+  );
+  canvas.width = clampedTileW * 2;
+  canvas.height = clampedTileH;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  const tile = document.createElement("canvas");
-  tile.width = tileW;
-  tile.height = tileH;
-  const tctx = tile.getContext("2d");
-  if (!tctx) return;
+  const scratchBundle = acquireScratchCanvas(
+    fogTileScratchCanvas,
+    clampedTileW,
+    clampedTileH,
+  );
+  if (!scratchBundle) return;
+  fogTileScratchCanvas = scratchBundle.canvas;
+  const tile = scratchBundle.canvas;
+  const tctx = scratchBundle.ctx;
 
   const rng = createRng(seed);
   const [r, g, b] = tint;
 
   const puffCount = 26;
   for (let i = 0; i < puffCount; i++) {
-    const cx = rng() * tileW;
-    const cy = tileH * (0.24 + rng() * 0.54);
-    const rx = tileW * (0.14 + rng() * 0.22);
-    const ry = tileH * (0.13 + rng() * 0.22);
+    const cx = rng() * clampedTileW;
+    const cy = clampedTileH * (0.24 + rng() * 0.54);
+    const rx = clampedTileW * (0.14 + rng() * 0.22);
+    const ry = clampedTileH * (0.13 + rng() * 0.22);
     const alpha = density * (0.24 + rng() * 0.36);
 
-    for (const offsetX of [-tileW, 0, tileW]) {
+    for (const offsetX of [-clampedTileW, 0, clampedTileW]) {
       const x = cx + offsetX;
-      if (x + rx < -10 || x - rx > tileW + 10) continue;
+      if (x + rx < -10 || x - rx > clampedTileW + 10) continue;
       tctx.save();
       tctx.translate(x, cy);
       tctx.scale(1, ry / Math.max(1, rx));
@@ -627,22 +681,41 @@ export function paintSeamlessFogStrip(
   // Feather top & bottom borders smoothly to zero so zero horizontal seam exists
   tctx.save();
   tctx.globalCompositeOperation = "destination-in";
-  const vMask = tctx.createLinearGradient(0, 0, 0, tileH);
+  const vMask = tctx.createLinearGradient(0, 0, 0, clampedTileH);
   vMask.addColorStop(0.0, "rgba(0, 0, 0, 0)");
   vMask.addColorStop(0.24, "rgba(0, 0, 0, 0.92)");
   vMask.addColorStop(0.76, "rgba(0, 0, 0, 0.96)");
   vMask.addColorStop(1.0, "rgba(0, 0, 0, 0)");
   tctx.fillStyle = vMask;
-  tctx.fillRect(0, 0, tileW, tileH);
+  tctx.fillRect(0, 0, clampedTileW, clampedTileH);
   tctx.restore();
 
   ctx.drawImage(tile, 0, 0);
-  ctx.drawImage(tile, tileW, 0);
+  ctx.drawImage(tile, clampedTileW, 0);
+}
+
+function measureFogTileTarget(
+  canvas: HTMLCanvasElement,
+): { tileW: number; tileH: number } | null {
+  const cssTotalW = canvas.clientWidth;
+  const cssH = canvas.clientHeight;
+  if (cssTotalW < 4 || cssH < 4) return null;
+  const backingTotalW = Math.min(
+    FOG_BAND_MAX_WIDTH,
+    Math.max(240, Math.round(cssTotalW * 0.5)),
+  );
+  const tileW = Math.floor(backingTotalW / 2);
+  const tileH = Math.min(
+    FOG_BAND_MAX_HEIGHT,
+    Math.max(48, Math.round(cssH * 0.5)),
+  );
+  return { tileW, tileH };
 }
 
 /**
  * Enqueues painting both seamless fog canvas strips (broad + wisp) on the shared
- * frame-chunked paint queue and returns a cancellation cleanup function.
+ * frame-chunked paint queue (strictly capped to 0.5x CSS scale and 1024x128)
+ * and returns a cancellation cleanup function.
  */
 export function mountDriftingFogBand(
   broadCanvas: HTMLCanvasElement | null,
@@ -653,19 +726,85 @@ export function mountDriftingFogBand(
   paintQueue: PaintQueue,
 ): () => void {
   const palette = FOG_TONE_PALETTES[tone];
-  const cancelBroad = paintQueue.enqueue(() => {
-    if (broadCanvas) {
-      paintSeamlessFogStrip(broadCanvas, seed, density, palette.broad);
-    }
-  });
-  const cancelWisp = paintQueue.enqueue(() => {
-    if (wispCanvas) {
-      paintSeamlessFogStrip(wispCanvas, seed + 421, density * 0.72, palette.wisp);
-    }
-  });
+  let lastBroadW = 0;
+  let lastBroadH = 0;
+  let lastWispW = 0;
+  let lastWispH = 0;
+  let timerId = 0;
+  let cancelBroad: (() => void) | null = null;
+  let cancelWisp: (() => void) | null = null;
+
+  const schedulePaint = () => {
+    cancelBroad?.();
+    cancelWisp?.();
+    cancelBroad = broadCanvas
+      ? paintQueue.enqueue(() => {
+          cancelBroad = null;
+          const dims = measureFogTileTarget(broadCanvas);
+          if (!dims) return;
+          if (
+            Math.abs(dims.tileW - lastBroadW) < 8 &&
+            Math.abs(dims.tileH - lastBroadH) < 4
+          ) {
+            return;
+          }
+          lastBroadW = dims.tileW;
+          lastBroadH = dims.tileH;
+          paintSeamlessFogStrip(
+            broadCanvas,
+            seed,
+            density,
+            palette.broad,
+            dims.tileW,
+            dims.tileH,
+          );
+        })
+      : null;
+
+    cancelWisp = wispCanvas
+      ? paintQueue.enqueue(() => {
+          cancelWisp = null;
+          const dims = measureFogTileTarget(wispCanvas);
+          if (!dims) return;
+          if (
+            Math.abs(dims.tileW - lastWispW) < 8 &&
+            Math.abs(dims.tileH - lastWispH) < 4
+          ) {
+            return;
+          }
+          lastWispW = dims.tileW;
+          lastWispH = dims.tileH;
+          paintSeamlessFogStrip(
+            wispCanvas,
+            seed + 421,
+            density * 0.72,
+            palette.wisp,
+            dims.tileW,
+            dims.tileH,
+          );
+        })
+      : null;
+  };
+
+  schedulePaint();
+
+  let ro: ResizeObserver | null = null;
+  const observeEl = broadCanvas ?? wispCanvas;
+  if (observeEl && typeof ResizeObserver !== "undefined") {
+    ro = new ResizeObserver(() => {
+      if (timerId) window.clearTimeout(timerId);
+      timerId = window.setTimeout(schedulePaint, 120);
+    });
+    ro.observe(observeEl);
+  }
+
   return () => {
-    cancelBroad();
-    cancelWisp();
+    cancelBroad?.();
+    cancelWisp?.();
+    cancelBroad = null;
+    cancelWisp = null;
+    if (timerId) window.clearTimeout(timerId);
+    ro?.disconnect();
   };
 }
 

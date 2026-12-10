@@ -12,7 +12,7 @@ export const NOVAPHARM_WAVE_SPAN_VH = 0.96;
  * Shared multi-harmonic liquid wave math evaluated in normalized viewport height [0..1]
  * (0 = top edge, 1 = bottom edge).
  *
- * Kept bit-for-bit identical with the GLSL `evalWave` function below so the CSS
+ * Kept bit-for-bit identical with the GLSL `evalWaveAndDeriv` function below so the CSS
  * `clip-path` and WebGL2 optical liquid meniscus stay locked pixel-for-pixel.
  *
  * - `u` ∈ [0, 1] across viewport width
@@ -26,7 +26,7 @@ export function evaluateNovapharmWaveY(
 ): number {
   const p = progress < 0 ? 0 : progress > 1 ? 1 : progress;
 
-  // Sweeps from 1.08 (cleanly below bottom edge) to -0.09 (cleanly past top edge + bloom)
+  // Sweeps from 1.08 (cleanly below bottom edge) to -0.09 (cleanly past top edge + edge AA)
   const baseY = 1.08 - p * 1.17;
 
   // Smooth organic swell envelope peaking around ~7% of viewport height at mid-transition
@@ -72,8 +72,8 @@ const float PI  = 3.14159265358979323846;
 const float TAU = 6.28318530717958647692;
 
 // Exact match to TypeScript evaluateNovapharmWaveY(u, timeSec, progress)
-// Returns vec2(normY, dNormY_du)
-vec2 evalWaveAndDeriv(float u, float timeSec, float p) {
+// Returns vec3(normY, dNormY_du, combined)
+vec3 evalWaveAndDeriv(float u, float timeSec, float p) {
   float baseY = 1.08 - p * 1.17;
   float env = max(sin(p * PI), 0.0);
   float amp = 0.072 * pow(env, 0.78);
@@ -98,7 +98,7 @@ vec2 evalWaveAndDeriv(float u, float timeSec, float p) {
 
   float normY  = baseY - amp * combined;
   float dNormY = -amp * dCombined;
-  return vec2(normY, dNormY);
+  return vec3(normY, dNormY, combined);
 }
 
 // Porter-Duff premultiplied "fg over bg"
@@ -123,49 +123,48 @@ void main() {
   float u = gl_FragCoord.x / u_resPx.x;
   float yCss = (1.0 - gl_FragCoord.y / u_resPx.y) * u_viewport.y;
 
-  vec2 wave = evalWaveAndDeriv(u, u_time, p);
+  vec3 wave = evalWaveAndDeriv(u, u_time, p);
   float waveYCss = wave.x * u_viewport.y;
 
   // Slope in CSS pixel space: d(waveYCss) / d(xCss)
   float slope = wave.y * (u_viewport.y / max(u_viewport.x, 1.0));
 
   // Signed perpendicular distance in CSS pixels:
-  //   d < 0 : above the liquid crest (atmospheric optical bloom over Hero)
-  //   d = 0 : exact optical liquid meniscus lip
-  //   d > 0 : below the crest (subsurface emerald-teal glass sheen & caustics over Koi Pond)
+  //   d < 0 : above the liquid crest (-4px..0px soft edge anti-alias only)
+  //   d = 0 : natural sunlit pond water meniscus lip
+  //   d > 0 : below the crest (refractive dark-jade undercut, pond-jade sheen & pale-sage caustics)
   float dy = yCss - waveYCss;
   float invLen = inversesqrt(1.0 + slope * slope);
   float d = dy * invLen;
 
-  // Early-out far outside optical influence band (~95px above, ~245px below)
+  // Early-out outside optical influence band (strictly -4.5px above, ~245px below)
   float sheenDepth = clamp(u_viewport.y * 0.19, 148.0, 185.0);
-  if (d < -95.0 || d > sheenDepth * 1.55) {
+  if (d < -4.5 || d > sheenDepth * 1.55) {
     fragColor = vec4(0.0);
     return;
   }
 
   // ---------------------------------------------------------------------------
-  // 1. Subsurface emerald-teal translucent glass sheen below the crest (d > 0)
+  // 1. Subsurface natural botanical pond-jade / slate-teal sheen (d > 0)
   // ---------------------------------------------------------------------------
-  float belowMask = smoothstep(-2.2, 4.2, d);
+  float belowMask = smoothstep(-0.2, 2.2, d);
   float depthPos = max(d, 0.0);
   float z = depthPos / sheenDepth;
 
   // Smooth analytic decay over ~150-180px into full clarity
   float bodyDecay = exp(-pow(z * 1.75, 1.32)) * smoothstep(1.52, 1.08, z);
-  float sheenA = belowMask * bodyDecay * 0.42;
+  float sheenA = belowMask * bodyDecay * 0.36;
 
-  // Continuous color transition from luminous sea-glass aqua near lip -> deep pond emerald-teal
-  vec3 sheenTop  = vec3(0.18, 0.72, 0.73);
-  vec3 sheenMid  = vec3(0.04, 0.30, 0.33);
-  vec3 sheenDeep = vec3(0.015, 0.11, 0.13);
+  vec3 sheenTop  = vec3(0.20, 0.38, 0.37);
+  vec3 sheenMid  = vec3(0.07, 0.19, 0.20);
+  vec3 sheenDeep = vec3(0.022, 0.08, 0.09);
   vec3 sheenCol  = mix(sheenTop, sheenMid, smoothstep(0.0, 0.34, z));
   sheenCol       = mix(sheenCol, sheenDeep, smoothstep(0.28, 0.92, z));
 
   vec4 acc = vec4(sheenCol * sheenA, sheenA);
 
   // ---------------------------------------------------------------------------
-  // 2. Delicate organic animated subsurface caustic shimmer (d > 0)
+  // 2. Delicate sunlit pale-sage dappled subsurface caustics (d > 0)
   // ---------------------------------------------------------------------------
   if (d > 0.0 && z < 1.25) {
     float cPhase1 = u * 10.5 - u_time * 0.36 + sin(u * 4.4 + u_time * 0.32) * 0.42 + z * 0.78;
@@ -175,55 +174,46 @@ void main() {
     float caustic = pow(w1 * w2, 1.8);
 
     float causticEnv = smoothstep(1.5, 14.0, d) * exp(-pow(z * 2.15, 1.38));
-    float cIntensity = caustic * causticEnv * 0.16;
-    vec3 causticCol  = vec3(0.66, 0.99, 0.97);
-    vec4 causticLayer = vec4(causticCol * cIntensity, cIntensity * 0.68);
+    float cIntensity = caustic * causticEnv * 0.11;
+    vec3 causticCol  = vec3(0.76, 0.86, 0.82);
+    vec4 causticLayer = vec4(causticCol * cIntensity, cIntensity * 0.65);
     acc = overPremul(causticLayer, acc);
   }
 
   // ---------------------------------------------------------------------------
-  // 3. Continuous optical bloom halo above & across the liquid lip (ZERO bands)
+  // 3. Thin natural refractive dark-jade undercut right below meniscus (d ≈ +2.5..+7.5px)
   // ---------------------------------------------------------------------------
-  // Smooth C^2 asymmetric sigma so bloom breathes softly ~28-38px above the lip
-  // and cushions smoothly down into the liquid surface.
-  float sideMix = smoothstep(-5.5, 5.5, d);
-  float sigmaOuter = mix(21.5, 25.0, sideMix);
-  float outerBloom = exp(-pow(abs(d) / sigmaOuter, 1.35));
-
-  // Luminous sea-glass aqua mist slightly more chromatic above the lip (1:1 Novapharm optics)
-  vec3 outerCol = mix(vec3(0.24, 0.80, 0.86), vec3(0.40, 0.90, 0.91), sideMix);
-  float outerA  = outerBloom * 0.42;
-  acc = overPremul(vec4(outerCol * outerA, outerA), acc);
-
-  // Tighter luminous glass-edge cushion hugging the lip
-  float sigmaInner = mix(8.4, 10.2, sideMix);
-  float innerBloom = exp(-pow(abs(d + 0.5) / sigmaInner, 1.45));
-  vec3 innerCol = mix(vec3(0.56, 0.95, 0.96), vec3(0.72, 0.98, 0.97), sideMix);
-  float innerA  = innerBloom * 0.46;
-  acc = overPremul(vec4(innerCol * innerA, innerA), acc);
+  float undercutProfile = exp(-pow((d - 4.8) / 2.0, 2.0)) * smoothstep(1.2, 2.8, d);
+  vec3 undercutCol = vec3(0.03, 0.11, 0.11);
+  float undercutA  = undercutProfile * 0.24;
+  acc = overPremul(vec4(undercutCol * undercutA, undercutA), acc);
 
   // ---------------------------------------------------------------------------
-  // 4. Refractive secondary liquid-tension highlight right below the crest (d ≈ +5px)
+  // 4. Soft edge anti-alias above crest (-4px..0px, max alpha <= 0.10, zero glow)
   // ---------------------------------------------------------------------------
-  float refractBand = exp(-pow((d - 5.0) / 4.0, 2.0));
-  vec3 refractCol   = vec3(0.78, 0.99, 0.98);
-  float refractA    = refractBand * 0.36;
-  acc = overPremul(vec4(refractCol * refractA, refractA), acc);
+  if (d < 0.5) {
+    float aboveAA = exp(-pow(min(d, 0.0) / 1.45, 2.0))
+      * smoothstep(-4.0, -0.15, d)
+      * (1.0 - smoothstep(0.0, 0.5, d));
+    vec3 aboveCol = vec3(0.84, 0.89, 0.88);
+    float aboveA  = clamp(aboveAA * 0.095, 0.0, 0.098);
+    acc = overPremul(vec4(aboveCol * aboveA, aboveA), acc);
+  }
 
   // ---------------------------------------------------------------------------
-  // 5. Crisp pearlescent optical specular core right on the liquid lip (d ≈ 0)
+  // 5. Natural daylight sky-reflection water meniscus (d ≈ 0, thin 1.5-2.2px rim)
   // ---------------------------------------------------------------------------
-  // Subtle organic traveling light sheen + gentle curvature Fresnel
-  float shimmer = 0.93 + 0.07 * sin(u * TAU * 1.8 - u_time * 0.95 + slope * 1.4);
-  float coreHalo = exp(-pow(d / 3.4, 2.0));
-  vec3 coreHaloCol = vec3(0.84, 1.0, 0.99); // #D6FFFC
-  float coreHaloA  = coreHalo * 0.64;
-  acc = overPremul(vec4(coreHaloCol * coreHaloA, coreHaloA), acc);
+  float crestCatch = clamp(0.5 + 0.5 * wave.z, 0.0, 1.0);
+  float slopeFresnel = clamp(0.32 + 0.68 * abs(slope) * 2.4, 0.0, 1.0);
+  float ripple1 = 0.5 + 0.5 * sin(u * TAU * 7.5 - u_time * 1.35 + sin(u * TAU * 2.2 + u_time * 0.45) * 1.35);
+  float ripple2 = 0.5 + 0.5 * cos(u * TAU * 13.0 + u_time * 0.92 - slope * 2.1);
+  float capillary = mix(0.38, 1.0, ripple1 * 0.64 + ripple2 * 0.36);
 
-  float coreSpec = exp(-pow(d / 2.15, 2.0));
-  vec3 coreSpecCol = mix(vec3(0.84, 1.0, 0.99), vec3(1.0, 1.0, 1.0), coreSpec);
-  float coreSpecA  = clamp(coreSpec * 0.95 * shimmer, 0.0, 1.0);
-  acc = overPremul(vec4(coreSpecCol * coreSpecA, coreSpecA), acc);
+  float skyMod = clamp((0.55 * crestCatch + 0.45 * slopeFresnel) * capillary, 0.0, 1.0);
+  float meniscusProfile = exp(-pow((d - 0.85) / 1.05, 2.0)) * smoothstep(-0.08, 0.55, d);
+  vec3 meniscusCol = mix(vec3(0.84, 0.90, 0.89), vec3(0.95, 0.97, 0.95), skyMod * meniscusProfile);
+  float meniscusA  = meniscusProfile * mix(0.26, 0.62, skyMod);
+  acc = overPremul(vec4(meniscusCol * meniscusA, meniscusA), acc);
 
   // Apply smooth entry/exit fade
   acc *= edgeFade;
@@ -251,53 +241,41 @@ void main() {
 }
 `;
 
-function compileShader(
-  gl: WebGL2RenderingContext,
-  type: number,
-  source: string
-): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
+interface KHRParallelShaderCompile {
+  readonly COMPLETION_STATUS_KHR: number;
 }
 
-function createWaveProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-  if (!vs) return null;
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
-  if (!fs) {
-    gl.deleteShader(vs);
+interface PendingWaveProgram {
+  program: WebGLProgram;
+  vs: WebGLShader;
+  fs: WebGLShader;
+}
+
+function startAsyncWaveProgram(
+  gl: WebGL2RenderingContext
+): PendingWaveProgram | null {
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
     return null;
   }
 
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return null;
-  }
+  gl.shaderSource(vs, VERTEX_SHADER_SRC);
+  gl.compileShader(vs);
+
+  gl.shaderSource(fs, FRAGMENT_SHADER_SRC);
+  gl.compileShader(fs);
 
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
+  // Initiate link WITHOUT calling getShaderParameter/getProgramParameter synchronously
   gl.linkProgram(program);
 
-  // Shaders can be safely detached/deleted immediately after linking
-  gl.detachShader(program, vs);
-  gl.detachShader(program, fs);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
-  }
-  return program;
+  return { program, vs, fs };
 }
 
 type NovapharmWaveOverlayProps = {
@@ -309,11 +287,11 @@ type NovapharmWaveOverlayProps = {
  * 1:1 Novapharm rising liquid wave transition overlay (single-draw-call WebGL2).
  *
  * Synchronizes BOTH the 48-segment CSS `clip-path: polygon(...)` on `clipTargetRef`
- * and the continuous WebGL2 optical liquid meniscus / subsurface caustic shader inside
+ * and the continuous WebGL2 natural water meniscus / subsurface caustic shader inside
  * the exact same RAF tick so there is zero frame drift and zero stair-step banding.
  *
- * Zero GPU/RAF overhead outside the active transition (`scrollY <= 0` or `scrollY >= waveSpan`):
- * scroll listener returns immediately without waking RAF, and the overlay canvas hides.
+ * Uses `KHR_parallel_shader_compile` + idle pre-warming to eliminate synchronous shader
+ * compile/link stalls during scroll, and caps backing DPR strictly at 1.0.
  */
 export default function NovapharmWaveOverlay({
   clipTargetRef,
@@ -326,7 +304,11 @@ export default function NovapharmWaveOverlay({
 
     let gl: WebGL2RenderingContext | null = null;
     let glInitialized = false;
+    let parallelExt: KHRParallelShaderCompile | null = null;
+    let pendingProgram: PendingWaveProgram | null = null;
     let program: WebGLProgram | null = null;
+    let programReady = false;
+    let programFailed = false;
     let vao: WebGLVertexArrayObject | null = null;
     let uResPxLoc: WebGLUniformLocation | null = null;
     let uViewportLoc: WebGLUniformLocation | null = null;
@@ -339,27 +321,12 @@ export default function NovapharmWaveOverlay({
     let prefersReducedMotion = reducedMotionQuery.matches;
     let contextLost = false;
 
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let vw = Math.max(1, window.innerWidth);
     let vh = Math.max(1, window.innerHeight);
+    let stableWaveVh = vh;
     let pw = vw;
     let ph = vh;
-
-    let idleCallbackId: number | null = null;
-    let idleFallbackTimer: number | null = null;
-
-    const cancelDeferredGLInit = () => {
-      if (
-        idleCallbackId !== null &&
-        typeof window.cancelIdleCallback === "function"
-      ) {
-        window.cancelIdleCallback(idleCallbackId);
-        idleCallbackId = null;
-      }
-      if (idleFallbackTimer !== null) {
-        window.clearTimeout(idleFallbackTimer);
-        idleFallbackTimer = null;
-      }
-    };
 
     const syncCanvasBackingSize = () => {
       if (canvas.width !== pw || canvas.height !== ph) {
@@ -371,27 +338,87 @@ export default function NovapharmWaveOverlay({
       }
     };
 
-    const initGLResources = () => {
-      if (!gl || contextLost) return;
-      program = createWaveProgram(gl);
-      vao = program ? gl.createVertexArray() : null;
-      uResPxLoc = program ? gl.getUniformLocation(program, "u_resPx") : null;
-      uViewportLoc = program ? gl.getUniformLocation(program, "u_viewport") : null;
-      uTimeLoc = program ? gl.getUniformLocation(program, "u_time") : null;
-      uProgressLoc = program ? gl.getUniformLocation(program, "u_progress") : null;
-      if (program && vao) {
-        gl.disable(gl.DEPTH_TEST);
-        gl.disable(gl.CULL_FACE);
-        gl.disable(gl.BLEND);
-        gl.useProgram(program);
-        gl.bindVertexArray(vao);
+    const cleanupPendingShaders = () => {
+      if (!pendingProgram) return;
+      if (gl && !contextLost) {
+        gl.detachShader(pendingProgram.program, pendingProgram.vs);
+        gl.detachShader(pendingProgram.program, pendingProgram.fs);
+        gl.deleteShader(pendingProgram.vs);
+        gl.deleteShader(pendingProgram.fs);
       }
+      pendingProgram = null;
+    };
+
+    const beginAsyncGLCompile = () => {
+      if (!gl || contextLost) return;
+      cleanupPendingShaders();
+      if (vao) {
+        gl.deleteVertexArray(vao);
+        vao = null;
+      }
+      if (program) {
+        gl.deleteProgram(program);
+        program = null;
+      }
+      programReady = false;
+      programFailed = false;
+      pendingProgram = startAsyncWaveProgram(gl);
+      if (!pendingProgram) {
+        programFailed = true;
+      } else {
+        program = pendingProgram.program;
+      }
+    };
+
+    const ensureProgramReady = (): boolean => {
+      if (programReady) return true;
+      if (programFailed || !gl || !pendingProgram || contextLost) return false;
+
+      if (parallelExt) {
+        const done = gl.getProgramParameter(
+          pendingProgram.program,
+          parallelExt.COMPLETION_STATUS_KHR
+        ) as boolean;
+        if (!done) {
+          return false;
+        }
+      }
+
+      const targetProgram = pendingProgram.program;
+      cleanupPendingShaders();
+
+      if (!gl.getProgramParameter(targetProgram, gl.LINK_STATUS)) {
+        gl.deleteProgram(targetProgram);
+        program = null;
+        programFailed = true;
+        return false;
+      }
+
+      vao = gl.createVertexArray();
+      uResPxLoc = gl.getUniformLocation(targetProgram, "u_resPx");
+      uViewportLoc = gl.getUniformLocation(targetProgram, "u_viewport");
+      uTimeLoc = gl.getUniformLocation(targetProgram, "u_time");
+      uProgressLoc = gl.getUniformLocation(targetProgram, "u_progress");
+
+      if (!vao) {
+        gl.deleteProgram(targetProgram);
+        program = null;
+        programFailed = true;
+        return false;
+      }
+
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.BLEND);
+      gl.useProgram(targetProgram);
+      gl.bindVertexArray(vao);
+      programReady = true;
+      return true;
     };
 
     const ensureGLInitialized = () => {
       if (glInitialized || contextLost) return;
       glInitialized = true;
-      cancelDeferredGLInit();
       syncCanvasBackingSize();
       gl = canvas.getContext("webgl2", {
         alpha: true,
@@ -402,8 +429,14 @@ export default function NovapharmWaveOverlay({
         preserveDrawingBuffer: false,
         powerPreference: "high-performance",
       });
-      if (!gl) return;
-      initGLResources();
+      if (!gl) {
+        programFailed = true;
+        return;
+      }
+      parallelExt = gl.getExtension(
+        "KHR_parallel_shader_compile"
+      ) as KHRParallelShaderCompile | null;
+      beginAsyncGLCompile();
       gl.viewport(0, 0, pw, ph);
     };
 
@@ -420,11 +453,21 @@ export default function NovapharmWaveOverlay({
     clipParts[NOVAPHARM_WAVE_SAMPLES + 2] = "0% 102%";
 
     const resizeCanvas = () => {
-      vw = Math.max(1, window.innerWidth);
-      vh = Math.max(1, window.innerHeight);
-      // Cap DPR strictly to 1.0: translucent refractive meniscus is visually identical at 1x CSS px
-      pw = vw;
-      ph = vh;
+      const nextVw = Math.max(1, window.innerWidth);
+      const nextVh = Math.max(1, window.innerHeight);
+      if (
+        !coarsePointer ||
+        nextVw !== vw ||
+        Math.abs(nextVh - stableWaveVh) >= 150
+      ) {
+        stableWaveVh = nextVh;
+      }
+      vw = nextVw;
+      vh = nextVh;
+      // Cap DPR strictly at 1.0: translucent refractive meniscus is visually identical at 1x CSS px
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.0);
+      pw = Math.max(1, Math.round(vw * dpr));
+      ph = Math.max(1, Math.round(vh * dpr));
       if (glInitialized) {
         syncCanvasBackingSize();
       }
@@ -432,7 +475,15 @@ export default function NovapharmWaveOverlay({
     resizeCanvas();
 
     let rafId = 0;
+    let prewarmTimerId: number | null = null;
     let lastState: "below" | "active" | "above" | "init" = "init";
+
+    const clearPrewarmTimer = () => {
+      if (prewarmTimerId !== null) {
+        window.clearTimeout(prewarmTimerId);
+        prewarmTimerId = null;
+      }
+    };
 
     const clearWebGL = () => {
       if (!gl || contextLost) return;
@@ -441,6 +492,7 @@ export default function NovapharmWaveOverlay({
     };
 
     const drawLiquidCrest = (timeSec: number, progress: number) => {
+      if (!ensureProgramReady()) return;
       if (!gl || !program || !vao || contextLost) return;
       gl.useProgram(program);
       gl.bindVertexArray(vao);
@@ -484,7 +536,7 @@ export default function NovapharmWaveOverlay({
 
     const renderFrame = (nowMs: number) => {
       rafId = 0;
-      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+      const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
       const sy = window.scrollY;
       const progress = Math.max(0, Math.min(1, sy / waveSpan));
 
@@ -508,6 +560,7 @@ export default function NovapharmWaveOverlay({
         return;
       }
 
+      clearPrewarmTimer();
       ensureGLInitialized();
 
       // Active wave transition: update 48-segment clip-path & WebGL2 meniscus in the exact same tick
@@ -538,8 +591,8 @@ export default function NovapharmWaveOverlay({
 
       drawLiquidCrest(timeSec, progress);
 
-      // Keep smooth live water drift ONLY while mid-transition (0 < progress < 0.999)
-      if (!prefersReducedMotion) {
+      // Keep smooth live water drift while mid-transition (or until async shader link finishes)
+      if (!prefersReducedMotion || (!programReady && !programFailed)) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
@@ -552,7 +605,7 @@ export default function NovapharmWaveOverlay({
 
     const onScroll = () => {
       const sy = window.scrollY;
-      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+      const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
 
       // Never wake RAF when already settled at top (Hero) or past wave (Zones C–G)
       if (sy <= 0 && lastState === "below") return;
@@ -563,6 +616,7 @@ export default function NovapharmWaveOverlay({
       if (progress >= 0.999 && lastState === "above") return;
 
       if (!glInitialized && sy > 0 && sy < waveSpan) {
+        clearPrewarmTimer();
         ensureGLInitialized();
       }
       ensureRunning();
@@ -571,7 +625,7 @@ export default function NovapharmWaveOverlay({
     const onResize = () => {
       resizeCanvas();
       const sy = window.scrollY;
-      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+      const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
       if (sy <= 0 && lastState === "below") return;
       if (sy >= waveSpan && lastState === "above") return;
       lastState = "init";
@@ -596,46 +650,47 @@ export default function NovapharmWaveOverlay({
     const onContextLost = (e: Event) => {
       e.preventDefault();
       contextLost = true;
+      programReady = false;
+      pendingProgram = null;
       stopLoop();
     };
 
     const onContextRestored = () => {
       contextLost = false;
       if (glInitialized && gl) {
-        initGLResources();
+        parallelExt = gl.getExtension(
+          "KHR_parallel_shader_compile"
+        ) as KHRParallelShaderCompile | null;
+        beginAsyncGLCompile();
         syncCanvasBackingSize();
       } else {
         glInitialized = false;
       }
       const sy = window.scrollY;
-      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+      const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
       if (sy > 0 && sy < waveSpan) {
         lastState = "init";
         ensureRunning();
       }
     };
 
-    // Apply initial clip/visibility state immediately without forcing WebGL2 boot compile
+    // Apply initial clip/visibility state immediately without idle GPU compile bursts.
     renderFrame(performance.now());
 
-    // Defer WebGL2 context + shader compile past Hero boot via requestIdleCallback
-    // (or immediately on first scroll > 0) to eliminate the ~52ms boot LoAF.
-    if (!glInitialized) {
-      idleFallbackTimer = window.setTimeout(() => {
-        idleFallbackTimer = null;
-        if (glInitialized) return;
-        if (typeof window.requestIdleCallback === "function") {
-          idleCallbackId = window.requestIdleCallback(
-            () => {
-              idleCallbackId = null;
-              ensureGLInitialized();
-            },
-            { timeout: 1500 }
-          );
-        } else {
+    // Pre-warm WebGL2 context + async shader link after 1200ms idle so shader link
+    // completes off the scroll hot path before the user sweeps through the wave.
+    const initialWaveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
+    if (!glInitialized && window.scrollY < initialWaveSpan) {
+      prewarmTimerId = window.setTimeout(() => {
+        prewarmTimerId = null;
+        const currentWaveSpan = Math.max(
+          1,
+          stableWaveVh * NOVAPHARM_WAVE_SPAN_VH
+        );
+        if (!document.hidden && window.scrollY < currentWaveSpan) {
           ensureGLInitialized();
         }
-      }, 2600);
+      }, 1200);
     }
 
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -646,7 +701,7 @@ export default function NovapharmWaveOverlay({
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     return () => {
-      cancelDeferredGLInit();
+      clearPrewarmTimer();
       stopLoop();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onResize);
@@ -656,6 +711,7 @@ export default function NovapharmWaveOverlay({
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
 
       if (gl && !contextLost) {
+        cleanupPendingShaders();
         if (vao) gl.deleteVertexArray(vao);
         if (program) gl.deleteProgram(program);
       }

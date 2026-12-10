@@ -151,14 +151,22 @@ function compileShader(
   if (!shader) return null;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
-  }
   return shader;
 }
 
-function createFogProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
+type KHRParallelShaderCompile = {
+  COMPLETION_STATUS_KHR: number;
+};
+
+type PendingFogProgram = {
+  program: WebGLProgram;
+  vs: WebGLShader;
+  fs: WebGLShader;
+};
+
+function startFogProgramLink(
+  gl: WebGL2RenderingContext
+): PendingFogProgram | null {
   const vs = compileShader(gl, gl.VERTEX_SHADER, FOG_VERT_SRC);
   const fs = compileShader(gl, gl.FRAGMENT_SHADER, FOG_FRAG_SRC);
   if (!vs || !fs) {
@@ -175,13 +183,21 @@ function createFogProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
+  return { program, vs, fs };
+}
+
+function finalizeFogProgram(
+  gl: WebGL2RenderingContext,
+  pending: PendingFogProgram
+): WebGLProgram | null {
+  const ok = gl.getProgramParameter(pending.program, gl.LINK_STATUS);
+  gl.deleteShader(pending.vs);
+  gl.deleteShader(pending.fs);
+  if (!ok) {
+    gl.deleteProgram(pending.program);
     return null;
   }
-  return program;
+  return pending.program;
 }
 
 type LayerSpec = {
@@ -242,9 +258,11 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
   // Self-sleeping GPU translate3d strictly vertical-only parallax across all 4 isolated depth layers
   useEffect(() => {
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let reduceMotion = motionQuery.matches;
     let rafId = 0;
     let lastTime = 0;
+    let lastVw = window.innerWidth || 0;
     let vh = window.innerHeight || 900;
 
     const readScrollProgress = () =>
@@ -327,6 +345,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       if (pausedRef.current || reduceMotion) return;
       if (window.scrollY > vh * 0.92) return;
       const ny = Math.max(-1, Math.min(1, (e.clientY / Math.max(vh, 1)) * 2 - 1));
@@ -346,7 +365,13 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const onResize = () => {
-      vh = window.innerHeight || 900;
+      const nextVw = window.innerWidth || 0;
+      const nextVh = window.innerHeight || 900;
+      if (coarsePointer && nextVw === lastVw && Math.abs(nextVh - vh) < 150) {
+        return;
+      }
+      lastVw = nextVw;
+      vh = nextVh;
       if (!reduceMotion) {
         parallaxStateRef.current.targetScrollY = readScrollProgress();
       }
@@ -412,10 +437,16 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     let simTime = 18.0; // Start mid-drift so opening frame already has organic wisps
     let lastTimestamp = 0;
     let presence = settledRef.current ? 1.0 : 0.86;
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    let lastVw = window.innerWidth || 0;
     let vh = window.innerHeight || 900;
     let scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
 
     let gl: WebGL2RenderingContext | null = null;
+    let parallelExt: KHRParallelShaderCompile | null = null;
+    let pendingProg: PendingFogProgram | null = null;
+    let compilePollRafId = 0;
+    let programReady = false;
     let program: WebGLProgram | null = null;
     let vao: WebGLVertexArrayObject | null = null;
     let uTimeLoc: WebGLUniformLocation | null = null;
@@ -424,8 +455,24 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     let uPresenceLoc: WebGLUniformLocation | null = null;
     let ctx2d: CanvasRenderingContext2D | null = null;
 
+    const cancelCompilePoll = () => {
+      if (compilePollRafId) {
+        cancelAnimationFrame(compilePollRafId);
+        compilePollRafId = 0;
+      }
+    };
+
+    const clearPendingProgram = () => {
+      if (gl && pendingProg) {
+        gl.deleteShader(pendingProg.vs);
+        gl.deleteShader(pendingProg.fs);
+        gl.deleteProgram(pendingProg.program);
+        pendingProg = null;
+      }
+    };
+
     const syncCanvasSize = () => {
-      if (!initialized || disposed) return;
+      if (!initialized || !programReady && !ctx2d || disposed) return;
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(1, Math.round(rect.width || window.innerWidth));
       const cssH = Math.max(1, Math.round(rect.height || window.innerHeight * 0.34));
@@ -437,13 +484,13 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
-      if (gl && program) {
+      if (gl && program && programReady) {
         gl.viewport(0, 0, canvas.width, canvas.height);
       }
     };
 
     const drawFrame = () => {
-      if (disposed || !initialized) return;
+      if (disposed || !initialized || (!programReady && !ctx2d)) return;
       const w = canvas.width;
       const h = canvas.height;
       if (w === 0 || h === 0) return;
@@ -453,7 +500,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         ? 0
         : Math.max(-1, Math.min(1.5, st.curY + st.curScrollY * 0.52));
 
-      if (gl && program && vao) {
+      if (gl && program && programReady && vao) {
         gl.useProgram(program);
         gl.bindVertexArray(vao);
         gl.uniform1f(uTimeLoc, simTime);
@@ -545,6 +592,64 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       rafId = requestAnimationFrame(loop);
     };
 
+    const completeFogSetup = (rafTimestamp = 0) => {
+      if (disposed || !gl || !pendingProg) return;
+      const pending = pendingProg;
+      pendingProg = null;
+      program = finalizeFogProgram(gl, pending);
+      if (program) {
+        if (!vao) vao = gl.createVertexArray();
+        uTimeLoc = gl.getUniformLocation(program, "uTime");
+        uResLoc = gl.getUniformLocation(program, "uResolution");
+        uParallaxLoc = gl.getUniformLocation(program, "uParallax");
+        uPresenceLoc = gl.getUniformLocation(program, "uPresence");
+        programReady = true;
+      } else {
+        ctx2d = canvas.getContext("2d");
+      }
+      syncCanvasSize();
+      drawFrame();
+      if (!reduceMotion && (programReady || ctx2d)) {
+        startLoop(rafTimestamp);
+      }
+    };
+
+    const startFogCompilePipeline = (rafTimestamp = 0) => {
+      if (disposed || !gl) return;
+      cancelCompilePoll();
+      clearPendingProgram();
+      programReady = false;
+      pendingProg = startFogProgramLink(gl);
+      if (!pendingProg) {
+        ctx2d = canvas.getContext("2d");
+        syncCanvasSize();
+        drawFrame();
+        if (!reduceMotion && ctx2d) startLoop(rafTimestamp);
+        return;
+      }
+      if (!parallelExt) {
+        completeFogSetup(rafTimestamp);
+        return;
+      }
+      const ext = parallelExt;
+      const poll = (now: number) => {
+        compilePollRafId = 0;
+        if (disposed || !gl || !pendingProg) return;
+        if (gl.isContextLost()) return;
+        if (
+          gl.getProgramParameter(
+            pendingProg.program,
+            ext.COMPLETION_STATUS_KHR
+          )
+        ) {
+          completeFogSetup(now);
+        } else {
+          compilePollRafId = requestAnimationFrame(poll);
+        }
+      };
+      compilePollRafId = requestAnimationFrame(poll);
+    };
+
     const initFogRenderer = (rafTimestamp = 0) => {
       if (disposed || initialized) return;
       initialized = true;
@@ -561,20 +666,14 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       });
 
       if (gl) {
-        program = createFogProgram(gl);
-        if (program) {
-          vao = gl.createVertexArray();
-          uTimeLoc = gl.getUniformLocation(program, "uTime");
-          uResLoc = gl.getUniformLocation(program, "uResolution");
-          uParallaxLoc = gl.getUniformLocation(program, "uParallax");
-          uPresenceLoc = gl.getUniformLocation(program, "uPresence");
-        }
+        parallelExt = gl.getExtension(
+          "KHR_parallel_shader_compile"
+        ) as KHRParallelShaderCompile | null;
+        startFogCompilePipeline(rafTimestamp);
+        return;
       }
 
-      if (!gl || !program) {
-        ctx2d = canvas.getContext("2d");
-      }
-
+      ctx2d = canvas.getContext("2d");
       syncCanvasSize();
       drawFrame();
       if (!reduceMotion) {
@@ -593,6 +692,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         }
         return;
       }
+      if (!programReady && !ctx2d) return;
       if (reduceMotion) {
         drawFrame();
         return;
@@ -616,7 +716,13 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const onResize = () => {
-      vh = window.innerHeight || 900;
+      const nextVw = window.innerWidth || 0;
+      const nextVh = window.innerHeight || 900;
+      if (coarsePointer && nextVw === lastVw && Math.abs(nextVh - vh) < 150) {
+        return;
+      }
+      lastVw = nextVw;
+      vh = nextVh;
       syncScrollOcclusion();
     };
 
@@ -630,24 +736,19 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      cancelCompilePoll();
+      clearPendingProgram();
+      programReady = false;
       stopLoop();
     };
 
     const onContextRestored = () => {
       if (disposed || !gl) return;
-      program = createFogProgram(gl);
       if (program) {
-        vao = gl.createVertexArray();
-        uTimeLoc = gl.getUniformLocation(program, "uTime");
-        uResLoc = gl.getUniformLocation(program, "uResolution");
-        uParallaxLoc = gl.getUniformLocation(program, "uParallax");
-        uPresenceLoc = gl.getUniformLocation(program, "uPresence");
-        syncCanvasSize();
-        drawFrame();
-        if (!reduceMotion) {
-          startLoop();
-        }
+        gl.deleteProgram(program);
+        program = null;
       }
+      startFogCompilePipeline();
     };
 
     const onMotionChange = (e: MediaQueryListEvent) => {
@@ -693,6 +794,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         cancelAnimationFrame(initRafId);
         initRafId = 0;
       }
+      cancelCompilePoll();
       stopLoop();
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", onContextLost);
@@ -701,6 +803,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       motionQuery.removeEventListener("change", onMotionChange);
+      clearPendingProgram();
       if (gl) {
         if (vao) gl.deleteVertexArray(vao);
         if (program) gl.deleteProgram(program);
@@ -782,16 +885,22 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <Image
-            src="/hero/d02/mid-emerald-hills.webp"
-            alt=""
-            fill
-            unoptimized
-            priority
-            draggable={false}
-            sizes="100vw"
-            className="object-cover object-center"
+          <div
+            className="absolute inset-x-0 bottom-0 h-[25%] sm:hidden"
+            style={{ backgroundColor: "#3d6431" }}
           />
+          <div className="absolute inset-0 -translate-y-[21%] sm:translate-y-0">
+            <Image
+              src="/hero/d02/mid-emerald-hills.webp"
+              alt=""
+              fill
+              unoptimized
+              priority
+              draggable={false}
+              sizes="100vw"
+              className="object-cover object-center"
+            />
+          </div>
         </div>
       </div>
 
@@ -809,16 +918,25 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <Image
-            src="/hero/d02/fg-emerald-ridge.webp"
-            alt=""
-            fill
-            unoptimized
-            priority
-            draggable={false}
-            sizes="100vw"
-            className="object-cover object-center"
+          <div
+            className="absolute inset-x-0 bottom-0 h-[28%] sm:hidden"
+            style={{
+              background:
+                "linear-gradient(105deg, #3c5b34 0%, #557343 45%, #7c8e58 78%, #a6ad78 100%)",
+            }}
           />
+          <div className="absolute inset-0 -translate-y-[13%] [mask-image:linear-gradient(to_bottom,#000_0%,#000_88%,transparent_100%)] sm:translate-y-0 sm:[mask-image:none]">
+            <Image
+              src="/hero/d02/fg-emerald-ridge.webp"
+              alt=""
+              fill
+              unoptimized
+              priority
+              draggable={false}
+              sizes="100vw"
+              className="object-cover object-center"
+            />
+          </div>
         </div>
 
         {/* Layer 5: Live procedural WebGL2 drifting warm-white alpine valley fog across bottom ~22% */}

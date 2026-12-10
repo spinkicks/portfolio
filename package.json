@@ -6,6 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "lint": "eslint",
     "test:parity": "playwright test tests/content-parity.spec.ts --workers=1",
     "benchmark:animation-lag": "playwright test tests/animation-lag-benchmark.spec.ts --workers=1"

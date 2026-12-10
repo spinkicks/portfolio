@@ -20,7 +20,7 @@ export type VitrineChassisHandle = {
   /** 4 transparent typography overlay materials (one per glass pane) to bind crisp ImageBitmap text textures */
   textMaterials: THREE.MeshBasicMaterial[];
   /** 4 inner anti-reflective glass pane materials so the worker can subtly modulate sheen if needed */
-  glassMaterials: THREE.MeshStandardMaterial[];
+  glassMaterials: THREE.Material[];
   /** Bind loaded cloud cutout textures ([puffA, puffB, wispC]) to all 4 chamber sky layers */
   setCloudTextures: (textures: THREE.Texture[]) => void;
   /** Zero-allocation per-frame optical crystal dispersion & specular shift */
@@ -735,11 +735,9 @@ function buildInnerCoreSealGeometry(): THREE.BufferGeometry {
  */
 function createInnerGlazeOpticalMaps(): {
   alphaMap: THREE.DataTexture;
-  roughnessMap: THREE.DataTexture;
 } {
   const size = 128;
   const alphaData = new Uint8Array(size * size * 4);
-  const roughData = new Uint8Array(size * size * 4);
 
   const smoothstep = (e0: number, e1: number, x: number): number => {
     const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
@@ -760,18 +758,12 @@ function createInnerGlazeOpticalMaps(): {
       alpha += Math.max(edgeL, edgeT, edgeR) + microRim;
 
       const aByte = Math.round(Math.max(0, Math.min(0.28, alpha)) * 255);
-      const rByte = Math.round(Math.max(0.24, 0.92 - alpha * 1.6) * 255);
 
       const idx = (y * size + x) * 4;
       alphaData[idx] = aByte;
       alphaData[idx + 1] = aByte;
       alphaData[idx + 2] = aByte;
       alphaData[idx + 3] = 255;
-
-      roughData[idx] = rByte;
-      roughData[idx + 1] = rByte;
-      roughData[idx + 2] = rByte;
-      roughData[idx + 3] = 255;
     }
   }
 
@@ -782,14 +774,7 @@ function createInnerGlazeOpticalMaps(): {
   alphaMap.generateMipmaps = true;
   alphaMap.needsUpdate = true;
 
-  const roughnessMap = new THREE.DataTexture(roughData, size, size, THREE.RGBAFormat);
-  roughnessMap.colorSpace = THREE.NoColorSpace;
-  roughnessMap.magFilter = THREE.LinearFilter;
-  roughnessMap.minFilter = THREE.LinearMipmapLinearFilter;
-  roughnessMap.generateMipmaps = true;
-  roughnessMap.needsUpdate = true;
-
-  return { alphaMap, roughnessMap };
+  return { alphaMap };
 }
 
 function createEmptyTransparentTexture(): THREE.DataTexture {
@@ -1781,10 +1766,9 @@ export function createVitrineChassis(): VitrineChassisHandle {
     uViewAngleY: { value: -0.28 },
   };
 
-  const { alphaMap: glassAlphaTex, roughnessMap: glassRoughnessTex } =
-    createInnerGlazeOpticalMaps();
+  const { alphaMap: glassAlphaTex } = createInnerGlazeOpticalMaps();
   const emptyTextTex = createEmptyTransparentTexture();
-  textures.push(glassAlphaTex, glassRoughnessTex, emptyTextTex);
+  textures.push(glassAlphaTex, emptyTextTex);
 
   // 1. Deep glossy smoked-obsidian inner core seal & hairline window gasket
   const smokedCoreMat = new THREE.ShaderMaterial({
@@ -1805,11 +1789,8 @@ export function createVitrineChassis(): VitrineChassisHandle {
   group.add(innerCoreSealMesh);
 
   // 2. Recessed warm dark travertine plinth floors + 4 curved sky cycloramas
-  const alcoveFloorMat = new THREE.MeshStandardMaterial({
+  const alcoveFloorMat = new THREE.MeshLambertMaterial({
     color: new THREE.Color(0x3e352b),
-    metalness: 0.06,
-    roughness: 0.88,
-    envMapIntensity: 0.30,
     vertexColors: true,
   });
   materials.push(alcoveFloorMat);
@@ -1841,7 +1822,7 @@ export function createVitrineChassis(): VitrineChassisHandle {
 
   const alcoveRoots: THREE.Group[] = [];
   const textMaterials: THREE.MeshBasicMaterial[] = [];
-  const glassMaterials: THREE.MeshStandardMaterial[] = [];
+  const glassMaterials: THREE.Material[] = [];
   const cloudLayerMaterials: { mat: THREE.ShaderMaterial; textureIndex: 0 | 1 | 2 }[] = [];
 
   for (let i = 0; i < 4; i++) {
@@ -1929,19 +1910,13 @@ export function createVitrineChassis(): VitrineChassisHandle {
       faceShell.add(cloudMesh);
     });
 
-    // Ultra-clear museum inner anti-reflective glaze (preserves handle contract, zero haze)
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xffffff),
-      emissive: new THREE.Color(0xeaf6ff),
-      emissiveIntensity: 0.25,
-      metalness: 0.12,
-      roughness: 0.05,
-      roughnessMap: glassRoughnessTex,
+    // Ultra-clear museum inner anti-reflective glaze (lightweight Basic shader, zero PBR compile overhead)
+    const glassMat = new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xeaf6ff),
       alphaMap: glassAlphaTex,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.42,
       depthWrite: false,
-      envMapIntensity: 1.6,
       side: THREE.FrontSide,
     });
     materials.push(glassMat);

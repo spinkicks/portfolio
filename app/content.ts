@@ -41,6 +41,7 @@ export const facts = [
 ];
 
 export const awards = [
+  "2nd Place — HackTX 2026 (Agents Track) (2026)",
   "1st Place, Fintectual FinTech Hackathon (out of 40+ teams, 2025)",
   "Grand Prize, Synovate by Synertech (out of 80+ teams, 2025)",
   "Eagle Scout (2024)",

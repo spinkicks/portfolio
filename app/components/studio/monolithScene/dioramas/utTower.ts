@@ -12,8 +12,8 @@ import {
   maxHalfWidthAtZ,
   mergeAndDispose,
   mulberry32,
+  type CoreSharedResources,
   type FoliageCardSpec,
-  type SharedResources,
 } from "./shared";
 
 /**
@@ -72,7 +72,7 @@ function createArchedWallGeometry(
 
 export function buildChamber0UTAustin(
   root: THREE.Group,
-  res: SharedResources,
+  res: CoreSharedResources,
   triCardGeo: THREE.BufferGeometry,
   disposables: THREE.BufferGeometry[]
 ): { oakSwayGroup: THREE.Group } {

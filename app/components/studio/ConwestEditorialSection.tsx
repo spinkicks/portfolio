@@ -17,16 +17,32 @@ const EDITORIAL_CARDS = [
     src: "/editorial/mepose1-film.jpg",
     alt: "David Ordonez photographed in monochrome under an overhead spotlight with rising smoke",
     objectPosition: "object-[50%_46%]",
+    // Pure vertical upward window parallax (% of card height), zero zoom in/out.
+    // 22.0% travel; zero-gap bound |y| <= 50*(1.28 - 1) = 14.0% holds across [0, 1].
+    parallaxStartY: 13.5,
+    parallaxEndY: -8.5,
+    parallaxScale: 1.28,
+    parallaxTailStart: 0.36,
   },
   {
     src: "/editorial/mepose2-film.jpg",
     alt: "David Ordonez seated in warm tungsten light holding a cut-crystal glass",
     objectPosition: "object-[50%_42%]",
+    // Pure vertical 17.0% upward travel; preserves face, hair & crystal glass cleanly.
+    parallaxStartY: 13.5,
+    parallaxEndY: -3.5,
+    parallaxScale: 1.28,
+    parallaxTailStart: 0.42,
   },
   {
     src: "/editorial/mepose3-film.jpg",
     alt: "David Ordonez sitting on a snow-dusted park bench in a black wool overcoat",
     objectPosition: "object-[50%_40%]",
+    // Pure vertical 25.0% upward travel; |y| <= 15.0% holds cleanly above 50svh footer.
+    parallaxStartY: 14.2,
+    parallaxEndY: -10.8,
+    parallaxScale: 1.3,
+    parallaxTailStart: 0.48,
   },
 ] as const;
 
@@ -56,6 +72,7 @@ export default function ConwestEditorialSection({
   const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<(HTMLElement | null)[]>([]);
+  const imgParallaxRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
     const sectionEl = sectionRef.current;
@@ -65,8 +82,10 @@ export default function ConwestEditorialSection({
     const metrics = {
       sectionTop: 0,
       sectionH: 1,
-      vh: 1,
+      vh: Math.max(window.innerHeight, 1),
     };
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    let lastVw = window.innerWidth || 0;
 
     const reducedMotionQuery = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
@@ -80,7 +99,15 @@ export default function ConwestEditorialSection({
     const updateMetricsFromRect = (rect: DOMRectReadOnly): boolean => {
       const nextTop = rect.top + window.scrollY;
       const nextH = Math.max(rect.height, 1);
-      const nextVh = Math.max(window.innerHeight, 1);
+      const rawVw = window.innerWidth || 0;
+      const rawVh = Math.max(window.innerHeight, 1);
+      const nextVh =
+        !coarsePointer ||
+        rawVw !== lastVw ||
+        Math.abs(rawVh - metrics.vh) >= 150
+          ? rawVh
+          : metrics.vh;
+      lastVw = rawVw;
       const changed =
         Math.abs(nextTop - metrics.sectionTop) > 0.5 ||
         Math.abs(nextH - metrics.sectionH) > 0.5 ||
@@ -137,6 +164,10 @@ export default function ConwestEditorialSection({
           cardEl.style.opacity = "1";
           cardEl.style.transform = "translate3d(0, 0px, 0) scale(1)";
         }
+        const parallaxEl = imgParallaxRefs.current[dn];
+        if (parallaxEl) {
+          parallaxEl.style.transform = "translate3d(0, 0, 0)";
+        }
       }
     };
 
@@ -175,20 +206,41 @@ export default function ConwestEditorialSection({
         headlineEl.style.opacity = (maxWordOpacity * (1 - N)).toFixed(4);
       }
 
-      // Per-card staggered rise, opacity, and subtle scale-in (cinematic, unhurried pace)
+      // Per-card staggered rise, opacity, scale-in, and within-frame window parallax
       for (let dn = 0; dn < EDITORIAL_CARDS.length; dn++) {
+        const card = EDITORIAL_CARDS[dn];
         const cardEl = cardRefs.current[dn];
-        if (!cardEl) continue;
-        const pn = easeInOutSine(
-          clamp((G - (0.16 + dn * 0.08)) / 0.56, 0, 1)
-        );
-        const startY = vh * (1.02 + dn * 0.075);
-        const cardY = lerp(startY, 0, pn);
-        const cardOpacity = smootherstep(clamp(pn * 1.12, 0, 1));
-        const cardScale = lerp(0.982, 1, pn);
+        const riseStart = 0.16 + dn * 0.08;
+        const pn = easeInOutSine(clamp((G - riseStart) / 0.56, 0, 1));
+        if (cardEl) {
+          const startY = vh * (1.02 + dn * 0.075);
+          const cardY = lerp(startY, 0, pn);
+          const cardOpacity = smootherstep(clamp(pn * 1.12, 0, 1));
+          const cardScale = lerp(0.982, 1, pn);
 
-        cardEl.style.opacity = cardOpacity.toFixed(4);
-        cardEl.style.transform = `translate3d(0, ${cardY.toFixed(2)}px, 0) scale(${cardScale.toFixed(5)})`;
+          cardEl.style.opacity = cardOpacity.toFixed(4);
+          cardEl.style.transform = `translate3d(0, ${cardY.toFixed(2)}px, 0) scale(${cardScale.toFixed(5)})`;
+        }
+
+        const parallaxEl = imgParallaxRefs.current[dn];
+        if (parallaxEl) {
+          // Pure vertical upward window parallax (constant scale, zero zoom):
+          // 75% of the upward slide happens late so it glides noticeably as cards settle.
+          const tailP = easeInOutSine(
+            clamp(
+              (G - card.parallaxTailStart) / (1 - card.parallaxTailStart),
+              0,
+              1
+            )
+          );
+          const parallaxP = pn * 0.25 + tailP * 0.75;
+          const innerY = lerp(
+            card.parallaxStartY,
+            card.parallaxEndY,
+            parallaxP
+          );
+          parallaxEl.style.transform = `translate3d(0, ${innerY.toFixed(3)}%, 0) scale(${card.parallaxScale})`;
+        }
       }
 
       // Subtle whole-row vertical settle (no post-lock empty lift screen)
@@ -295,7 +347,7 @@ export default function ConwestEditorialSection({
       className="pointer-events-auto relative min-h-[calc(380vh+var(--conwest-tail,0px))] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[calc(460vh+var(--conwest-tail,0px))]"
       style={
         tailHoldVh > 0
-          ? ({ "--conwest-tail": `${tailHoldVh}dvh` } as React.CSSProperties)
+          ? ({ "--conwest-tail": `${tailHoldVh}vh` } as React.CSSProperties)
           : undefined
       }
     >
@@ -303,12 +355,11 @@ export default function ConwestEditorialSection({
         {/* Background Editorial Headline (z-1) */}
         <h2
           ref={headlineRef}
-          className="pointer-events-none absolute top-1/2 left-1/2 z-[1] flex w-[min(calc(100vw-48px),12em)] flex-wrap justify-center gap-x-[0.2em] gap-y-[0.03em] text-center font-medium text-[#1D1D1D] will-change-[opacity]"
+          className="pointer-events-none absolute top-[35svh] left-1/2 z-[1] flex w-[min(calc(100vw-40px),12em)] flex-wrap justify-center gap-x-[0.2em] gap-y-[0.04em] text-center text-[clamp(2.35rem,10.5vw,9.2rem)] font-medium text-[#1D1D1D] will-change-[opacity] sm:top-1/2 sm:w-[min(calc(100vw-48px),12em)] sm:text-[clamp(3.2rem,7.6vw,9.2rem)]"
           style={{
             fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
-            fontSize: "clamp(3.2rem, 7.6vw, 9.2rem)",
             fontWeight: 500,
-            lineHeight: 0.92,
+            lineHeight: 0.94,
             letterSpacing: "-0.035em",
             transform: "translate3d(-50%, -50%, 0)",
             opacity: 0,
@@ -334,7 +385,7 @@ export default function ConwestEditorialSection({
         {/* 3-Card Staggered Media Row (z-2) */}
         <div
           ref={rowRef}
-          className="absolute top-[50svh] left-1/2 z-[2] grid w-[min(calc(100vw-clamp(36px,4vw,76px)),1560px)] grid-cols-3 gap-[clamp(12px,1.2vw,18px)] will-change-transform"
+          className="absolute top-[33svh] left-1/2 z-[2] grid w-[min(calc(100vw-32px),1560px)] grid-cols-3 gap-2.5 will-change-transform sm:top-[50svh] sm:w-[min(calc(100vw-clamp(36px,4vw,76px)),1560px)] sm:gap-[clamp(12px,1.2vw,18px)]"
           style={{
             transform: "translate3d(-50%, -50%, 0)",
           }}
@@ -351,15 +402,26 @@ export default function ConwestEditorialSection({
                 transform: "translate3d(0, 100vh, 0) scale(0.982)",
               }}
             >
-              <Image
-                src={card.src}
-                alt={card.alt}
-                fill
-                quality={90}
-                sizes="(max-width: 720px) 32vw, (max-width: 1640px) 32vw, 510px"
-                className={`h-full w-full scale-[1.035] object-cover ${card.objectPosition}`}
-                draggable={false}
-              />
+              <div
+                ref={(el) => {
+                  imgParallaxRefs.current[dn] = el;
+                }}
+                data-conwest-parallax={dn}
+                className="pointer-events-none absolute inset-0 will-change-transform"
+                style={{
+                  transform: `translate3d(0, ${card.parallaxStartY}%, 0) scale(${card.parallaxScale})`,
+                }}
+              >
+                <Image
+                  src={card.src}
+                  alt={card.alt}
+                  fill
+                  quality={90}
+                  sizes="(max-width: 720px) 38vw, (max-width: 1640px) 38vw, 600px"
+                  className={`h-full w-full object-cover ${card.objectPosition}`}
+                  draggable={false}
+                />
+              </div>
             </figure>
           ))}
         </div>

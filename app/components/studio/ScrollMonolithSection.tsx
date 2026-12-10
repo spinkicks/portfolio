@@ -90,6 +90,9 @@ function getOrCreateMonolithWorker(
     const worker = new Worker(new URL("./monolithWorker.ts", import.meta.url), {
       type: "module",
     });
+    worker.onerror = () => {
+      monolithBridges.delete(canvas);
+    };
     const width = Math.max(1, Math.round(canvas.clientWidth || 640));
     const height = Math.max(1, Math.round(canvas.clientHeight || 640));
     const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
@@ -310,17 +313,34 @@ export default function ScrollMonolithSection({
 
   useEffect(() => {
     if (canInit) return;
+    let initRaf = 0;
+    if (typeof window !== "undefined" && window.scrollY >= 1) {
+      initRaf = window.requestAnimationFrame(() => setEarlyScrolled(true));
+    }
     const onEarlyScroll = () => {
       if (window.scrollY >= 1) {
         setEarlyScrolled(true);
       }
     };
-    // Safety fallback if hero settle callback hasn't fired yet; normal boot waits for heroSettled
-    const timer = window.setTimeout(() => setEarlyScrolled(true), 3200);
+    const onEarlyWheel = (e: WheelEvent) => {
+      if (e.deltaY > 0) {
+        setEarlyScrolled(true);
+      }
+    };
+    const onEarlyTouchMove = () => {
+      setEarlyScrolled(true);
+    };
+    // Hard 2600ms safety ceiling runs safely after the 1.40s Hero morph settles
+    const timer = window.setTimeout(() => setEarlyScrolled(true), 2600);
     window.addEventListener("scroll", onEarlyScroll, { passive: true });
+    window.addEventListener("wheel", onEarlyWheel, { passive: true });
+    window.addEventListener("touchmove", onEarlyTouchMove, { passive: true });
     return () => {
+      if (initRaf) window.cancelAnimationFrame(initRaf);
       window.clearTimeout(timer);
       window.removeEventListener("scroll", onEarlyScroll);
+      window.removeEventListener("wheel", onEarlyWheel);
+      window.removeEventListener("touchmove", onEarlyTouchMove);
     };
   }, [canInit]);
 
@@ -339,6 +359,7 @@ export default function ScrollMonolithSection({
     let cancelled = false;
     let idleTextHandle: number | null = null;
     let idleTextTimer: number | null = null;
+    let assetRafHandle = 0;
 
     const post = (msg: MonolithWorkerIn, transfer?: Transferable[]) => {
       if (transfer) bridge.worker.postMessage(msg, transfer);
@@ -348,63 +369,73 @@ export default function ScrollMonolithSection({
     const startDeferredAssets = () => {
       if (cancelled) return;
 
-      // Start cloud WebP fetch/decode in parallel, but ALWAYS post cloudTextures
-      // AFTER text textures (monolithWorker's applyTextOverlays disposes cloudTextures).
-      const cloudsPromise = !bridge.cloudsSent
-        ? buildTransferableCloudBitmaps().catch(() => null)
-        : Promise.resolve(null);
+      if (!bridge.texturesSent) {
+        buildTransferableTextBitmaps(() => cancelled)
+          .then((bitmaps) => {
+            if (cancelled) {
+              for (const b of bitmaps) b.close();
+              return;
+            }
+            if (bitmaps.length > 0) {
+              bridge.texturesSent = true;
+              post({ type: "textures", bitmaps }, bitmaps);
+            }
+          })
+          .catch(() => {});
+      }
 
-      const textPromise = !bridge.texturesSent
-        ? buildTransferableTextBitmaps(() => cancelled)
-            .then((bitmaps) => {
-              if (cancelled) {
-                for (const b of bitmaps) b.close();
-                return;
-              }
-              if (bitmaps.length > 0) {
-                bridge.texturesSent = true;
-                post({ type: "textures", bitmaps }, bitmaps);
-              }
-            })
-            .catch(() => {})
-        : Promise.resolve();
-
-      Promise.all([textPromise, cloudsPromise]).then(([, cloudBitmaps]) => {
-        if (!cloudBitmaps) return;
-        if (cancelled) {
-          for (const b of cloudBitmaps) b.close();
-          return;
-        }
-        bridge.cloudsSent = true;
-        post({ type: "cloudTextures", bitmaps: cloudBitmaps }, cloudBitmaps);
-      });
+      if (!bridge.cloudsSent) {
+        buildTransferableCloudBitmaps()
+          .then((cloudBitmaps) => {
+            if (cancelled) {
+              for (const b of cloudBitmaps) b.close();
+              return;
+            }
+            if (cloudBitmaps.length > 0) {
+              bridge.cloudsSent = true;
+              post({ type: "cloudTextures", bitmaps: cloudBitmaps }, cloudBitmaps);
+            }
+          })
+          .catch(() => {});
+      }
     };
 
     if (!bridge.texturesSent || !bridge.cloudsSent) {
-      if (typeof window.requestIdleCallback === "function") {
+      if (window.scrollY >= 1) {
+        assetRafHandle = window.requestAnimationFrame(() => {
+          assetRafHandle = 0;
+          startDeferredAssets();
+        });
+      } else if (typeof window.requestIdleCallback === "function") {
         idleTextHandle = window.requestIdleCallback(
           () => {
             idleTextHandle = null;
             startDeferredAssets();
           },
-          { timeout: 1200 }
+          { timeout: 600 }
         );
       } else {
         idleTextTimer = window.setTimeout(() => {
           idleTextTimer = null;
           startDeferredAssets();
-        }, 250);
+        }, 120);
       }
     }
 
     // Cached layout offsets updated ONLY inside ResizeObserver / resize (0 reflows in scroll!)
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    let lastVw = window.innerWidth || 0;
+    let stableVh = Math.max(window.innerHeight, 1);
     let heroRevealStart = 4;
-    let spinStart = window.innerHeight;
-    let spinRange = Math.max(1, runway.offsetHeight - window.innerHeight * 3.1);
+    let spinStart = stableVh;
+    let spinRange = Math.max(1, runway.offsetHeight - stableVh * 3.1);
     let featuredCoverY = runway.offsetHeight;
     let runwayIntersecting = true;
     let inView = false;
     let dragging = false;
+    let touchDragCandidate = false;
+    let touchStartX = 0;
+    let touchStartY = 0;
     let lastDragX = 0;
 
     let lastAngleSent = Number.POSITIVE_INFINITY;
@@ -440,8 +471,17 @@ export default function ScrollMonolithSection({
     };
 
     const measure = () => {
-      const vh = Math.max(window.innerHeight, 1);
-      const dvh = Math.max(stage.clientHeight || vh, 1);
+      const nextVw = window.innerWidth || 0;
+      const nextVh = Math.max(window.innerHeight, 1);
+      // Lock scroll runway VH on mobile against < 150px URL-bar expand/collapse when width is unchanged
+      if (
+        !coarsePointer ||
+        nextVw !== lastVw ||
+        Math.abs(nextVh - stableVh) >= 150
+      ) {
+        lastVw = nextVw;
+        stableVh = nextVh;
+      }
       const w = Math.max(1, Math.round(canvas.clientWidth || 640));
       const h = Math.max(1, Math.round(canvas.clientHeight || 640));
       const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
@@ -453,14 +493,17 @@ export default function ScrollMonolithSection({
       }
       const runwayRect = runway.getBoundingClientRect();
       const runwayTop = runwayRect.top + window.scrollY;
+      runwayIntersecting = runwayRect.bottom > 0 && runwayRect.top < nextVh;
+      // Runway is h-[580vh]; derive exact CSS 100vh in px so overlap & spin stay synced with -mt-[200vh]
+      const lvh = Math.max(runway.offsetHeight / 5.8, stableVh, 1);
       heroRevealStart = runwayTop + 4;
-      // StudioFeaturedH2 overlaps the final 200dvh of this runway so this stage stays pinned while it tilts flat
-      const featuredTop = runwayTop + runway.offsetHeight - dvh * 2;
-      spinStart = runwayTop + dvh;
+      // StudioFeaturedH2 overlaps the final 200vh of this runway so this stage stays pinned while it tilts flat
+      const featuredTop = runwayTop + runway.offsetHeight - lvh * 2;
+      spinStart = runwayTop + lvh;
       // All 4 faces finish spinning cleanly BEFORE StudioFeaturedH2's +15deg sheet starts sweeping up
-      spinRange = Math.max(1, featuredTop - spinStart - dvh * 0.1);
+      spinRange = Math.max(1, featuredTop - spinStart - lvh * 0.1);
       // Pause Koi Pond + 3D worker to 0% GPU the instant StudioFeaturedH2 settles flat (pIn >= 1.0)
-      featuredCoverY = featuredTop + vh / 1.12;
+      featuredCoverY = featuredTop + stableVh / 1.12;
       updateScroll();
     };
     measure();
@@ -475,6 +518,29 @@ export default function ScrollMonolithSection({
 
     const onPointerMove = (e: PointerEvent) => {
       if (!inView) return;
+      if (e.pointerType === "touch") {
+        if (touchDragCandidate && !dragging) {
+          const dx = e.clientX - touchStartX;
+          const dy = e.clientY - touchStartY;
+          if (Math.hypot(dx, dy) > 6) {
+            if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+              dragging = true;
+              touchDragCandidate = false;
+              lastDragX = e.clientX;
+              post({ type: "drag", dragging: true });
+            } else {
+              // Vertical scroll intent — yield cleanly to native pan-y
+              touchDragCandidate = false;
+            }
+          }
+          return;
+        }
+        if (!dragging) return;
+        const dx = e.clientX - lastDragX;
+        lastDragX = e.clientX;
+        post({ type: "drag", dragging: true, deltaX: dx });
+        return;
+      }
       const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
       const ny = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1;
       post({ type: "pointer", nx, ny });
@@ -486,15 +552,23 @@ export default function ScrollMonolithSection({
     };
 
     const onPointerDown = (e: PointerEvent) => {
-      if (e.button !== 0) return;
+      if (e.button !== 0 && e.pointerType === "mouse") return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("button, a")) return;
+      if (e.pointerType === "touch") {
+        touchDragCandidate = true;
+        touchStartX = e.clientX;
+        touchStartY = e.clientY;
+        lastDragX = e.clientX;
+        return;
+      }
       dragging = true;
       lastDragX = e.clientX;
       post({ type: "drag", dragging: true });
     };
 
     const onPointerUp = () => {
+      touchDragCandidate = false;
       if (!dragging) return;
       dragging = false;
       post({ type: "drag", dragging: false });
@@ -507,7 +581,8 @@ export default function ScrollMonolithSection({
 
     const io = new IntersectionObserver(
       (entries) => {
-        runwayIntersecting = Boolean(entries[0]?.isIntersecting);
+        const latest = entries[entries.length - 1];
+        runwayIntersecting = Boolean(latest?.isIntersecting);
         updateScroll();
       },
       { rootMargin: "0px", threshold: 0 }
@@ -516,6 +591,10 @@ export default function ScrollMonolithSection({
 
     return () => {
       cancelled = true;
+      if (assetRafHandle) {
+        window.cancelAnimationFrame(assetRafHandle);
+        assetRafHandle = 0;
+      }
       if (
         idleTextHandle !== null &&
         typeof window.cancelIdleCallback === "function"
@@ -562,7 +641,7 @@ export default function ScrollMonolithSection({
         {/* Flush Koi Pond + 3D Crystal Terrarium stage clipped dynamically along the rising Novapharm liquid wave */}
         <div
           ref={sheetRef}
-          className="pointer-events-auto relative flex h-full w-full cursor-grab items-center justify-center active:cursor-grabbing"
+          className="pointer-events-auto relative flex h-full w-full touch-pan-y cursor-grab items-center justify-center active:cursor-grabbing"
           style={{
             visibility: "hidden",
             clipPath: "polygon(0% 100%, 100% 100%, 100% 100%, 0% 100%)",

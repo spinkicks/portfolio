@@ -132,6 +132,10 @@ const TOP_SEAM_MASK =
   "linear-gradient(180deg, rgba(0,0,0,0) 0px, rgba(0,0,0,0.55) 28px, rgba(0,0,0,1) 64px, rgba(0,0,0,1) 100%)";
 const PAPER_TILE_MASK =
   "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 88%, rgba(0,0,0,0) 97%)";
+// Confines Sky2D atmosphere strictly to the open upper sky above the seam1 pine hills
+// (skySentinelRef spans 0%..38% of backdrop -> full through ~13.7%, fades to 0 by ~21.3%)
+const SKY_ZONE_MASK =
+  "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 6%, rgba(0,0,0,1) 36%, rgba(0,0,0,0) 56%, rgba(0,0,0,0) 100%)";
 const SEAM1_MASK =
   "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 14%, rgba(0,0,0,1) 80%, rgba(0,0,0,0) 100%)";
 const EXP_MARGIN_MASK =
@@ -185,11 +189,13 @@ export default function StudioGalleryBackdrop({
 
   const [paintQueue] = useState<PaintQueue>(() => createFramePaintQueue());
   const [assetsReady, setAssetsReady] = useState(false);
+  const backdropInViewRef = useRef(false);
+  const lastWheelAtRef = useRef(0);
 
   // Cancel any remaining queued paints on unmount
   useEffect(() => () => paintQueue.clear(), [paintQueue]);
 
-  // Effect 0: Defer kōzo paper tile + all 20 backdrop canvases until within 1000px of viewport
+  // Effect 0: Defer kōzo paper tile + all 20 backdrop canvases until within 120px of viewport
   useEffect(() => {
     const rootEl = rootRef.current;
     if (!rootEl) return;
@@ -204,11 +210,41 @@ export default function StudioGalleryBackdrop({
           approachIo.disconnect();
         }
       },
-      { rootMargin: "1000px 0px", threshold: 0 },
+      { rootMargin: "420px 0px", threshold: 0 },
     );
     approachIo.observe(rootEl);
     return () => approachIo.disconnect();
   }, []);
+
+  // Pause queued backdrop canvas flushes briefly (~95ms) during active wheel bursts
+  // so Zone 4 (StudioFeaturedH2 horizontal runway) sees zero mid-scroll flush LoAFs.
+  useEffect(() => {
+    const onWheel = () => {
+      lastWheelAtRef.current = performance.now();
+      if (!paintQueue.hasPending()) return;
+      paintQueue.deferFor(95, backdropInViewRef.current ? 240 : undefined);
+    };
+    const onScroll = () => {
+      if (!paintQueue.hasPending()) return;
+      if (!backdropInViewRef.current) {
+        paintQueue.deferFor(95);
+      }
+    };
+    window.addEventListener("wheel", onWheel, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("wheel", onWheel);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, [paintQueue]);
+
+  // If approach triggered mid-wheel burst, immediately yield the first flush by 95ms
+  useEffect(() => {
+    if (!assetsReady || !paintQueue.hasPending()) return;
+    if (performance.now() - lastWheelAtRef.current < 95) {
+      paintQueue.deferFor(95, backdropInViewRef.current ? 240 : undefined);
+    }
+  }, [assetsReady, paintQueue]);
 
   // Effect 1: Lazy-baked 256x256 kōzo tile + 60 Hz DPR=1.0 Sticky Sky Canvas2D + IntersectionObservers
   useEffect(() => {
@@ -239,13 +275,19 @@ export default function StudioGalleryBackdrop({
       skyIo.observe(skySentinelEl ?? rootEl);
 
       rootIo = new IntersectionObserver(
-        (entries) => controller.setBackdropInView(Boolean(entries[0]?.isIntersecting)),
-        { rootMargin: "180px 0px 180px 0px", threshold: 0 },
+        (entries) => {
+          const nextInView = Boolean(entries[0]?.isIntersecting);
+          backdropInViewRef.current = nextInView;
+          controller.setBackdropInView(nextInView);
+        },
+        // Strict 0px margin ensures sgb-paused pauses all CSS fog animations when offscreen above OR below
+        { rootMargin: "0px", threshold: 0 },
       );
       rootIo.observe(rootEl);
     }
 
     return () => {
+      backdropInViewRef.current = false;
       skyIo?.disconnect();
       rootIo?.disconnect();
       controller.dispose();
@@ -452,6 +494,7 @@ export default function StudioGalleryBackdrop({
   return (
     <div
       ref={rootRef}
+      data-no-nested-scroll="true"
       className="pointer-events-auto relative w-full overflow-x-clip bg-[#F7F4EC]"
     >
       <style>{FOG_KEYFRAMES_CSS}</style>
@@ -479,10 +522,27 @@ export default function StudioGalleryBackdrop({
           }}
         />
 
-        {/* Zone 3A: Distant watercolor mountain horizon seam (~24% down) */}
+        {/* Zone 2 Animated Layer: Sticky 60 Hz DPR=1.0 Upper Sky Canvas2D (strictly behind hills, pauses before Recognition) */}
+        <div
+          ref={skySentinelRef}
+          className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[38%] overflow-x-clip"
+          style={{
+            ...maskGradientStyle(SKY_ZONE_MASK),
+            maskRepeat: "no-repeat",
+            WebkitMaskRepeat: "no-repeat",
+            maskSize: "100% 100%",
+            WebkitMaskSize: "100% 100%",
+          }}
+        >
+          <div className="sticky top-0 h-dvh w-full overflow-hidden">
+            <canvas ref={skyCanvasRef} width={1} height={1} className="block h-full w-full" />
+          </div>
+        </div>
+
+        {/* Zone 3A: Distant watercolor mountain horizon seam (~24% down, layered in front of upper sky) */}
         <div
           ref={seam1AnchorRef}
-          className="pointer-events-none absolute inset-x-0 top-[24%] z-[1] h-[500px] -translate-y-1/2 overflow-hidden sm:h-[580px]"
+          className="pointer-events-none absolute inset-x-0 top-[24%] z-[2] h-[500px] -translate-y-1/2 overflow-hidden sm:h-[580px]"
           style={maskGradientStyle(SEAM1_MASK)}
         >
           <div ref={seam1FarRef} className="sgb-parallax-layer absolute inset-x-0 top-[56px] h-[440px] sm:h-[480px]">
@@ -501,7 +561,7 @@ export default function StudioGalleryBackdrop({
         {/* Zone 3B: Outer-flank misty pine margins (~25%–61%, beside Experience) */}
         <div
           ref={expAnchorRef}
-          className="pointer-events-none absolute inset-x-0 top-[25%] z-[1] hidden h-[36%] min-h-[580px] max-h-[780px] overflow-hidden lg:block"
+          className="pointer-events-none absolute inset-x-0 top-[25%] z-[2] hidden h-[36%] min-h-[580px] max-h-[780px] overflow-hidden lg:block"
           style={maskGradientStyle(EXP_MARGIN_MASK)}
         >
           <div ref={expFarRef} className="sgb-parallax-layer absolute inset-x-0 top-[48px] h-[76%] min-h-[430px]">
@@ -525,7 +585,7 @@ export default function StudioGalleryBackdrop({
         {/* Zone 3C: Lower mountain horizon (~60%–98%, cradling Recognition) */}
         <div
           ref={bottomAnchorRef}
-          className="pointer-events-none absolute inset-x-0 bottom-[2%] z-[1] h-[38%] min-h-[580px] max-h-[700px] overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 bottom-[2%] z-[2] h-[38%] min-h-[580px] max-h-[700px] overflow-hidden"
           style={maskGradientStyle(BOTTOM_HORIZON_MASK)}
         >
           <div ref={bottomFarRef} className="sgb-parallax-layer absolute inset-x-0 top-[60px] h-[78%] min-h-[460px]">
@@ -539,16 +599,6 @@ export default function StudioGalleryBackdrop({
             <StaticWatercolorCanvas paint={paintBottomNearPines} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
           <DriftingFogBand seed={9511} density={0.94} tone="mist" enabled={assetsReady} paintQueue={paintQueue} className="bottom-[26px] h-[220px]" />
-        </div>
-
-        {/* Zone 2 Animated Layer: Sticky 60 Hz DPR=1.0 Upper Sky Canvas2D (pauses before Recognition) */}
-        <div
-          ref={skySentinelRef}
-          className="pointer-events-none absolute inset-x-0 top-0 z-[2] h-[38%] overflow-x-clip"
-        >
-          <div className="sticky top-0 h-dvh w-full overflow-hidden">
-            <canvas ref={skyCanvasRef} width={1} height={1} className="block h-full w-full" />
-          </div>
         </div>
 
         {/* Zone 4: Bottom handoff into editorial section (92% -> 100%, pure #FFFFFF seam) */}

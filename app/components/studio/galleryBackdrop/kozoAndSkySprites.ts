@@ -1,3 +1,5 @@
+import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
+
 /* ============================================================================
    DETERMINISTIC MATH, PRNG & NOISE HELPERS
    ============================================================================ */
@@ -75,137 +77,9 @@ export function sampleAnchors(
 }
 
 /* ============================================================================
-   PART 1: SEAMLESS 256x256 HANDMADE KŌZO MULBERRY WASHI PAPER TILE (0ms/frame)
-   ============================================================================ */
-
-/**
- * Generates a seamless 256x256 tile of tactile handmade *kōzo* mulberry washi
- * paper (whisper-faint silk fibers, subtle laid screen lines, and organic
- * mulberry bark flecks) applied lazily via CSS background-image (0ms/frame).
- */
-export function createKozoPaperTileDataUrl(): string | null {
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
-  const rand = createRng(0x6b6f7a6f);
-  ctx.clearRect(0, 0, size, size);
-
-  // 1. Soft organic handmade paper pulp density mottling (wrapped seamlessly across tile)
-  for (let i = 0; i < 18; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const r = 26 + rand() * 50;
-    const warmHighlight = rand() > 0.45;
-    const color = warmHighlight
-      ? `rgba(255, 253, 246, ${(0.18 + rand() * 0.16).toFixed(3)})`
-      : `rgba(218, 206, 184, ${(0.08 + rand() * 0.08).toFixed(3)})`;
-
-    for (let ox = -size; ox <= size; ox += size) {
-      for (let oy = -size; oy <= size; oy += size) {
-        if (
-          cx + ox + r < 0 ||
-          cx + ox - r > size ||
-          cy + oy + r < 0 ||
-          cy + oy - r > size
-        ) {
-          continue;
-        }
-        const grad = ctx.createRadialGradient(
-          cx + ox,
-          cy + oy,
-          0,
-          cx + ox,
-          cy + oy,
-          r,
-        );
-        grad.addColorStop(0, color);
-        grad.addColorStop(1, "rgba(247, 244, 236, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
-      }
-    }
-  }
-
-  // 2. Whisper-faint horizontal *sugeta* bamboo-mold laid screen striations
-  ctx.lineWidth = 0.6;
-  for (let y = 3; y < size; y += 6) {
-    const alpha = 0.018 + rand() * 0.016;
-    ctx.strokeStyle = `rgba(148, 134, 108, ${alpha.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(size, y + 0.5 + (rand() - 0.5) * 0.8);
-    ctx.stroke();
-  }
-
-  // 3. Long silky *kōzo* mulberry fibers (wrapped seamlessly across tile edges)
-  ctx.lineCap = "round";
-  for (let i = 0; i < 80; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 11 + rand() * 30;
-    const baseAngle = rand() > 0.72 ? Math.PI * 0.5 : 0;
-    const angle = baseAngle + (rand() - 0.5) * 1.15;
-    const bend = (rand() - 0.5) * 9;
-    const mx = x + Math.cos(angle) * len * 0.5 - Math.sin(angle) * bend;
-    const my = y + Math.sin(angle) * len * 0.5 + Math.cos(angle) * bend;
-    const ex = x + Math.cos(angle) * len;
-    const ey = y + Math.sin(angle) * len;
-
-    const tone = rand();
-    if (tone < 0.44) {
-      ctx.strokeStyle = `rgba(255, 253, 248, ${(0.34 + rand() * 0.28).toFixed(3)})`;
-    } else if (tone < 0.84) {
-      ctx.strokeStyle = `rgba(166, 149, 120, ${(0.065 + rand() * 0.065).toFixed(3)})`;
-    } else {
-      ctx.strokeStyle = `rgba(128, 110, 84, ${(0.085 + rand() * 0.075).toFixed(3)})`;
-    }
-    ctx.lineWidth = 0.4 + rand() * 0.65;
-
-    for (let ox = -size; ox <= size; ox += size) {
-      for (let oy = -size; oy <= size; oy += size) {
-        if (
-          x + ox < -42 ||
-          x + ox > size + 42 ||
-          y + oy < -42 ||
-          y + oy > size + 42
-        ) {
-          continue;
-        }
-        ctx.beginPath();
-        ctx.moveTo(x + ox, y + oy);
-        ctx.quadraticCurveTo(mx + ox, my + oy, ex + ox, ey + oy);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // 4. Sparse tiny organic *chiri* bark flecks
-  for (let i = 0; i < 8; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rx = 0.7 + rand() * 1.3;
-    const ry = 0.4 + rand() * 0.7;
-    const rot = rand() * Math.PI;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.fillStyle = `rgba(124, 106, 80, ${(0.09 + rand() * 0.08).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  return canvas.toDataURL("image/png");
-}
-
-/* ============================================================================
-   PART 2: UPPER SKY ZONE (B6) — 6 SUYARI-GASUMI RIBBONS, 18 POLLEN MOTES,
-           AND 2 PRUSSIAN-INDIGO SWALLOWS (PRE-BAKED SPRITES, 60 HZ)
+   PART 1: UPPER SKY ZONE (B6) — 3 SLIM SUYARI-GASUMI MIST BANDS, 18 POLLEN
+           MOTES & 2 PRUSSIAN-INDIGO SWALLOWS (PRE-BAKED SPRITES, 60 HZ)
+   (Shared kōzo washi paper tile lives in ../featuredH2/skyAtmosphere.ts)
    ============================================================================ */
 
 export type RibbonVariant =
@@ -225,11 +99,13 @@ export interface RibbonSprite {
 export interface RibbonInstance {
   variant: RibbonVariant;
   palette: RibbonPalette;
-  /** Document Y position as fraction of total backdrop height (0..1) */
+  /** Document Y position as fraction of total backdrop height (strictly upper sky 0.015..0.095) */
   docYFrac: number;
   /** Initial X position as fraction of viewport width */
   startXFrac: number;
   scale: number;
+  /** Vertical thickness multiplier so ribbons stay whisper-thin and never bloaty */
+  hScale: number;
   /** Imperceptibly slow horizontal glide velocity in CSS px/sec */
   vx: number;
   /** Subtle vertical scroll parallax factor */
@@ -248,34 +124,34 @@ interface RibbonGeometry {
 const RIBBON_GEOMETRIES: Record<RibbonVariant, RibbonGeometry> = {
   longStepped: {
     logicalW: 640,
-    logicalH: 92,
+    logicalH: 54,
     outlinePath:
-      "M 26 26 C 118 22, 244 21, 366 23 C 448 25, 510 28, 524 32 C 531 34, 514 38, 464 39 C 420 40, 388 40, 378 42 C 374 44, 404 45, 442 47 C 470 48, 476 51, 460 53 C 426 56, 352 57, 294 56 C 266 56, 260 58, 278 60 C 310 62, 352 64, 348 67 C 342 70, 246 72, 134 70 C 76 69, 38 66, 22 63 C 10 59, 8 48, 11 39 C 14 31, 18 27, 26 26 Z",
+      "M 20 22 C 118 17, 256 16, 386 18 C 468 20, 524 22, 540 25 C 546 27, 524 29, 472 30 C 424 31, 388 31, 378 32 C 374 34, 412 35, 452 36 C 476 37, 478 39, 456 41 C 414 43, 338 43, 278 42 C 254 42, 250 43, 266 45 C 296 46, 336 47, 328 49 C 312 51, 218 51, 118 48 C 66 46, 32 42, 16 37 C 8 34, 10 25, 20 22 Z",
     veinPath:
-      "M 48 56 C 146 58, 242 59, 326 62 M 392 36 C 434 36, 474 35, 504 33",
+      "M 56 37 C 154 38, 252 39, 338 41 M 396 27 C 442 27, 482 26, 514 24",
   },
   slenderSpear: {
     logicalW: 620,
-    logicalH: 64,
+    logicalH: 40,
     outlinePath:
-      "M 24 27 C 96 23, 214 21, 352 22 C 456 23, 544 26, 594 31 C 604 33, 598 37, 566 38 C 516 40, 456 40, 434 42 C 428 43, 456 44, 488 46 C 504 47, 500 50, 476 51 C 398 53, 268 53, 152 49 C 82 47, 36 43, 20 39 C 12 36, 14 29, 24 27 Z",
-    veinPath: "M 56 39 C 172 41, 304 43, 422 45",
+      "M 18 18 C 102 14, 224 12, 364 13 C 468 14, 554 17, 602 21 C 610 22, 600 25, 566 26 C 514 27, 454 27, 430 28 C 424 29, 454 30, 486 31 C 498 32, 492 34, 466 34 C 386 36, 258 35, 144 32 C 78 30, 34 27, 16 24 C 9 22, 10 19, 18 18 Z",
+    veinPath: "M 64 25 C 182 26, 314 27, 430 28",
   },
   doubleTier: {
     logicalW: 680,
-    logicalH: 98,
+    logicalH: 56,
     outlinePath:
-      "M 118 28 C 194 24, 316 22, 444 23 C 542 24, 622 27, 654 32 C 668 35, 668 45, 656 52 C 642 58, 580 61, 494 61 C 430 61, 384 58, 344 56 C 296 54, 232 55, 184 56 C 150 57, 138 54, 154 52 C 172 50, 200 50, 212 48 C 166 47, 108 48, 56 47 C 22 46, 12 42, 22 39 C 42 35, 76 31, 118 28 Z",
+      "M 112 18 C 194 15, 322 14, 452 15 C 548 16, 626 19, 658 23 C 668 25, 666 31, 652 35 C 632 39, 568 41, 484 41 C 422 41, 378 39, 338 38 C 292 37, 232 37, 186 38 C 154 39, 142 37, 158 35 C 176 34, 204 34, 214 32 C 166 32, 108 32, 54 31 C 22 30, 14 27, 24 25 C 44 22, 76 20, 112 18 Z",
     veinPath:
-      "M 64 43 C 174 44, 310 47, 452 51 C 534 53, 602 53, 642 49",
+      "M 68 28 C 180 29, 316 31, 456 34 C 538 35, 604 35, 642 32",
   },
   horizonVeil: {
     logicalW: 820,
-    logicalH: 90,
+    logicalH: 50,
     outlinePath:
-      "M 28 36 C 124 29, 272 25, 436 26 C 578 27, 710 31, 788 38 C 804 41, 804 51, 786 56 C 742 62, 636 65, 514 64 C 446 63, 404 61, 388 63 C 382 65, 418 67, 456 69 C 474 71, 466 75, 430 76 C 324 78, 184 75, 86 68 C 40 64, 18 57, 16 49 C 15 42, 18 38, 28 36 Z",
+      "M 24 21 C 124 16, 276 14, 442 15 C 584 16, 714 19, 792 24 C 806 26, 804 32, 784 35 C 736 39, 630 41, 510 40 C 442 39, 402 38, 386 39 C 380 41, 416 42, 454 43 C 470 44, 462 46, 426 47 C 320 48, 182 46, 84 41 C 38 38, 18 33, 15 28 C 14 24, 17 22, 24 21 Z",
     veinPath:
-      "M 68 55 C 216 58, 396 59, 578 58 C 668 57, 738 55, 774 51",
+      "M 76 32 C 224 34, 404 35, 584 34 C 674 33, 742 32, 776 29",
   },
 };
 
@@ -286,7 +162,7 @@ export function bakeSuyariRibbonSprite(
   const geom = RIBBON_GEOMETRIES[variant];
   // 1:1 sprite resolution matches DPR=1.0 Sky2D canvas cleanly (4x faster bake, zero downsampling blur)
   const scale = 1;
-  const pad = 16;
+  const pad = 14;
   const canvas = document.createElement("canvas");
   canvas.width = (geom.logicalW + pad * 2) * scale;
   canvas.height = (geom.logicalH + pad * 2) * scale;
@@ -311,55 +187,68 @@ export function bakeSuyariRibbonSprite(
   ctx.save();
   ctx.shadowColor =
     palette === "warm"
-      ? "rgba(255, 252, 244, 0.72)"
-      : "rgba(232, 240, 245, 0.56)";
-  ctx.shadowBlur = 11;
+      ? "rgba(255, 253, 246, 0.46)"
+      : "rgba(236, 242, 246, 0.36)";
+  ctx.shadowBlur = 8;
   ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 2;
+  ctx.shadowOffsetY = 1.5;
 
-  const fillGrad = ctx.createLinearGradient(0, 18, 0, geom.logicalH - 12);
+  const fillGrad = ctx.createLinearGradient(0, 10, 0, geom.logicalH - 6);
   if (palette === "warm") {
-    fillGrad.addColorStop(0.0, "rgba(253, 250, 242, 0.94)");
-    fillGrad.addColorStop(0.5, "rgba(243, 237, 223, 0.86)");
-    fillGrad.addColorStop(0.8, "rgba(211, 224, 231, 0.76)");
-    fillGrad.addColorStop(1.0, "rgba(176, 199, 213, 0.58)");
+    fillGrad.addColorStop(0.0, "rgba(255, 253, 247, 0.84)");
+    fillGrad.addColorStop(0.46, "rgba(246, 242, 231, 0.70)");
+    fillGrad.addColorStop(0.78, "rgba(212, 226, 235, 0.52)");
+    fillGrad.addColorStop(1.0, "rgba(182, 204, 218, 0.32)");
   } else {
-    fillGrad.addColorStop(0.0, "rgba(251, 248, 239, 0.90)");
-    fillGrad.addColorStop(0.45, "rgba(234, 238, 233, 0.82)");
-    fillGrad.addColorStop(0.78, "rgba(189, 210, 223, 0.74)");
-    fillGrad.addColorStop(1.0, "rgba(142, 174, 196, 0.58)");
+    fillGrad.addColorStop(0.0, "rgba(253, 251, 245, 0.82)");
+    fillGrad.addColorStop(0.45, "rgba(235, 241, 238, 0.68)");
+    fillGrad.addColorStop(0.78, "rgba(192, 213, 226, 0.52)");
+    fillGrad.addColorStop(1.0, "rgba(162, 190, 208, 0.34)");
   }
 
   ctx.fillStyle = fillGrad;
   ctx.fill(outline);
   ctx.restore();
 
-  // Ultra-delicate hairline woodblock contour in muted Prussian-slate ink
+  // Whisper-faint woodblock contour so ribbons feel atmospheric rather than pill-outlined
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
   ctx.strokeStyle =
     palette === "warm"
-      ? "rgba(32, 58, 82, 0.20)"
-      : "rgba(24, 50, 76, 0.25)";
-  ctx.lineWidth = 0.95;
+      ? "rgba(38, 64, 86, 0.11)"
+      : "rgba(30, 56, 80, 0.13)";
+  ctx.lineWidth = 0.75;
   ctx.stroke(outline);
 
-  // Subtle top highlight rim along upper cloud crest
+  // Subtle top highlight rim along upper mist crest
   ctx.save();
   ctx.clip(outline);
-  ctx.strokeStyle = "rgba(255, 253, 248, 0.65)";
-  ctx.lineWidth = 1.6;
-  ctx.translate(0, 1.1);
+  ctx.strokeStyle = "rgba(255, 253, 248, 0.52)";
+  ctx.lineWidth = 1.1;
+  ctx.translate(0, 0.85);
   ctx.stroke(outline);
   ctx.restore();
 
   // Delicate internal atmospheric woodblock mist vein
   ctx.strokeStyle =
     palette === "warm"
-      ? "rgba(110, 140, 160, 0.24)"
-      : "rgba(74, 110, 138, 0.28)";
-  ctx.lineWidth = 0.9;
+      ? "rgba(110, 140, 160, 0.16)"
+      : "rgba(78, 114, 140, 0.19)";
+  ctx.lineWidth = 0.75;
   ctx.stroke(vein);
+
+  // Softly taper horizontal tips so mist dissolves organically into the open sky
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalCompositeOperation = "destination-in";
+  const tipMask = ctx.createLinearGradient(0, 0, canvas.width, 0);
+  tipMask.addColorStop(0.0, "rgba(0, 0, 0, 0)");
+  tipMask.addColorStop(0.11, "rgba(0, 0, 0, 1)");
+  tipMask.addColorStop(0.89, "rgba(0, 0, 0, 1)");
+  tipMask.addColorStop(1.0, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = tipMask;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.restore();
 
   ctx.restore();
 
@@ -371,74 +260,44 @@ export function bakeSuyariRibbonSprite(
 }
 
 /**
- * 6 calm, deliberately composed *suyari-gasumi* horizontal mist ribbons
- * gliding across outer upper margins and the upper-to-mountain horizon transition.
+ * 3 sparse, whisper-thin *suyari-gasumi* high-altitude mist bands gliding strictly
+ * in the upper open sky above the seam1 alpine mountain crests & pine groves.
  */
 export const RIBBON_INSTANCES: readonly RibbonInstance[] = [
   {
-    variant: "longStepped",
-    palette: "warm",
-    docYFrac: 0.044,
-    startXFrac: -0.24,
-    scale: 0.9,
-    vx: 3.4,
-    parallax: 0.1,
-    alpha: 0.84,
-    flipX: false,
-  },
-  {
-    variant: "doubleTier",
-    palette: "cool",
-    docYFrac: 0.088,
-    startXFrac: 0.78,
-    scale: 0.86,
-    vx: -3.1,
-    parallax: 0.13,
-    alpha: 0.85,
-    flipX: false,
-  },
-  {
     variant: "slenderSpear",
     palette: "warm",
-    docYFrac: 0.142,
-    startXFrac: -0.28,
-    scale: 0.88,
+    docYFrac: 0.038,
+    startXFrac: 0.1,
+    scale: 0.8,
+    hScale: 0.88,
     vx: 2.8,
-    parallax: 0.09,
-    alpha: 0.8,
-    flipX: true,
-  },
-  {
-    variant: "doubleTier",
-    palette: "warm",
-    docYFrac: 0.186,
-    startXFrac: 0.76,
-    scale: 0.86,
-    vx: -3.4,
-    parallax: 0.14,
-    alpha: 0.82,
-    flipX: true,
-  },
-  {
-    variant: "horizonVeil",
-    palette: "cool",
-    docYFrac: 0.232,
-    startXFrac: -0.1,
-    scale: 0.94,
-    vx: 3.6,
-    parallax: 0.12,
-    alpha: 0.84,
+    parallax: 0.08,
+    alpha: 0.64,
     flipX: false,
   },
   {
     variant: "slenderSpear",
     palette: "cool",
-    docYFrac: 0.272,
-    startXFrac: 0.56,
-    scale: 0.96,
-    vx: -3.9,
-    parallax: 0.15,
-    alpha: 0.86,
+    docYFrac: 0.082,
+    startXFrac: -0.1,
+    scale: 0.78,
+    hScale: 0.86,
+    vx: 2.4,
+    parallax: 0.1,
+    alpha: 0.62,
+    flipX: true,
+  },
+  {
+    variant: "longStepped",
+    palette: "cool",
+    docYFrac: 0.095,
+    startXFrac: 0.62,
+    scale: 0.78,
+    hScale: 0.86,
+    vx: -2.6,
+    parallax: 0.1,
+    alpha: 0.64,
     flipX: false,
   },
 ];
@@ -465,9 +324,9 @@ export function createPollenMotes(): PollenMote[] {
 
   for (let i = 0; i < count; i++) {
     const stratum = (i + 0.25 + rand() * 0.5) / count;
-    // Concentrate 14 motes across the 0%->26% sky zone and 4 softly trailing into the upper pass
-    const docYFrac = 0.022 + stratum * 0.34;
-    const valleyTailFade = 1 - smoothstep(0.25, 0.37, docYFrac) * 0.55;
+    // Concentrate motes cleanly in the sunlit upper sky & ridge crest above Experience
+    const docYFrac = 0.02 + stratum * 0.19;
+    const valleyTailFade = 1 - smoothstep(0.15, 0.22, docYFrac) * 0.65;
 
     let xFrac: number;
     const lane = i % 5;
@@ -539,31 +398,31 @@ export interface DistantSwallowSpec {
 }
 
 export const DISTANT_SWALLOWS: readonly DistantSwallowSpec[] = [
-  // Swallow 1: upper-right sky margin soaring gently leftward along its beak
+  // Swallow 1: upper-right open sky margin soaring gently leftward well above the right ridge
   {
     dirX: -1,
-    startXFrac: 0.865,
-    docYFrac: 0.074,
-    widthPx: 34,
-    speedPx: 13.8,
-    bobAmp: 3.2,
+    startXFrac: 0.87,
+    docYFrac: 0.092,
+    widthPx: 31,
+    speedPx: 13.4,
+    bobAmp: 2.6,
     bobFreq: 0.92,
     phase: 0.45,
-    parallax: 0.16,
-    alpha: 0.7,
+    parallax: 0.12,
+    alpha: 0.64,
   },
-  // Swallow 2: upper-left sky margin soaring gently rightward along its beak
+  // Swallow 2: high upper-left open sky margin soaring gently rightward well above Speedrun & the left ridge
   {
     dirX: 1,
-    startXFrac: 0.11,
-    docYFrac: 0.158,
-    widthPx: 29,
-    speedPx: 11.8,
-    bobAmp: 2.8,
+    startXFrac: 0.055,
+    docYFrac: 0.052,
+    widthPx: 27,
+    speedPx: 11.4,
+    bobAmp: 2.4,
     bobFreq: 1.06,
     phase: 2.35,
-    parallax: 0.19,
-    alpha: 0.64,
+    parallax: 0.14,
+    alpha: 0.58,
   },
 ];
 
@@ -620,7 +479,7 @@ export function bakeDistantSwallowSprite(): HTMLCanvasElement {
 
 /* ============================================================================
    FRAME-CHUNKED PAINT QUEUE & SKY2D SPRITE BANK / FRAME RENDERER
-   Defers all 20 backdrop canvases until within 1000px and paints <= 2 per RAF
+   Executes strictly 1 paint job per RAF frame and yields during scroll bursts.
    ============================================================================ */
 
 interface PaintTask {
@@ -630,37 +489,84 @@ interface PaintTask {
 
 export interface PaintQueue {
   enqueue: (fn: () => void, highPriority?: boolean) => () => void;
+  deferFor: (ms: number, maxCapMs?: number) => void;
+  hasPending: () => boolean;
   clear: () => void;
 }
 
-export const MAX_CANVAS_PAINTS_PER_FRAME = 2;
+export const MAX_CANVAS_PAINTS_PER_FRAME = 1;
 export const SKY_MIN_INTERVAL_MS = 15.5;
 
-export function createFramePaintQueue(): PaintQueue {
+export function createFramePaintQueue(options?: {
+  shouldDefer?: () => boolean;
+}): PaintQueue {
   const priorityQueue: PaintTask[] = [];
   const normalQueue: PaintTask[] = [];
   let rafId = 0;
+  let delayTimerId = 0;
+  let pauseUntilMs = 0;
+  let deferStartMs = 0;
+
+  const hasLiveQueueItems = () =>
+    priorityQueue.length > 0 || normalQueue.length > 0;
+
+  const popNextLiveTask = (): PaintTask | null => {
+    while (priorityQueue.length > 0) {
+      const task = priorityQueue.shift()!;
+      if (!task.cancelled) return task;
+    }
+    while (normalQueue.length > 0) {
+      const task = normalQueue.shift()!;
+      if (!task.cancelled) return task;
+    }
+    return null;
+  };
+
+  const scheduleDelayed = (waitMs: number) => {
+    if (delayTimerId || !hasLiveQueueItems()) return;
+    delayTimerId = window.setTimeout(() => {
+      delayTimerId = 0;
+      schedule();
+    }, Math.max(16, Math.ceil(waitMs)));
+  };
 
   const flush = () => {
     rafId = 0;
-    let painted = 0;
-    while (
-      painted < MAX_CANVAS_PAINTS_PER_FRAME &&
-      (priorityQueue.length > 0 || normalQueue.length > 0)
-    ) {
-      const task =
-        priorityQueue.length > 0 ? priorityQueue.shift()! : normalQueue.shift()!;
-      if (task.cancelled) continue;
-      task.run();
-      painted++;
+    if (!hasLiveQueueItems()) return;
+
+    const now = performance.now();
+    if (now < pauseUntilMs) {
+      scheduleDelayed(pauseUntilMs - now);
+      return;
     }
-    if (priorityQueue.length > 0 || normalQueue.length > 0) {
-      rafId = window.requestAnimationFrame(flush);
+    if (typeof document !== "undefined" && document.hidden) {
+      scheduleDelayed(120);
+      return;
+    }
+    if (options?.shouldDefer?.()) {
+      scheduleDelayed(90);
+      return;
+    }
+
+    // Strictly ONE paint job per RAF frame (never batch multiple heavy paints)
+    const task = popNextLiveTask();
+    if (task) {
+      deferStartMs = 0;
+      task.run();
+    }
+
+    if (hasLiveQueueItems()) {
+      schedule();
     }
   };
 
   const schedule = () => {
-    if (rafId || (priorityQueue.length === 0 && normalQueue.length === 0)) {
+    if (rafId || delayTimerId || !hasLiveQueueItems()) {
+      return;
+    }
+    const remaining = pauseUntilMs - performance.now();
+    if (remaining > 0) {
+      scheduleDelayed(remaining);
       return;
     }
     rafId = window.requestAnimationFrame(flush);
@@ -679,6 +585,30 @@ export function createFramePaintQueue(): PaintQueue {
         task.cancelled = true;
       };
     },
+    deferFor(ms: number, maxCapMs?: number) {
+      if (!hasLiveQueueItems()) return;
+      const now = performance.now();
+      if (deferStartMs === 0) {
+        deferStartMs = now;
+      }
+      if (maxCapMs !== undefined && now - deferStartMs >= maxCapMs) {
+        return;
+      }
+      const nextUntil = now + ms;
+      if (nextUntil > pauseUntilMs) {
+        pauseUntilMs = nextUntil;
+      }
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      if (!delayTimerId) {
+        scheduleDelayed(pauseUntilMs - now);
+      }
+    },
+    hasPending() {
+      return hasLiveQueueItems();
+    },
     clear() {
       for (let i = 0; i < priorityQueue.length; i++) {
         priorityQueue[i].cancelled = true;
@@ -688,6 +618,12 @@ export function createFramePaintQueue(): PaintQueue {
       }
       priorityQueue.length = 0;
       normalQueue.length = 0;
+      pauseUntilMs = 0;
+      deferStartMs = 0;
+      if (delayTimerId) {
+        window.clearTimeout(delayTimerId);
+        delayTimerId = 0;
+      }
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
@@ -724,8 +660,8 @@ export function createSkySpriteBank(): SkySpriteBank {
 }
 
 /**
- * Enqueues the 256x256 *kōzo* tile and only the referenced Sky2D sprites across
- * prioritized RAF slots so initial paint stays smooth with zero main-thread spikes.
+ * Enqueues the shared async 256x256 *kōzo* tile and Sky2D sprites across
+ * strictly 1-sprite-per-RAF slots so initial paint stays smooth with zero main-thread spikes.
  */
 export function enqueueKozoAndSkySprites(opts: {
   paintQueue: PaintQueue;
@@ -737,13 +673,16 @@ export function enqueueKozoAndSkySprites(opts: {
   const { paintQueue, getPaperTileEl, bank, isDisposed, onSpritesReady } = opts;
 
   const cancelKozo = paintQueue.enqueue(() => {
+    if (isDisposed()) return;
     const paperEl = getPaperTileEl();
-    if (isDisposed() || !paperEl) return;
-    if (paperEl.style.backgroundImage) return;
-    const tileUrl = createKozoPaperTileDataUrl();
-    if (tileUrl) {
-      paperEl.style.backgroundImage = `url("${tileUrl}")`;
-    }
+    if (!paperEl || paperEl.style.backgroundImage) return;
+    void getSharedKozoTileUrlAsync().then((tileUrl) => {
+      if (isDisposed()) return;
+      const el = getPaperTileEl();
+      if (tileUrl && el && !el.style.backgroundImage) {
+        el.style.backgroundImage = `url("${tileUrl}")`;
+      }
+    });
   }, true);
 
   const uniqueRibbonPairs: Array<readonly [RibbonVariant, RibbonPalette]> = [];
@@ -756,45 +695,42 @@ export function enqueueKozoAndSkySprites(opts: {
       uniqueRibbonPairs.push([rib.variant, rib.palette]);
     }
   }
-  const splitIdx = Math.ceil(uniqueRibbonPairs.length / 2);
 
-  const cancelSprites1 = paintQueue.enqueue(() => {
-    if (isDisposed()) return;
-    for (let i = 0; i < splitIdx; i++) {
-      const [variant, palette] = uniqueRibbonPairs[i];
-      bank.ribbonSprites[`${variant}:${palette}`] = bakeSuyariRibbonSprite(
-        variant,
-        palette,
-      );
-    }
-  }, true);
+  const cancels: Array<() => void> = [cancelKozo];
+  for (let i = 0; i < uniqueRibbonPairs.length; i++) {
+    const [variant, palette] = uniqueRibbonPairs[i];
+    cancels.push(
+      paintQueue.enqueue(() => {
+        if (isDisposed()) return;
+        bank.ribbonSprites[`${variant}:${palette}`] = bakeSuyariRibbonSprite(
+          variant,
+          palette,
+        );
+      }, true),
+    );
+  }
 
-  const cancelSprites2 = paintQueue.enqueue(() => {
-    if (isDisposed()) return;
-    for (let i = splitIdx; i < uniqueRibbonPairs.length; i++) {
-      const [variant, palette] = uniqueRibbonPairs[i];
-      bank.ribbonSprites[`${variant}:${palette}`] = bakeSuyariRibbonSprite(
-        variant,
-        palette,
-      );
-    }
-    bank.pollenSprites = [bakePollenSprite(true), bakePollenSprite(false)];
-    bank.swallowSprite = bakeDistantSwallowSprite();
-    bank.ready = true;
-    onSpritesReady();
-  }, true);
+  cancels.push(
+    paintQueue.enqueue(() => {
+      if (isDisposed()) return;
+      bank.pollenSprites = [bakePollenSprite(true), bakePollenSprite(false)];
+      bank.swallowSprite = bakeDistantSwallowSprite();
+      bank.ready = true;
+      onSpritesReady();
+    }, true),
+  );
 
   return () => {
-    cancelKozo();
-    cancelSprites1();
-    cancelSprites2();
+    for (let i = 0; i < cancels.length; i++) {
+      cancels[i]();
+    }
   };
 }
 
 /**
  * Draws one frame of the sticky upper Sky2D canvas:
- * 6 *suyari-gasumi* ribbons, 2 Prussian-indigo swallows flying along their beaks,
- * and 18 sunlit golden pollen motes with vertical scroll parallax.
+ * 3 slim high-altitude *suyari-gasumi* mist bands, 2 Prussian-indigo swallows
+ * gliding calmly in the upper sky, and 18 sunlit golden pollen motes.
  */
 export function renderSkyFrame(
   ctx: CanvasRenderingContext2D,
@@ -821,19 +757,31 @@ export function renderSkyFrame(
   // Protect exact #F7F4EC top seam when viewer is near y=0 of backdrop
   const nearTopSeam = localScroll < 72;
 
-  // 1. 6 pre-baked translucent *suyari-gasumi* horizontal mist ribbons
+  // 1. 3 sparse, whisper-thin *suyari-gasumi* high-altitude mist bands strictly above the hills
   for (let i = 0; i < RIBBON_INSTANCES.length; i++) {
     const rib = RIBBON_INSTANCES[i];
     const sprite = bank.ribbonSprites[`${rib.variant}:${rib.palette}`];
     if (!sprite) continue;
     const drawW = sprite.logicalW * rib.scale * viewportScale;
-    const drawH = sprite.logicalH * rib.scale * viewportScale;
+    const drawH = sprite.logicalH * rib.scale * rib.hScale * viewportScale;
 
     const baseDocY = rib.docYFrac * containerHeight;
-    const rawScreenY = baseDocY - localScroll;
-    const centerY = rawScreenY * (1 - rib.parallax) + vh * 0.5 * rib.parallax;
+    // Bounded scroll lag centered on upper sky so clouds never drift down onto the hills
+    const scrollDeltaFrac = clamp(
+      (rawScroll - baseDocY + vh * 0.16) / Math.max(vh, 1),
+      -1,
+      1,
+    );
+    const effectiveDocY = baseDocY + scrollDeltaFrac * rib.parallax * 56;
+    const centerY = effectiveDocY - localScroll;
     const screenY = centerY - drawH * 0.5;
     if (screenY + drawH < -40 || screenY > vh + 40) continue;
+
+    // Strict upper-sky ceiling fade so no ribbon can ever descend onto seam1 mountain crests
+    const ribbonBottomFrac =
+      (effectiveDocY + drawH * 0.5) / Math.max(1, containerHeight);
+    const ridgeClearanceFade = 1 - smoothstep(0.112, 0.148, ribbonBottomFrac);
+    if (ridgeClearanceFade <= 0.005) continue;
 
     const wrapMargin = 140;
     const wrapSpan = vw + drawW + wrapMargin * 2;
@@ -841,8 +789,8 @@ export function renderSkyFrame(
     const screenX =
       positiveMod(rawX + drawW + wrapMargin, wrapSpan) - drawW - wrapMargin;
 
-    const topFeather = nearTopSeam ? clamp(centerY / 56, 0, 1) : 1;
-    const alpha = rib.alpha * topFeather;
+    const topFeather = nearTopSeam ? clamp(centerY / 44, 0, 1) : 1;
+    const alpha = rib.alpha * topFeather * ridgeClearanceFade;
     if (alpha <= 0.005) continue;
 
     ctx.save();
@@ -858,8 +806,8 @@ export function renderSkyFrame(
   }
 
   // 2. 2 delicate Prussian-indigo ink swallows (*tsubame*) flying strictly forward
-  // along their beaks, gently fading out as the viewer descends past the sky zone
-  const swallowZoneFade = 1 - smoothstep(0.12, 0.3, viewTopFrac);
+  // along their beaks in the open upper sky above the pine hills
+  const swallowZoneFade = 1 - smoothstep(0.1, 0.24, viewTopFrac);
   if (swallowZoneFade > 0.005) {
     const swallowSprite = bank.swallowSprite;
     for (let i = 0; i < DISTANT_SWALLOWS.length; i++) {
@@ -873,17 +821,21 @@ export function renderSkyFrame(
 
       const thermalWave = reducedMotion
         ? 0
-        : -Math.sin(animT * 0.14 + sw.phase) * 11 +
+        : -Math.sin(animT * 0.14 + sw.phase) * 9 +
           Math.sin(animT * sw.bobFreq + sw.phase) * sw.bobAmp;
       const vy = reducedMotion
         ? 0
-        : -Math.cos(animT * 0.14 + sw.phase) * 11 * 0.14 +
+        : -Math.cos(animT * 0.14 + sw.phase) * 9 * 0.14 +
           Math.cos(animT * sw.bobFreq + sw.phase) * sw.bobAmp * sw.bobFreq;
 
       const baseDocY = sw.docYFrac * containerHeight;
-      const rawScreenY = baseDocY - localScroll;
-      const screenY =
-        rawScreenY * (1 - sw.parallax) + vh * 0.5 * sw.parallax + thermalWave;
+      const scrollDeltaFrac = clamp(
+        (rawScroll - baseDocY + vh * 0.16) / Math.max(vh, 1),
+        -1,
+        1,
+      );
+      const effectiveDocY = baseDocY + scrollDeltaFrac * sw.parallax * 64;
+      const screenY = effectiveDocY - localScroll + thermalWave;
 
       if (screenY + swH < -30 || screenY - swH > vh + 30) continue;
 
@@ -897,8 +849,10 @@ export function renderSkyFrame(
         ? -0.09
         : clamp(Math.atan2(vy, sw.speedPx), -0.24, 0.24);
 
-      const topFeather = nearTopSeam ? clamp(screenY / 48, 0, 1) : 1;
-      const alpha = sw.alpha * swallowZoneFade * topFeather;
+      const topFeather = nearTopSeam ? clamp(screenY / 40, 0, 1) : 1;
+      const ridgeFade =
+        1 - smoothstep(0.115, 0.155, (effectiveDocY + thermalWave) / Math.max(1, containerHeight));
+      const alpha = sw.alpha * swallowZoneFade * topFeather * ridgeFade;
       if (alpha <= 0.005) continue;
 
       ctx.save();
@@ -919,9 +873,13 @@ export function renderSkyFrame(
     const m = pollenMotes[i];
     const baseDocY = m.docYFrac * containerHeight;
     const bobY = Math.sin(animT * m.bobFreq + m.phase) * m.bobAmp;
-    const rawScreenY = baseDocY - localScroll;
-    const screenY =
-      rawScreenY * (1 - m.parallax) + vh * 0.5 * m.parallax + bobY;
+    const scrollDeltaFrac = clamp(
+      (rawScroll - baseDocY + vh * 0.18) / Math.max(vh, 1),
+      -1,
+      1,
+    );
+    const effectiveDocY = baseDocY + scrollDeltaFrac * m.parallax * 76;
+    const screenY = effectiveDocY - localScroll + bobY;
 
     if (screenY < -24 || screenY > vh + 24) continue;
 
@@ -1143,7 +1101,7 @@ export function createSkyCanvasController(opts: {
 
   const initialRects = measure();
   backdropInView =
-    initialRects.rootRect.bottom >= -180 && initialRects.rootRect.top <= metrics.vh + 180;
+    initialRects.rootRect.bottom >= 0 && initialRects.rootRect.top <= metrics.vh;
   skyInView =
     backdropInView &&
     initialRects.skyRect.bottom >= 0 &&

@@ -37,9 +37,11 @@ import {
 export default function TerminalSite({
   onSwitch,
   onOpenStudio,
+  onOpenV0,
 }: {
   onSwitch: () => void;
   onOpenStudio?: () => void;
+  onOpenV0?: () => void;
 }) {
   const paneRef = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(SECTIONS[0].id);
@@ -146,6 +148,17 @@ export default function TerminalSite({
         >
           v2
         </button>
+        {onOpenV0 && (
+          <button
+            type="button"
+            onClick={onOpenV0}
+            aria-label="Switch to v0 (Original)"
+            title="Switch to v0 (Original)"
+            className="pointer-events-auto inline-flex min-h-9 cursor-pointer items-center border border-line-soft bg-ink-900/70 px-3 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
+          >
+            v0
+          </button>
+        )}
       </div>
 
       <div className="relative z-10">

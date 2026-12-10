@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import type {
   WindFluidEngine,
   WindWorkerInMessage,
@@ -27,7 +27,7 @@ const COMPACT_MAX_HEIGHT = 80;
 const COMPACT_PAD = 6;
 const LARGE_RETICLE_SIZE = 44;
 
-const DEFERRED_INIT_IDLE_TIMEOUT_MS = 1500;
+const DEFERRED_INIT_IDLE_TIMEOUT_MS = 2600;
 const SCROLL_SETTLE_HIT_TEST_MS = 140;
 
 const EASE_MORPH = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -201,7 +201,36 @@ function CornerBracket({
    Main Component
    ============================================================================ */
 
+function subscribeFinePointer(cb: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const fineMq = window.matchMedia("(any-pointer: fine)");
+  const motionMq = window.matchMedia("(prefers-reduced-motion: reduce)");
+  fineMq.addEventListener("change", cb);
+  motionMq.addEventListener("change", cb);
+  return () => {
+    fineMq.removeEventListener("change", cb);
+    motionMq.removeEventListener("change", cb);
+  };
+}
+
+function getFinePointerSnapshot(): boolean {
+  if (typeof window === "undefined") return false;
+  return (
+    window.matchMedia("(any-pointer: fine)").matches &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
+function getFinePointerServerSnapshot(): boolean {
+  return false;
+}
+
 export default function CustomWindCursor() {
+  const isEnabled = useSyncExternalStore(
+    subscribeFinePointer,
+    getFinePointerSnapshot,
+    getFinePointerServerSnapshot
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const crosshairPosRef = useRef<HTMLDivElement | null>(null);
   const crosshairPressRef = useRef<HTMLDivElement | null>(null);
@@ -212,6 +241,7 @@ export default function CustomWindCursor() {
   const bracketsScaleRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    if (!isEnabled) return;
     const canvas = canvasRef.current;
     const crosshairPos = crosshairPosRef.current;
     const crosshairPress = crosshairPressRef.current;
@@ -267,15 +297,10 @@ export default function CustomWindCursor() {
     let fallbackContextListenersBound = false;
 
     let idleHandle: number | null = null;
-    let idleIsTimeout = false;
 
     const cancelDeferredInit = () => {
       if (idleHandle === null) return;
-      if (idleIsTimeout) {
-        window.clearTimeout(idleHandle);
-      } else if (typeof window.cancelIdleCallback === "function") {
-        window.cancelIdleCallback(idleHandle);
-      }
+      window.clearTimeout(idleHandle);
       idleHandle = null;
     };
 
@@ -432,20 +457,11 @@ export default function CustomWindCursor() {
     const hasActiveFluidBackend = () =>
       (workerBridge !== null && !workerBridge.failed) || fallbackEngine !== null;
 
-    // If canvas already owns a live worker bridge (e.g. StrictMode remount), reconnect immediately
+    // If canvas already owns a live worker bridge (e.g. StrictMode remount), reconnect immediately;
+    // otherwise wait past the Hero morph window (still wakes instantaneously on first pointermove/down).
     if (windWorkerBridges.has(canvas)) {
       ensureFluidInitialized();
-    } else if (typeof window.requestIdleCallback === "function") {
-      idleIsTimeout = false;
-      idleHandle = window.requestIdleCallback(
-        () => {
-          idleHandle = null;
-          ensureFluidInitialized();
-        },
-        { timeout: DEFERRED_INIT_IDLE_TIMEOUT_MS }
-      );
     } else {
-      idleIsTimeout = true;
       idleHandle = window.setTimeout(() => {
         idleHandle = null;
         ensureFluidInitialized();
@@ -1013,7 +1029,11 @@ export default function CustomWindCursor() {
         }, 50);
       }
     };
-  }, []);
+  }, [isEnabled]);
+
+  if (!isEnabled) {
+    return null;
+  }
 
   return (
     <>

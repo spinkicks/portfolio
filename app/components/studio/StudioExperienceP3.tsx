@@ -21,7 +21,8 @@ const FONT_SERIF = "var(--font-cormorant), Georgia, serif";
 const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
 
 const SPRING_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-const TUCK_EXIT_MS = 210;
+const TUCK_EXIT_MS = 235;
+const RESTING_TRANSITION = `transform 540ms ${SPRING_EASE}, opacity 440ms ${SPRING_EASE}, background-color 480ms ${SPRING_EASE}, box-shadow 520ms ${SPRING_EASE}`;
 
 interface StackSlot {
   tx: number;
@@ -117,8 +118,14 @@ const STACK_SLOTS: readonly StackSlot[] = [
   },
 ] as const;
 
+type TuckPhase = "releasing" | "exiting" | "parking";
+
 interface TuckState {
   cardIdx: number;
+  phase: TuckPhase;
+  startX: number;
+  startY: number;
+  startRot: number;
   exitX: number;
   exitY: number;
   exitRot: number;
@@ -150,6 +157,10 @@ function getRestingTransform(depth: number, isHovered: boolean): string {
     return "translate3d(0px, 0px, 0px) rotate(0deg) scale(1)";
   }
   return `translate3d(calc(${slot.tx}px * var(--fan-scale, 1)), calc(${slot.ty}px * var(--fan-scale, 1)), ${slot.tz}px) rotate(${slot.rotate}deg) scale(${slot.scale})`;
+}
+
+function formatDragTransform(dx: number, moveY: number, rot: number): string {
+  return `translate3d(${dx.toFixed(1)}px, ${moveY.toFixed(1)}px, 18px) rotate(${rot.toFixed(2)}deg) scale(1.012)`;
 }
 
 function subscribeReducedMotion(onStoreChange: () => void): () => void {
@@ -260,6 +271,9 @@ export default function StudioExperienceP3() {
 
   const orderRef = useRef<number[]>(order);
   const tuckTimerRef = useRef<number | null>(null);
+  const tuckRafRef = useRef<number | null>(null);
+  const returnTimerRef = useRef<number | null>(null);
+  const suppressClickTimerRef = useRef<number | null>(null);
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const indexButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -270,22 +284,30 @@ export default function StudioExperienceP3() {
   const dragRef = useRef<{
     active: boolean;
     pointerId: number | null;
+    pointerType: string;
+    intentLocked: "none" | "horizontal" | "vertical";
     cardIdx: number;
     startX: number;
     startY: number;
     dx: number;
     dy: number;
+    moveY: number;
+    rot: number;
     startTime: number;
     moved: boolean;
     suppressNextClick: boolean;
   }>({
     active: false,
     pointerId: null,
+    pointerType: "mouse",
+    intentLocked: "none",
     cardIdx: -1,
     startX: 0,
     startY: 0,
     dx: 0,
     dy: 0,
+    moveY: 0,
+    rot: 0,
     startTime: 0,
     moved: false,
     suppressNextClick: false,
@@ -298,11 +320,35 @@ export default function StudioExperienceP3() {
     }
   }, []);
 
+  const clearTuckRaf = useCallback(() => {
+    if (tuckRafRef.current !== null) {
+      window.cancelAnimationFrame(tuckRafRef.current);
+      tuckRafRef.current = null;
+    }
+  }, []);
+
+  const clearReturnTimer = useCallback(() => {
+    if (returnTimerRef.current !== null) {
+      window.clearTimeout(returnTimerRef.current);
+      returnTimerRef.current = null;
+    }
+  }, []);
+
+  const clearSuppressClickTimer = useCallback(() => {
+    if (suppressClickTimerRef.current !== null) {
+      window.clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
     return () => {
       clearTuckTimer();
+      clearTuckRaf();
+      clearReturnTimer();
+      clearSuppressClickTimer();
     };
-  }, [clearTuckTimer]);
+  }, [clearReturnTimer, clearSuppressClickTimer, clearTuckRaf, clearTuckTimer]);
 
   const clearCardInlineDrag = useCallback((cardIdx: number) => {
     const el = cardRefs.current[cardIdx];
@@ -311,10 +357,72 @@ export default function StudioExperienceP3() {
     el.style.transform = "";
   }, []);
 
+  useEffect(() => {
+    if (!tucking) return;
+
+    if (tucking.phase === "releasing") {
+      clearTuckRaf();
+      const targetCardIdx = tucking.cardIdx;
+      tuckRafRef.current = window.requestAnimationFrame(() => {
+        tuckRafRef.current = null;
+        // Keep the release transform intact right into the "exiting" React commit
+        // so CSS transition interpolates strictly startX -> exitX with zero snap-back.
+        setTucking((prev) =>
+          prev &&
+          prev.cardIdx === targetCardIdx &&
+          prev.phase === "releasing"
+            ? { ...prev, phase: "exiting" }
+            : prev,
+        );
+      });
+      return () => {
+        clearTuckRaf();
+      };
+    }
+
+    if (tucking.phase === "exiting") {
+      clearTuckTimer();
+      const targetCardIdx = tucking.cardIdx;
+      tuckTimerRef.current = window.setTimeout(() => {
+        tuckTimerRef.current = null;
+        setTucking((prev) =>
+          prev && prev.cardIdx === targetCardIdx && prev.phase === "exiting"
+            ? { ...prev, phase: "parking" }
+            : prev,
+        );
+      }, TUCK_EXIT_MS);
+      return () => {
+        clearTuckTimer();
+      };
+    }
+
+    if (tucking.phase === "parking") {
+      clearTuckRaf();
+      const targetCardIdx = tucking.cardIdx;
+      tuckRafRef.current = window.requestAnimationFrame(() => {
+        tuckRafRef.current = window.requestAnimationFrame(() => {
+          tuckRafRef.current = null;
+          setTucking((prev) =>
+            prev && prev.cardIdx === targetCardIdx && prev.phase === "parking"
+              ? null
+              : prev,
+          );
+        });
+      });
+      return () => {
+        clearTuckRaf();
+      };
+    }
+  }, [clearCardInlineDrag, clearTuckRaf, clearTuckTimer, tucking]);
+
   const bringToFront = useCallback(
     (targetIdx: number) => {
       if (targetIdx < 0 || targetIdx >= count) return;
       clearTuckTimer();
+      clearTuckRaf();
+      clearReturnTimer();
+      clearCardInlineDrag(orderRef.current[0]);
+      clearCardInlineDrag(targetIdx);
       setTucking(null);
       if (orderRef.current[0] === targetIdx) return;
       setIsFrontHovered(false);
@@ -322,13 +430,15 @@ export default function StudioExperienceP3() {
       orderRef.current = nextOrder;
       setOrder(nextOrder);
     },
-    [clearTuckTimer, count],
+    [clearCardInlineDrag, clearReturnTimer, clearTuckRaf, clearTuckTimer, count],
   );
 
   const sendFrontToBack = useCallback(
-    (flick?: { dx: number; dy: number }) => {
+    (flick?: { dx: number; dy: number; moveY: number; rot: number }) => {
       if (count <= 1) return;
       clearTuckTimer();
+      clearTuckRaf();
+      clearReturnTimer();
       setIsFrontHovered(false);
 
       const prev = orderRef.current;
@@ -338,34 +448,47 @@ export default function StudioExperienceP3() {
       setOrder(nextOrder);
 
       if (prefersReducedMotion) {
+        clearCardInlineDrag(departingIdx);
         setTucking(null);
         return;
       }
 
+      let startX = 0;
+      let startY = 0;
+      let startRot = 0;
       let exitX = -76;
       let exitY = 104;
       let exitRot = -5;
 
       if (flick) {
-        const mag = Math.hypot(flick.dx, flick.dy) || 1;
+        startX = flick.dx;
+        startY = flick.moveY;
+        startRot = flick.rot;
+        const mag = Math.hypot(flick.dx, flick.moveY) || 1;
         exitX = clamp(flick.dx + (flick.dx / mag) * 86, -240, 240);
-        exitY = clamp(flick.dy + (flick.dy / mag) * 64, -150, 175);
+        exitY = clamp(flick.moveY + (flick.moveY / mag) * 64, -150, 175);
         exitRot = clamp(exitX * 0.055, -14, 14);
       }
 
       setTucking({
         cardIdx: departingIdx,
+        phase: "releasing",
+        startX,
+        startY,
+        startRot,
         exitX,
         exitY,
         exitRot,
       });
-
-      tuckTimerRef.current = window.setTimeout(() => {
-        tuckTimerRef.current = null;
-        setTucking(null);
-      }, TUCK_EXIT_MS);
     },
-    [clearTuckTimer, count, prefersReducedMotion],
+    [
+      clearCardInlineDrag,
+      clearReturnTimer,
+      clearTuckRaf,
+      clearTuckTimer,
+      count,
+      prefersReducedMotion,
+    ],
   );
 
   const handleIndexKeyDown = (
@@ -399,21 +522,30 @@ export default function StudioExperienceP3() {
     if (e.button !== 0 && e.pointerType === "mouse") return;
     if ((e.target as HTMLElement).closest("a")) return;
 
+    clearReturnTimer();
     const drag = dragRef.current;
     drag.active = true;
     drag.pointerId = e.pointerId;
+    drag.pointerType = e.pointerType || "mouse";
+    drag.intentLocked = e.pointerType === "touch" ? "none" : "horizontal";
     drag.cardIdx = cardIdx;
     drag.startX = e.clientX;
     drag.startY = e.clientY;
     drag.dx = 0;
     drag.dy = 0;
+    drag.moveY = 0;
+    drag.rot = 0;
     drag.startTime = e.timeStamp;
     drag.moved = false;
 
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // Ignore synthetic events without an active pointer capture target
+    // On touch, defer pointer capture until horizontal intent is confirmed so vertical
+    // touch swipes scroll the page effortlessly via touch-pan-y.
+    if (e.pointerType !== "touch") {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore synthetic events without an active pointer capture target
+      }
     }
   };
 
@@ -429,19 +561,35 @@ export default function StudioExperienceP3() {
     drag.dx = dx;
     drag.dy = dy;
 
-    if (!drag.moved && Math.hypot(dx, dy) > 6) {
+    if (drag.pointerType === "touch" && drag.intentLocked === "none") {
+      if (Math.hypot(dx, dy) < 6) return;
+      if (Math.abs(dy) >= Math.abs(dx) * 0.9) {
+        drag.active = false;
+        drag.intentLocked = "vertical";
+        return;
+      }
+      drag.intentLocked = "horizontal";
+      drag.moved = true;
+      setIsFrontHovered(false);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture is unsupported
+      }
+    } else if (!drag.moved && Math.hypot(dx, dy) > 6) {
       drag.moved = true;
       setIsFrontHovered(false);
     }
 
     if (drag.moved) {
+      const rot = prefersReducedMotion ? 0 : clamp(dx * 0.055, -14, 14);
+      const moveY = drag.pointerType === "touch" ? dy * 0.25 : dy;
+      drag.moveY = moveY;
+      drag.rot = rot;
       const el = cardRefs.current[cardIdx];
       if (el) {
-        const rot = prefersReducedMotion ? 0 : clamp(dx * 0.055, -14, 14);
         el.style.transition = "none";
-        el.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(
-          1,
-        )}px, 18px) rotate(${rot.toFixed(2)}deg) scale(1.012)`;
+        el.style.transform = formatDragTransform(dx, moveY, rot);
       }
     }
   };
@@ -454,7 +602,7 @@ export default function StudioExperienceP3() {
     const drag = dragRef.current;
     if (!drag.active || drag.cardIdx !== cardIdx) return;
 
-    const { dx, dy, moved, startTime, pointerId } = drag;
+    const { dx, dy, moveY, rot, moved, startTime, pointerId } = drag;
     drag.active = false;
     drag.pointerId = null;
     drag.cardIdx = -1;
@@ -473,20 +621,51 @@ export default function StudioExperienceP3() {
     if (!moved) return;
 
     drag.suppressNextClick = true;
-    clearCardInlineDrag(cardIdx);
-
-    if (cancelled) return;
+    clearSuppressClickTimer();
+    suppressClickTimerRef.current = window.setTimeout(() => {
+      suppressClickTimerRef.current = null;
+      dragRef.current.suppressNextClick = false;
+    }, 0);
 
     const elapsedMs = Math.max(16, e.timeStamp - startTime);
     const dist = Math.hypot(dx, dy);
     const velocity = dist / elapsedMs;
     const shouldFlick =
-      Math.abs(dx) > 74 ||
-      Math.abs(dy) > 66 ||
-      (velocity > 0.42 && dist > 30);
+      !cancelled &&
+      (Math.abs(dx) > 74 ||
+        Math.abs(dy) > 66 ||
+        (velocity > 0.42 && dist > 30));
 
     if (shouldFlick) {
-      sendFrontToBack({ dx, dy });
+      sendFrontToBack({ dx, dy, moveY, rot });
+      return;
+    }
+
+    // Short drag cancel: smoothly spring back to resting pose before clearing inline transition
+    const el = cardRefs.current[cardIdx];
+    if (el) {
+      el.style.transition = prefersReducedMotion
+        ? "none"
+        : `transform 420ms ${SPRING_EASE}`;
+      el.style.transform = getRestingTransform(0, false);
+      clearReturnTimer();
+      returnTimerRef.current = window.setTimeout(
+        () => {
+          returnTimerRef.current = null;
+          if (dragRef.current.active && dragRef.current.cardIdx === cardIdx) {
+            return;
+          }
+          const curEl = cardRefs.current[cardIdx];
+          if (!curEl) return;
+          curEl.style.transition = prefersReducedMotion
+            ? "none"
+            : RESTING_TRANSITION;
+          if (orderRef.current[0] === cardIdx) {
+            curEl.style.transform = getRestingTransform(0, false);
+          }
+        },
+        prefersReducedMotion ? 0 : 430,
+      );
     }
   };
 
@@ -498,6 +677,7 @@ export default function StudioExperienceP3() {
     if ((e.target as HTMLElement).closest("a")) return;
 
     if (dragRef.current.suppressNextClick) {
+      clearSuppressClickTimer();
       dragRef.current.suppressNextClick = false;
       return;
     }
@@ -596,7 +776,7 @@ export default function StudioExperienceP3() {
                           }`}
                         />
                         <span
-                          className={`truncate text-[22px] leading-none tracking-[-0.015em] transition-[color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:text-[24px] ${
+                          className={`truncate text-[20px] leading-none tracking-[-0.015em] transition-[color,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:text-[24px] ${
                             isActive
                               ? "text-[#111215]"
                               : "text-[#111215]/46 group-hover:translate-x-[3px] group-hover:text-[#111215]/84 motion-reduce:group-hover:translate-x-0"
@@ -629,9 +809,9 @@ export default function StudioExperienceP3() {
           </div>
 
           {/* Right (~60%): Tactile 3D Perspective-Fanned Career Dossier Deck */}
-          <div className="flex min-w-0 items-center justify-center pt-10 pr-6 sm:pt-16 sm:pr-14 lg:justify-end lg:pt-[76px] lg:pr-[68px]">
+          <div className="flex min-w-0 items-center justify-center pt-10 pr-7 sm:pt-16 sm:pr-14 lg:justify-end lg:pt-[76px] lg:pr-[68px]">
             <div
-              className="relative h-[350px] w-full max-w-[516px] [--fan-scale:0.42] sm:h-[368px] sm:[--fan-scale:0.76] lg:[--fan-scale:1]"
+              className="relative h-[310px] w-full max-w-[516px] [--fan-scale:0.34] sm:h-[368px] sm:[--fan-scale:0.76] lg:[--fan-scale:1]"
               style={{ perspective: "1200px" }}
             >
               <div
@@ -642,22 +822,56 @@ export default function StudioExperienceP3() {
                 {protoExperiences.map((exp, idx) => {
                   const depth = order.indexOf(idx);
                   const isFront = depth === 0;
-                  const isTuckingExit =
-                    !prefersReducedMotion && tucking?.cardIdx === idx;
+                  const tuckPhase =
+                    !prefersReducedMotion && tucking?.cardIdx === idx
+                      ? tucking.phase
+                      : null;
+                  const isTucking = tuckPhase !== null;
                   const slot = getSlotForDepth(depth);
 
-                  const transform = isTuckingExit
-                    ? `translate3d(${tucking.exitX}px, ${tucking.exitY}px, 28px) rotate(${tucking.exitRot}deg) scale(0.95)`
-                    : getRestingTransform(
-                        depth,
-                        !prefersReducedMotion && isFront && isFrontHovered,
-                      );
+                  let transform: string;
+                  let opacity: number;
+                  let zIndex: number;
+                  let transition: string;
+                  let contentOpacity: number;
 
-                  const opacity = isTuckingExit ? 0.16 : slot.opacity;
-                  const zIndex = isTuckingExit ? 30 : 20 - depth;
-                  const transitionDuration = isTuckingExit ? "210ms" : "540ms";
+                  if (tuckPhase === "releasing" && tucking) {
+                    transform = formatDragTransform(
+                      tucking.startX,
+                      tucking.startY,
+                      tucking.startRot,
+                    );
+                    opacity = 1;
+                    zIndex = 30;
+                    transition = "none";
+                    contentOpacity = 1;
+                  } else if (tuckPhase === "exiting" && tucking) {
+                    transform = `translate3d(${tucking.exitX.toFixed(1)}px, ${tucking.exitY.toFixed(1)}px, 28px) rotate(${tucking.exitRot.toFixed(2)}deg) scale(0.94)`;
+                    opacity = 0;
+                    zIndex = 30;
+                    transition = `transform 240ms ${SPRING_EASE}, opacity 210ms ease-out`;
+                    contentOpacity = 0.65;
+                  } else if (tuckPhase === "parking") {
+                    transform = getRestingTransform(count - 1, false);
+                    opacity = 0;
+                    zIndex = 20 - (count - 1);
+                    transition = "none";
+                    contentOpacity = slot.contentOpacity;
+                  } else {
+                    transform = getRestingTransform(
+                      depth,
+                      !prefersReducedMotion && isFront && isFrontHovered,
+                    );
+                    opacity = slot.opacity;
+                    zIndex = 20 - depth;
+                    transition = prefersReducedMotion
+                      ? "none"
+                      : RESTING_TRANSITION;
+                    contentOpacity = slot.contentOpacity;
+                  }
+
                   const isInteractive =
-                    !isTuckingExit && depth <= 5 && slot.opacity > 0;
+                    !isTucking && depth <= 5 && slot.opacity > 0;
 
                   return (
                     <div
@@ -690,10 +904,10 @@ export default function StudioExperienceP3() {
                       onPointerCancel={(e) => finishCardDrag(idx, e, true)}
                       onClick={(e) => handleCardClick(idx, isFront, e)}
                       onKeyDown={(e) => handleCardKeyDown(isFront, e)}
-                      className={`absolute inset-0 select-none rounded-[3px] border border-black/12 p-8 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#111215] sm:p-10 ${
+                      className={`absolute inset-0 select-none rounded-[3px] border border-black/12 p-6 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#111215] sm:p-10 ${
                         isInteractive
                           ? isFront
-                            ? "cursor-grab touch-none active:cursor-grabbing"
+                            ? "cursor-grab touch-pan-y active:cursor-grabbing"
                             : "cursor-pointer"
                           : "pointer-events-none"
                       }`}
@@ -704,20 +918,17 @@ export default function StudioExperienceP3() {
                         opacity,
                         zIndex,
                         backfaceVisibility: "hidden",
-                        willChange: "transform, opacity",
-                        transition: prefersReducedMotion
-                          ? "none"
-                          : `transform ${transitionDuration} ${SPRING_EASE}, opacity ${
-                              isTuckingExit ? "200ms" : "440ms"
-                            } ${SPRING_EASE}, background-color 480ms ${SPRING_EASE}, box-shadow 520ms ${SPRING_EASE}`,
+                        willChange:
+                          isFront || isTucking
+                            ? "transform, opacity"
+                            : "auto",
+                        transition,
                       }}
                     >
                       <DossierCardBody
                         exp={exp}
                         isFront={isFront}
-                        contentOpacity={
-                          isTuckingExit ? 0.65 : slot.contentOpacity
-                        }
+                        contentOpacity={contentOpacity}
                       />
                     </div>
                   );

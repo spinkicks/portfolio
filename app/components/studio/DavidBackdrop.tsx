@@ -11,7 +11,7 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
   const typeStyle: React.CSSProperties = {
     fontFamily: "var(--font-cormorant), Georgia, serif",
     fontWeight: 500,
-    fontSize: "clamp(7rem, 30.5vw, 33rem)",
+    fontSize: "clamp(5.6rem, 29vw, 33rem)",
     letterSpacing: "-0.028em",
     lineHeight: 1.04,
     paddingBlock: "0.08em",
@@ -41,7 +41,7 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
         style={{
           ...typeStyle,
           backgroundImage:
-            "linear-gradient(180deg, rgba(14,17,23,0.30) 0%, rgba(24,28,36,0.20) 50%, rgba(14,17,23,0.12) 100%)",
+            "linear-gradient(180deg, rgba(10,16,24,0.52) 0%, rgba(16,24,34,0.40) 52%, rgba(12,20,28,0.26) 100%)",
           WebkitBackgroundClip: "text",
           backgroundClip: "text",
         }}

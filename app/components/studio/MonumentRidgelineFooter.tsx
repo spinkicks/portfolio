@@ -79,7 +79,9 @@ export default function MonumentRidgelineFooter() {
     if (!spacerEl || !stickyEl || !veilEl || !clipEl || !parallaxEl) return;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let reducedMotion = motionQuery.matches;
+    let lastVw = window.innerWidth || 0;
 
     const metrics = {
       vh: Math.max(window.innerHeight, 1),
@@ -107,7 +109,15 @@ export default function MonumentRidgelineFooter() {
 
     const measureMetrics = (spacerRect?: DOMRectReadOnly) => {
       const sy = window.scrollY;
-      const vh = Math.max(window.innerHeight, 1);
+      const rawVw = window.innerWidth || 0;
+      const rawVh = Math.max(window.innerHeight, 1);
+      const vh =
+        !coarsePointer ||
+        rawVw !== lastVw ||
+        Math.abs(rawVh - metrics.vh) >= 150
+          ? rawVh
+          : metrics.vh;
+      lastVw = rawVw;
       const rect = spacerRect ?? spacerEl.getBoundingClientRect();
       const stageH =
         spacerRect && metrics.stageH > 1
@@ -125,7 +135,7 @@ export default function MonumentRidgelineFooter() {
         Math.max(
           document.documentElement.scrollHeight,
           document.body.scrollHeight
-        ) - vh
+        ) - rawVh
       );
       return rect;
     };
@@ -326,8 +336,8 @@ export default function MonumentRidgelineFooter() {
       ref={spacerRef}
       className="pointer-events-none relative z-30 w-full"
       style={{
-        marginTop: `-${TOTAL_SPACER_DVH}dvh`,
-        height: `${TOTAL_SPACER_DVH}dvh`,
+        marginTop: `-${TOTAL_SPACER_DVH}vh`,
+        height: `${TOTAL_SPACER_DVH}vh`,
       }}
     >
       <div
@@ -349,7 +359,7 @@ export default function MonumentRidgelineFooter() {
         {/* 1:1 monument.tv 6-vertex mountain-ridge polygonal reveal anchored to bottom half */}
         <div
           ref={clipRef}
-          className="absolute inset-x-0 bottom-0 z-10 h-[50dvh] min-h-[360px] max-h-[520px] w-full border-t border-[#14211a]/10 bg-[#f3f8f5] will-change-[clip-path]"
+          className="absolute inset-x-0 bottom-0 z-10 h-[50svh] min-h-[360px] max-h-[520px] w-full border-t border-[#14211a]/10 bg-[#f3f8f5] will-change-[clip-path]"
           style={{
             clipPath: INITIAL_POLYGON,
             visibility: "hidden",

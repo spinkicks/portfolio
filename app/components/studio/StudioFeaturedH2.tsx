@@ -1,7 +1,21 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ATMOS_MIN_INTERVAL_MS,
+  ATMOS_RENDER_SCALE,
+  KOZO_TILE_SIZE,
+  SKY_RIBBONS,
+  SKY_SWALLOWS,
+  bakeNextAtmosphereStep,
+  clamp,
+  getCachedAtmosphereAssets,
+  getCachedKozoTileUrl,
+  getSharedKozoTileUrlAsync,
+  positiveMod,
+  type AtmosphereAssets,
+} from "./featuredH2/skyAtmosphere";
 import { featuredWorks } from "./studioData";
 
 /* ============================================================================
@@ -12,9 +26,9 @@ const FONT_DISPLAY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
 const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
 
-const MAX_SKEW_DEG = 5.5;
+const MAX_SKEW_DEG = 5.0;
 const SKEW_GAIN = 0.0022;
-const GLIDE_LAMBDA = 12.0;
+const GLIDE_LAMBDA = 26.0;
 const VEL_LAMBDA = 16.5;
 const SPRING_STIFFNESS = 175;
 const SPRING_DAMPING = 25.4;
@@ -23,656 +37,8 @@ const MAX_IMAGE_LAG_PX = 8;
 const MAX_IMAGE_BLEED_SCALE = 0.024;
 const CAPTION_LAG_FACTOR = 1.6;
 
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function positiveMod(n: number, m: number): number {
-  return ((n % m) + m) % m;
-}
-
-function createSeededRandom(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/* ============================================================================
-   B6 UPPER SKY ATMOSPHERE — PRE-BAKED SPRITES & KOZO WASHI FIBER TILE
-   All offscreen textures are lazily baked on approach (cached across remounts)
-   for zero Hero boot cost, locked 60 Hz sky canvas at DPR=1.0 while visible,
-   and 0% GPU/CPU whenever pIn <= 0.0005, offscreen, or hidden.
-   ============================================================================ */
-
-type RibbonVariant = "longStepped" | "slenderSpear" | "doubleTier" | "horizonVeil";
-type RibbonPalette = "cool" | "warm";
-type RibbonSpriteKey = `${RibbonVariant}:${RibbonPalette}`;
-
-const ATMOS_MIN_INTERVAL_MS = 15.5;
-const KOZO_TILE_SIZE = 256;
-
-interface RibbonSprite {
-  canvas: HTMLCanvasElement;
-  logicalW: number;
-  logicalH: number;
-}
-
-interface RibbonGeometry {
-  logicalW: number;
-  logicalH: number;
-  outlinePath: string;
-  veinPath: string;
-}
-
-interface SkyRibbonSpec {
-  variant: RibbonVariant;
-  palette: RibbonPalette;
-  yFrac: number;
-  startXFrac: number;
-  scale: number;
-  vx: number;
-  alpha: number;
-  flipX: boolean;
-  parallaxFactor: number;
-}
-
-interface SkySwallowSpec {
-  pose: 0 | 1 | 2;
-  /** Flight direction: -1 glides left, +1 glides right (beak strictly tangent to velocity) */
-  dirX: -1 | 1;
-  startXFrac: number;
-  /** Fraction inside the safe upper sky band strictly above the project screenshots */
-  skyBandFrac: number;
-  widthPx: number;
-  speedPx: number;
-  bobAmp: number;
-  waveFreq: number;
-  bobFreq: number;
-  flapFreq: number;
-  phase: number;
-  alpha: number;
-}
-
-interface UpperPollenMote {
-  xFrac: number;
-  yFrac: number;
-  diameter: number;
-  vx: number;
-  bobAmp: number;
-  bobFreq: number;
-  shimmerFreq: number;
-  phase: number;
-  baseAlpha: number;
-  spriteIdx: 0 | 1;
-}
-
-interface AtmosphereAssets {
-  kozoTileUrl: string | null;
-  ribbonSprites: Partial<Record<RibbonSpriteKey, RibbonSprite>>;
-  swallowSprites: readonly [
-    HTMLCanvasElement,
-    HTMLCanvasElement,
-    HTMLCanvasElement,
-  ];
-  pollenSprites: readonly [HTMLCanvasElement, HTMLCanvasElement];
-  pollenMotes: readonly UpperPollenMote[];
-}
-
-const RIBBON_GEOMETRIES: Record<RibbonVariant, RibbonGeometry> = {
-  longStepped: {
-    logicalW: 640,
-    logicalH: 92,
-    outlinePath:
-      "M 26 26 C 118 22, 244 21, 366 23 C 448 25, 510 28, 524 32 C 531 34, 514 38, 464 39 C 420 40, 388 40, 378 42 C 374 44, 404 45, 442 47 C 470 48, 476 51, 460 53 C 426 56, 352 57, 294 56 C 266 56, 260 58, 278 60 C 310 62, 352 64, 348 67 C 342 70, 246 72, 134 70 C 76 69, 38 66, 22 63 C 10 59, 8 48, 11 39 C 14 31, 18 27, 26 26 Z",
-    veinPath:
-      "M 48 56 C 146 58, 242 59, 326 62 M 392 36 C 434 36, 474 35, 504 33",
-  },
-  slenderSpear: {
-    logicalW: 620,
-    logicalH: 64,
-    outlinePath:
-      "M 24 27 C 96 23, 214 21, 352 22 C 456 23, 544 26, 594 31 C 604 33, 598 37, 566 38 C 516 40, 456 40, 434 42 C 428 43, 456 44, 488 46 C 504 47, 500 50, 476 51 C 398 53, 268 53, 152 49 C 82 47, 36 43, 20 39 C 12 36, 14 29, 24 27 Z",
-    veinPath: "M 56 39 C 172 41, 304 43, 422 45",
-  },
-  doubleTier: {
-    logicalW: 680,
-    logicalH: 98,
-    outlinePath:
-      "M 118 28 C 194 24, 316 22, 444 23 C 542 24, 622 27, 654 32 C 668 35, 668 45, 656 52 C 642 58, 580 61, 494 61 C 430 61, 384 58, 344 56 C 296 54, 232 55, 184 56 C 150 57, 138 54, 154 52 C 172 50, 200 50, 212 48 C 166 47, 108 48, 56 47 C 22 46, 12 42, 22 39 C 42 35, 76 31, 118 28 Z",
-    veinPath:
-      "M 64 43 C 174 44, 310 47, 452 51 C 534 53, 602 53, 642 49",
-  },
-  horizonVeil: {
-    logicalW: 820,
-    logicalH: 90,
-    outlinePath:
-      "M 28 36 C 124 29, 272 25, 436 26 C 578 27, 710 31, 788 38 C 804 41, 804 51, 786 56 C 742 62, 636 65, 514 64 C 446 63, 404 61, 388 63 C 382 65, 418 67, 456 69 C 474 71, 466 75, 430 76 C 324 78, 184 75, 86 68 C 40 64, 18 57, 16 49 C 15 42, 18 38, 28 36 Z",
-    veinPath:
-      "M 68 55 C 216 58, 396 59, 578 58 C 668 57, 738 55, 774 51",
-  },
-};
-
-/**
- * 4 whisper-soft elongated translucent *suyari-gasumi* cream/pale-cerulean mist bands
- * gliding slowly horizontally across the upper & lower sky margins.
- */
-const SKY_RIBBONS: readonly SkyRibbonSpec[] = [
-  {
-    variant: "longStepped",
-    palette: "cool",
-    yFrac: 0.082,
-    startXFrac: -0.05,
-    scale: 0.86,
-    vx: 3.4,
-    alpha: 0.56,
-    flipX: false,
-    parallaxFactor: 0.022,
-  },
-  {
-    variant: "slenderSpear",
-    palette: "cool",
-    yFrac: 0.132,
-    startXFrac: 0.62,
-    scale: 0.84,
-    vx: -3.0,
-    alpha: 0.52,
-    flipX: false,
-    parallaxFactor: 0.018,
-  },
-  {
-    variant: "doubleTier",
-    palette: "warm",
-    yFrac: 0.875,
-    startXFrac: -0.04,
-    scale: 0.86,
-    vx: 2.8,
-    alpha: 0.54,
-    flipX: false,
-    parallaxFactor: 0.025,
-  },
-  {
-    variant: "horizonVeil",
-    palette: "warm",
-    yFrac: 0.928,
-    startXFrac: 0.54,
-    scale: 0.82,
-    vx: -3.5,
-    alpha: 0.48,
-    flipX: true,
-    parallaxFactor: 0.02,
-  },
-];
-
-/**
- * 3 graceful tiny Prussian-indigo barn swallows (*tsubame*) soaring calmly across
- * the upper Dawn Sky band strictly above the project screenshots.
- */
-const SKY_SWALLOWS: readonly SkySwallowSpec[] = [
-  // Primary upper-right glider moving calmly left across the dawn sky
-  {
-    pose: 0,
-    dirX: -1,
-    startXFrac: 0.72,
-    skyBandFrac: 0.42,
-    widthPx: 30,
-    speedPx: 14.8,
-    bobAmp: 5.5,
-    waveFreq: 0.28,
-    bobFreq: 0.95,
-    flapFreq: 2.05,
-    phase: 0.4,
-    alpha: 0.62,
-  },
-  // Smaller companion swallow gliding in loose echelon behind Swallow 1
-  {
-    pose: 1,
-    dirX: -1,
-    startXFrac: 0.84,
-    skyBandFrac: 0.72,
-    widthPx: 22,
-    speedPx: 12.2,
-    bobAmp: 4.2,
-    waveFreq: 0.34,
-    bobFreq: 1.08,
-    flapFreq: 2.25,
-    phase: 2.1,
-    alpha: 0.48,
-  },
-  // High distant counter-glider soaring smoothly rightward above the header corridor
-  {
-    pose: 2,
-    dirX: 1,
-    startXFrac: 0.34,
-    skyBandFrac: 0.26,
-    widthPx: 25,
-    speedPx: 13.4,
-    bobAmp: 4.5,
-    waveFreq: 0.3,
-    bobFreq: 1.02,
-    flapFreq: 2.15,
-    phase: 3.8,
-    alpha: 0.54,
-  },
-];
-
-function createKozoPaperTileDataUrl(): string | null {
-  const size = KOZO_TILE_SIZE;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return null;
-
-  const rand = createSeededRandom(0x6b6f7a6f);
-  ctx.clearRect(0, 0, size, size);
-
-  // Soft organic handmade paper pulp density mottling (wrapped seamlessly across 256x256 tile)
-  for (let i = 0; i < 16; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const r = 24 + rand() * 48;
-    const warmHighlight = rand() > 0.45;
-    const color = warmHighlight
-      ? `rgba(255, 253, 246, ${(0.18 + rand() * 0.16).toFixed(3)})`
-      : `rgba(218, 206, 184, ${(0.08 + rand() * 0.08).toFixed(3)})`;
-
-    for (let ox = -size; ox <= size; ox += size) {
-      for (let oy = -size; oy <= size; oy += size) {
-        if (
-          cx + ox + r < 0 ||
-          cx + ox - r > size ||
-          cy + oy + r < 0 ||
-          cy + oy - r > size
-        ) {
-          continue;
-        }
-        const grad = ctx.createRadialGradient(
-          cx + ox,
-          cy + oy,
-          0,
-          cx + ox,
-          cy + oy,
-          r,
-        );
-        grad.addColorStop(0, color);
-        grad.addColorStop(1, "rgba(247, 244, 236, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
-      }
-    }
-  }
-
-  // Whisper-faint horizontal *sugeta* bamboo-mold laid screen striations
-  ctx.lineWidth = 0.6;
-  for (let y = 3; y < size; y += 6) {
-    const alpha = 0.018 + rand() * 0.016;
-    ctx.strokeStyle = `rgba(148, 134, 108, ${alpha.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(size, y + 0.5 + (rand() - 0.5) * 0.8);
-    ctx.stroke();
-  }
-
-  // Long silky *kōzo* mulberry fibers (wrapped seamlessly across tile edges)
-  ctx.lineCap = "round";
-  for (let i = 0; i < 78; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 10 + rand() * 26;
-    const baseAngle = rand() > 0.72 ? Math.PI * 0.5 : 0;
-    const angle = baseAngle + (rand() - 0.5) * 1.15;
-    const bend = (rand() - 0.5) * 8;
-    const mx = x + Math.cos(angle) * len * 0.5 - Math.sin(angle) * bend;
-    const my = y + Math.sin(angle) * len * 0.5 + Math.cos(angle) * bend;
-    const ex = x + Math.cos(angle) * len;
-    const ey = y + Math.sin(angle) * len;
-
-    const tone = rand();
-    if (tone < 0.44) {
-      ctx.strokeStyle = `rgba(255, 253, 248, ${(0.34 + rand() * 0.28).toFixed(3)})`;
-    } else if (tone < 0.84) {
-      ctx.strokeStyle = `rgba(166, 149, 120, ${(0.065 + rand() * 0.065).toFixed(3)})`;
-    } else {
-      ctx.strokeStyle = `rgba(128, 110, 84, ${(0.085 + rand() * 0.075).toFixed(3)})`;
-    }
-    ctx.lineWidth = 0.4 + rand() * 0.65;
-
-    for (let ox = -size; ox <= size; ox += size) {
-      for (let oy = -size; oy <= size; oy += size) {
-        if (
-          x + ox < -38 ||
-          x + ox > size + 38 ||
-          y + oy < -38 ||
-          y + oy > size + 38
-        ) {
-          continue;
-        }
-        ctx.beginPath();
-        ctx.moveTo(x + ox, y + oy);
-        ctx.quadraticCurveTo(mx + ox, my + oy, ex + ox, ey + oy);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // Sparse tiny organic *chiri* bark flecks
-  for (let i = 0; i < 8; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rx = 0.7 + rand() * 1.3;
-    const ry = 0.4 + rand() * 0.7;
-    const rot = rand() * Math.PI;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.fillStyle = `rgba(124, 106, 80, ${(0.09 + rand() * 0.08).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  return canvas.toDataURL("image/png");
-}
-
-function bakeSuyariRibbonSprite(
-  variant: RibbonVariant,
-  palette: RibbonPalette,
-): RibbonSprite {
-  const geom = RIBBON_GEOMETRIES[variant];
-  // Matched to DPR=1.0 sky canvas (every ribbon draws at <= 0.93x logicalW -> zero upscaling, 4x lighter bake)
-  const scale = 1;
-  const pad = 16;
-  const canvas = document.createElement("canvas");
-  canvas.width = (geom.logicalW + pad * 2) * scale;
-  canvas.height = (geom.logicalH + pad * 2) * scale;
-
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
-    return {
-      canvas,
-      logicalW: geom.logicalW + pad * 2,
-      logicalH: geom.logicalH + pad * 2,
-    };
-  }
-
-  ctx.save();
-  ctx.scale(scale, scale);
-  ctx.translate(pad, pad);
-
-  const outline = new Path2D(geom.outlinePath);
-  const vein = new Path2D(geom.veinPath);
-
-  ctx.save();
-  ctx.shadowColor =
-    palette === "warm"
-      ? "rgba(255, 252, 244, 0.72)"
-      : "rgba(235, 244, 250, 0.65)";
-  ctx.shadowBlur = 11;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = 2;
-
-  const fillGrad = ctx.createLinearGradient(0, 18, 0, geom.logicalH - 12);
-  if (palette === "warm") {
-    fillGrad.addColorStop(0.0, "rgba(253, 250, 242, 0.90)");
-    fillGrad.addColorStop(0.5, "rgba(244, 239, 226, 0.80)");
-    fillGrad.addColorStop(0.82, "rgba(216, 227, 233, 0.70)");
-    fillGrad.addColorStop(1.0, "rgba(182, 204, 218, 0.54)");
-  } else {
-    fillGrad.addColorStop(0.0, "rgba(252, 250, 244, 0.88)");
-    fillGrad.addColorStop(0.46, "rgba(236, 242, 245, 0.82)");
-    fillGrad.addColorStop(0.78, "rgba(198, 217, 230, 0.74)");
-    fillGrad.addColorStop(1.0, "rgba(156, 188, 210, 0.56)");
-  }
-
-  ctx.fillStyle = fillGrad;
-  ctx.fill(outline);
-  ctx.restore();
-
-  // Whisper-delicate woodblock contour in muted Prussian-slate ink
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-  ctx.strokeStyle =
-    palette === "warm"
-      ? "rgba(32, 58, 82, 0.16)"
-      : "rgba(24, 52, 78, 0.21)";
-  ctx.lineWidth = 0.9;
-  ctx.stroke(outline);
-
-  // Subtle top highlight rim along upper cloud crest
-  ctx.save();
-  ctx.clip(outline);
-  ctx.strokeStyle = "rgba(255, 253, 248, 0.68)";
-  ctx.lineWidth = 1.5;
-  ctx.translate(0, 1.1);
-  ctx.stroke(outline);
-  ctx.restore();
-
-  // Delicate internal atmospheric mist vein
-  ctx.strokeStyle =
-    palette === "warm"
-      ? "rgba(110, 140, 160, 0.20)"
-      : "rgba(74, 112, 142, 0.24)";
-  ctx.lineWidth = 0.85;
-  ctx.stroke(vein);
-
-  ctx.restore();
-
-  return {
-    canvas,
-    logicalW: geom.logicalW + pad * 2,
-    logicalH: geom.logicalH + pad * 2,
-  };
-}
-
-/**
- * Pre-bakes a delicate Japanese woodblock *tsubame* (barn swallow) silhouette
- * aligned strictly horizontally along +X (tail along -X, beak pointing +X) so
- * analytical velocity-tangent rotation always keeps every swallow flying
- * 100% forward along its beak.
- */
-function bakeSwallowPose(pose: 0 | 1 | 2): HTMLCanvasElement {
-  const w = 160;
-  const h = 120;
-  const c = document.createElement("canvas");
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext("2d");
-  if (!ctx) return c;
-
-  ctx.save();
-  ctx.translate(w * 0.56, h * 0.5);
-  ctx.scale(0.95, 0.95);
-
-  if (pose === 0) {
-    // Pose 0: Classic swept sickle-wing barn swallow glide (aligned strictly +X)
-    ctx.rotate(0.044);
-    const farWing = new Path2D(
-      "M 8 -5 C -3 -20, -22 -34, -44 -40 C -34 -24, -22 -12, -11 -3 C -18 -5, -24 -9, -26 -13 C -18 -3, -9 2, 2 4 Z",
-    );
-    ctx.fillStyle = "#1D3A57";
-    ctx.fill(farWing);
-
-    const body = new Path2D(
-      "M 38 -3 L 45 -5 L 38 -8 C 33 -14, 23 -15, 13 -11 C 1 -7, -12 -5, -28 -5 C -46 -5, -64 -8, -81 -13 C -67 -4, -51 0, -37 2 C -51 5, -67 9, -79 14 C -59 11, -39 8, -21 6 C -3 9, 14 9, 26 4 C 33 1, 37 -1, 38 -3 Z",
-    );
-    ctx.fillStyle = "#11263D";
-    ctx.fill(body);
-
-    const nearWing = new Path2D(
-      "M 18 1 C 10 18, -4 37, -24 52 C -32 58, -38 61, -43 63 C -37 54, -31 46, -27 40 C -31 43, -33 44, -33 43 C -23 33, -15 23, -11 15 C -15 18, -17 19, -17 18 C -9 11, -2 6, 4 1 Z",
-    );
-    ctx.fillStyle = "#0D2034";
-    ctx.fill(nearWing);
-
-    const featherHighlight = new Path2D("M 11 4 C 2 18, -10 33, -25 47");
-    ctx.strokeStyle = "rgba(62, 98, 128, 0.65)";
-    ctx.lineWidth = 1.4;
-    ctx.lineCap = "round";
-    ctx.stroke(featherHighlight);
-
-    const throat = new Path2D(
-      "M 34 -4 C 31 1, 23 5, 16 5 C 21 2, 26 -1, 34 -4 Z",
-    );
-    ctx.fillStyle = "rgba(241, 237, 224, 0.88)";
-    ctx.fill(throat);
-  } else if (pose === 1) {
-    // Pose 1: High-banked distant thermal companion (slender swept wings, aligned +X)
-    const farWing = new Path2D(
-      "M 10 -4 C -2 -18, -20 -31, -42 -36 C -31 -22, -19 -11, -7 -2 Z",
-    );
-    ctx.fillStyle = "#203E5B";
-    ctx.fill(farWing);
-
-    const body = new Path2D(
-      "M 39 0 L 46 -1 L 39 -5 C 34 -11, 24 -12, 14 -9 C 2 -6, -12 -4, -29 -5 C -47 -6, -66 -10, -84 -15 C -69 -5, -53 -1, -38 1 C -53 4, -70 7, -84 11 C -64 10, -43 7, -23 5 C -4 8, 15 8, 28 3 C 34 2, 37 1, 39 0 Z",
-    );
-    ctx.fillStyle = "#142B44";
-    ctx.fill(body);
-
-    const nearWing = new Path2D(
-      "M 17 2 C 8 17, -8 34, -29 47 C -36 51, -42 54, -46 55 C -38 45, -31 36, -26 29 C -20 22, -14 15, -9 9 C -3 6, 4 3, 10 1 Z",
-    );
-    ctx.fillStyle = "#0F243A";
-    ctx.fill(nearWing);
-
-    const throat = new Path2D(
-      "M 35 -1 C 31 4, 22 7, 14 6 C 19 3, 27 0, 35 -1 Z",
-    );
-    ctx.fillStyle = "rgba(241, 237, 224, 0.85)";
-    ctx.fill(throat);
-  } else {
-    // Pose 2: Poised crescent glider (lifted upper sickle wing, aligned +X)
-    ctx.rotate(0.032);
-    const farWing = new Path2D(
-      "M 6 -5 C -6 -24, -24 -40, -48 -46 C -37 -29, -25 -15, -12 -3 C -18 -5, -24 -8, -26 -11 C -17 -2, -8 2, 2 3 Z",
-    );
-    ctx.fillStyle = "#1B3753";
-    ctx.fill(farWing);
-
-    const body = new Path2D(
-      "M 38 -2 L 45 -4 L 38 -7 C 32 -13, 22 -14, 12 -10 C 0 -6, -14 -4, -30 -5 C -47 -6, -65 -8, -81 -11 C -67 -3, -51 1, -37 2 C -51 6, -65 10, -77 16 C -57 12, -37 9, -20 6 C -2 9, 15 8, 27 4 C 33 1, 36 0, 38 -2 Z",
-    );
-    ctx.fillStyle = "#122840";
-    ctx.fill(body);
-
-    const nearWing = new Path2D(
-      "M 16 2 C 10 18, -3 35, -21 49 C -27 54, -33 57, -37 59 C -31 49, -25 40, -21 33 C -15 24, -9 16, -5 10 C 1 7, 7 4, 12 1 Z",
-    );
-    ctx.fillStyle = "#0E2136";
-    ctx.fill(nearWing);
-
-    const featherHighlight = new Path2D("M 10 5 C 3 19, -8 33, -21 45");
-    ctx.strokeStyle = "rgba(58, 94, 124, 0.62)";
-    ctx.lineWidth = 1.35;
-    ctx.lineCap = "round";
-    ctx.stroke(featherHighlight);
-
-    const throat = new Path2D(
-      "M 34 -3 C 30 2, 23 5, 15 5 C 20 2, 26 -1, 34 -3 Z",
-    );
-    ctx.fillStyle = "rgba(241, 237, 224, 0.86)";
-    ctx.fill(throat);
-  }
-
-  ctx.restore();
-  return c;
-}
-
-function bakePollenSprite(warmAmber: boolean): HTMLCanvasElement {
-  const size = 32;
-  const c = document.createElement("canvas");
-  c.width = size;
-  c.height = size;
-  const ctx = c.getContext("2d");
-  if (!ctx) return c;
-
-  const half = size * 0.5;
-  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-  if (warmAmber) {
-    grad.addColorStop(0.0, "rgba(202, 146, 42, 0.94)");
-    grad.addColorStop(0.28, "rgba(226, 178, 76, 0.72)");
-    grad.addColorStop(0.58, "rgba(240, 206, 122, 0.26)");
-    grad.addColorStop(1.0, "rgba(240, 206, 122, 0)");
-  } else {
-    grad.addColorStop(0.0, "rgba(188, 138, 48, 0.90)");
-    grad.addColorStop(0.3, "rgba(220, 176, 84, 0.66)");
-    grad.addColorStop(0.6, "rgba(238, 208, 132, 0.22)");
-    grad.addColorStop(1.0, "rgba(238, 208, 132, 0)");
-  }
-
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, size, size);
-  return c;
-}
-
-function createUpperPollenMotes(): UpperPollenMote[] {
-  const rand = createSeededRandom(0x4236534b);
-  const count = 12;
-  const motes: UpperPollenMote[] = [];
-
-  for (let i = 0; i < count; i++) {
-    const stratum = (i + 0.25 + rand() * 0.5) / count;
-    // Concentrate gracefully in the upper sunlit dawn air and airy side margins
-    const inUpperSky = i < 9;
-    const xFrac = inUpperSky
-      ? 0.05 + stratum * 0.9
-      : i % 2 === 0
-        ? 0.02 + rand() * 0.07
-        : 0.91 + rand() * 0.07;
-    const yFrac = inUpperSky
-      ? 0.035 + rand() * 0.165
-      : 0.24 + rand() * 0.58;
-
-    motes.push({
-      xFrac,
-      yFrac,
-      diameter: 6.5 + rand() * 6.5,
-      vx: (rand() > 0.35 ? 1 : -1) * (2.2 + rand() * 3.8),
-      bobAmp: 4 + rand() * 8,
-      bobFreq: 0.26 + rand() * 0.32,
-      shimmerFreq: 0.5 + rand() * 0.65,
-      phase: rand() * Math.PI * 2,
-      baseAlpha: 0.38 + rand() * 0.3,
-      spriteIdx: rand() > 0.45 ? 0 : 1,
-    });
-  }
-
-  return motes;
-}
-
-let cachedAssets: AtmosphereAssets | null = null;
-
-function getAtmosphereAssets(): AtmosphereAssets {
-  if (cachedAssets) return cachedAssets;
-
-  // Bake only the distinct variant:palette ribbons actually rendered in SKY_RIBBONS
-  const ribbonSprites: Partial<Record<RibbonSpriteKey, RibbonSprite>> = {};
-  for (let i = 0; i < SKY_RIBBONS.length; i++) {
-    const rib = SKY_RIBBONS[i];
-    const key: RibbonSpriteKey = `${rib.variant}:${rib.palette}`;
-    if (!ribbonSprites[key]) {
-      ribbonSprites[key] = bakeSuyariRibbonSprite(rib.variant, rib.palette);
-    }
-  }
-
-  cachedAssets = {
-    kozoTileUrl: createKozoPaperTileDataUrl(),
-    ribbonSprites,
-    swallowSprites: [
-      bakeSwallowPose(0),
-      bakeSwallowPose(1),
-      bakeSwallowPose(2),
-    ],
-    pollenSprites: [bakePollenSprite(true), bakePollenSprite(false)],
-    pollenMotes: createUpperPollenMotes(),
-  };
-
-  return cachedAssets;
+function quantizeStep(v: number, step: number): number {
+  return Math.round(v / step) * step;
 }
 
 /* ============================================================================
@@ -682,6 +48,7 @@ function getAtmosphereAssets(): AtmosphereAssets {
    ============================================================================ */
 
 export default function StudioFeaturedH2() {
+  const [warmImages, setWarmImages] = useState(false);
   const sectionRef = useRef<HTMLElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -695,6 +62,19 @@ export default function StudioFeaturedH2() {
   const whisperRefs = useRef<(HTMLParagraphElement | null)[]>([]);
 
   useEffect(() => {
+    if (warmImages) return;
+    let warmRaf = 0;
+    if (typeof window !== "undefined" && window.scrollY > 400) {
+      warmRaf = window.requestAnimationFrame(() => setWarmImages(true));
+    }
+    const warmTimer = window.setTimeout(() => setWarmImages(true), 2200);
+    return () => {
+      if (warmRaf) window.cancelAnimationFrame(warmRaf);
+      window.clearTimeout(warmTimer);
+    };
+  }, [warmImages]);
+
+  useEffect(() => {
     const sectionEl = sectionRef.current;
     const viewportEl = viewportRef.current;
     const sheetEl = sheetRef.current;
@@ -705,12 +85,13 @@ export default function StudioFeaturedH2() {
     }
 
     const atmosCtx = atmosCanvas.getContext("2d", { alpha: true });
-    // Deferred atmosphere & kozo tile bake (zero synchronous boot cost at scrollY = 0)
-    let assets: AtmosphereAssets | null = cachedAssets;
+    // Chunked 1-sprite-per-idle-frame atmosphere & async kozo tile bake (zero Hero/scroll cost)
+    let assets: AtmosphereAssets | null = getCachedAtmosphereAssets();
+    let kozoTileRequested = false;
     let kozoTileApplied = false;
     let disposed = false;
-    let idleBakeKind: "idle" | "timeout" | null = null;
-    let idleBakeId = 0;
+    let chunkIdleId = 0;
+    let chunkRafId = 0;
 
     const metrics = {
       isDesktop: false,
@@ -720,13 +101,18 @@ export default function StudioFeaturedH2() {
       sectionHeight: 1,
       maxStickyScroll: 1,
       maxDx: 0,
+      cardLefts: [] as number[],
+      cardWidths: [] as number[],
       cardCenters: [] as number[],
     };
 
     const reducedMotionQuery = window.matchMedia(
       "(prefers-reduced-motion: reduce)",
     );
+    const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let prefersReducedMotion = reducedMotionQuery.matches;
+    let lastMeasuredVw = window.innerWidth || 0;
+    let stableVh = Math.max(1, window.innerHeight);
 
     // Visibility, compositor layer, & pause gates
     let isNearViewport = false;
@@ -736,7 +122,16 @@ export default function StudioFeaturedH2() {
     let lastSheetVisible: boolean | null = null;
     let lastSheetTransform = "INIT";
     let lastSheetWillChange = false;
-    let lastTrackWillChange = false;
+    let lastTrackWarmed = false;
+    let lastCardLayersWarmed = false;
+
+    // Cached per-card inline styles to avoid redundant style writes / RecalcStyle
+    let lastTrackTransform = "INIT";
+    const lastPlateTransforms: string[] = new Array(featuredWorks.length).fill("INIT");
+    const lastImgTransforms: string[] = new Array(featuredWorks.length).fill("INIT");
+    const lastCaptionTransforms: string[] = new Array(featuredWorks.length).fill("INIT");
+    const lastWhisperOpacities: string[] = new Array(featuredWorks.length).fill("INIT");
+    const lastWhisperTransforms: string[] = new Array(featuredWorks.length).fill("INIT");
 
     // Scroll + H2 velocity-skew physics state (locked at native 120 Hz)
     let scrollRafId = 0;
@@ -749,30 +144,27 @@ export default function StudioFeaturedH2() {
     let skewVelocity = 0;
     let hasInitialized = false;
 
-    // B6 upper-sky atmosphere loop state (throttled to 60 Hz at DPR=1.0; 0% when hidden/offscreen/pIn<=0.0005)
+    // B6 upper-sky atmosphere loop state (throttled to 30 Hz at 0.75x scale; pauses during active wheel scroll)
     let atmosRafId = 0;
     let lastAtmosMs = 0;
     let atmosElapsedSec = 0;
     let atmosHasPainted = false;
 
     const cancelPendingAssetBake = () => {
-      if (!idleBakeKind) return;
-      if (
-        idleBakeKind === "idle" &&
-        typeof window.cancelIdleCallback === "function"
-      ) {
-        window.cancelIdleCallback(idleBakeId);
-      } else {
-        window.clearTimeout(idleBakeId);
+      if (chunkIdleId && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(chunkIdleId);
+        chunkIdleId = 0;
       }
-      idleBakeKind = null;
-      idleBakeId = 0;
+      if (chunkRafId) {
+        window.cancelAnimationFrame(chunkRafId);
+        chunkRafId = 0;
+      }
     };
 
     const syncAtmosCanvasSize = () => {
-      // Cap sky canvas DPR to 1.0: 4x fewer Retina pixels with identical soft mist/swallow quality
-      const targetW = Math.max(1, Math.round(metrics.vw));
-      const targetH = Math.max(1, Math.round(metrics.vh));
+      // Render soft sky mist/swallows at 0.75x CSS resolution (~1.8x–7x lighter fillrate)
+      const targetW = Math.max(1, Math.round(metrics.vw * ATMOS_RENDER_SCALE));
+      const targetH = Math.max(1, Math.round(metrics.vh * ATMOS_RENDER_SCALE));
       if (atmosCanvas.width !== targetW || atmosCanvas.height !== targetH) {
         atmosCanvas.width = targetW;
         atmosCanvas.height = targetH;
@@ -789,10 +181,30 @@ export default function StudioFeaturedH2() {
       );
     };
 
-    const setTrackWillChange = (active: boolean) => {
-      if (active === lastTrackWillChange) return;
-      lastTrackWillChange = active;
-      trackEl.style.willChange = active ? "transform" : "";
+    const syncCardLayersWarmState = () => {
+      const shouldWarmTrack =
+        (isInViewport || isNearViewport) && metrics.isDesktop && !prefersReducedMotion;
+      if (shouldWarmTrack !== lastTrackWarmed) {
+        lastTrackWarmed = shouldWarmTrack;
+        trackEl.style.willChange = shouldWarmTrack ? "transform" : "";
+      }
+
+      const shouldWarm =
+        isInViewport && metrics.isDesktop && !prefersReducedMotion;
+      if (shouldWarm === lastCardLayersWarmed) return;
+      lastCardLayersWarmed = shouldWarm;
+      const wc = shouldWarm ? "transform" : "";
+      const whisperWc = shouldWarm ? "transform, opacity" : "";
+      for (let i = 0; i < featuredWorks.length; i++) {
+        const plateEl = plateRefs.current[i];
+        const imgLayerEl = imgLayerRefs.current[i];
+        const captionEl = captionRefs.current[i];
+        const whisperEl = whisperRefs.current[i];
+        if (plateEl) plateEl.style.willChange = wc;
+        if (imgLayerEl) imgLayerEl.style.willChange = wc;
+        if (captionEl) captionEl.style.willChange = wc;
+        if (whisperEl) whisperEl.style.willChange = whisperWc;
+      }
     };
 
     const getScrollKinematics = () => {
@@ -810,10 +222,14 @@ export default function StudioFeaturedH2() {
       if (!atmosCtx || !assets) return;
 
       const { vw, vh, isDesktop } = metrics;
-      if (atmosCanvas.width !== Math.round(vw) || atmosCanvas.height !== Math.round(vh)) {
+      const expectedW = Math.max(1, Math.round(vw * ATMOS_RENDER_SCALE));
+      const expectedH = Math.max(1, Math.round(vh * ATMOS_RENDER_SCALE));
+      if (atmosCanvas.width !== expectedW || atmosCanvas.height !== expectedH) {
         syncAtmosCanvasSize();
       }
-      atmosCtx.setTransform(1, 0, 0, 1, 0, 0);
+      const scaleX = atmosCanvas.width / Math.max(1, vw);
+      const scaleY = atmosCanvas.height / Math.max(1, vh);
+      atmosCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       atmosCtx.clearRect(0, 0, vw, vh);
 
       const viewportScale = clamp(vw / 1440, 0.68, 1.08);
@@ -956,6 +372,7 @@ export default function StudioFeaturedH2() {
       isInViewport &&
       sheetVisible &&
       !document.hidden &&
+      scrollRafId === 0 &&
       (prefersReducedMotion || lastPIn > 0.0005);
 
     const stopAtmosLoop = () => {
@@ -972,6 +389,7 @@ export default function StudioFeaturedH2() {
         disposed ||
         !isInViewport ||
         !sheetVisible ||
+        scrollRafId !== 0 ||
         lastPIn <= 0.0005 ||
         document.hidden ||
         prefersReducedMotion ||
@@ -981,19 +399,19 @@ export default function StudioFeaturedH2() {
         return;
       }
 
-      // Throttle slow sky mist/swallows/pollen to 60 Hz (minIntervalMs = 15.5ms)
+      // Throttle slow sky mist/swallows/pollen to 30 Hz (ATMOS_MIN_INTERVAL_MS = 32ms)
       if (lastAtmosMs > 0) {
         const elapsedMs = now - lastAtmosMs;
         if (elapsedMs < ATMOS_MIN_INTERVAL_MS) {
           atmosRafId = window.requestAnimationFrame(atmosTick);
           return;
         }
-        const dt = Math.min(0.05, elapsedMs * 0.001);
+        const dt = Math.min(0.06, elapsedMs * 0.001);
         lastAtmosMs = now;
         atmosElapsedSec += dt;
       } else {
         lastAtmosMs = now;
-        atmosElapsedSec += 1 / 60;
+        atmosElapsedSec += 1 / 30;
       }
 
       renderAtmosphereFrame(atmosElapsedSec);
@@ -1006,7 +424,7 @@ export default function StudioFeaturedH2() {
         return;
       }
       if (!assets) {
-        ensureAtmosphereAssets();
+        scheduleAssetBake(true);
         return;
       }
       if (prefersReducedMotion) {
@@ -1023,49 +441,77 @@ export default function StudioFeaturedH2() {
       }
     };
 
-    const ensureAtmosphereAssets = () => {
-      if (disposed) return;
-      cancelPendingAssetBake();
-
-      if (!assets) {
-        assets = getAtmosphereAssets();
-      }
-      if (!kozoTileApplied && paperTileRef.current && assets.kozoTileUrl) {
-        paperTileRef.current.style.backgroundImage = `url("${assets.kozoTileUrl}")`;
+    const applyKozoPaperTile = () => {
+      if (kozoTileApplied || !paperTileRef.current) return;
+      const cachedUrl = getCachedKozoTileUrl();
+      if (cachedUrl) {
+        paperTileRef.current.style.backgroundImage = `url("${cachedUrl}")`;
         kozoTileApplied = true;
-      }
-
-      syncAtmosCanvasSize();
-
-      // Paint initial sky frame once on approach so the sheet never flashes empty on first tilt
-      if (!atmosHasPainted) {
-        renderAtmosphereFrame(atmosElapsedSec);
-      }
-      syncAtmosLoop();
-    };
-
-    const scheduleAssetBake = () => {
-      if (disposed || (assets && kozoTileApplied && atmosHasPainted) || idleBakeKind) {
         return;
       }
-      if (typeof window.requestIdleCallback === "function") {
-        idleBakeKind = "idle";
-        idleBakeId = window.requestIdleCallback(
-          () => {
-            idleBakeKind = null;
-            idleBakeId = 0;
-            ensureAtmosphereAssets();
-          },
-          { timeout: 250 },
-        );
-      } else {
-        idleBakeKind = "timeout";
-        idleBakeId = window.setTimeout(() => {
-          idleBakeKind = null;
-          idleBakeId = 0;
-          ensureAtmosphereAssets();
-        }, 16);
+      if (kozoTileRequested) return;
+      kozoTileRequested = true;
+      void getSharedKozoTileUrlAsync().then((tileUrl) => {
+        if (disposed || kozoTileApplied || !paperTileRef.current || !tileUrl) {
+          return;
+        }
+        paperTileRef.current.style.backgroundImage = `url("${tileUrl}")`;
+        kozoTileApplied = true;
+      });
+    };
+
+    const scheduleAssetBake = (urgent = false) => {
+      if (disposed) return;
+      applyKozoPaperTile();
+
+      if (assets && atmosHasPainted) {
+        return;
       }
+
+      if (urgent && chunkIdleId && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(chunkIdleId);
+        chunkIdleId = 0;
+      }
+
+      if (chunkRafId || (!urgent && chunkIdleId)) {
+        return;
+      }
+
+      const scheduleNext = () => {
+        if (disposed) return;
+        if (!urgent && typeof window.requestIdleCallback === "function") {
+          chunkIdleId = window.requestIdleCallback(() => runNextChunk(), {
+            timeout: 250,
+          });
+        } else {
+          chunkRafId = window.requestAnimationFrame(() => runNextChunk());
+        }
+      };
+
+      const runNextChunk = () => {
+        chunkIdleId = 0;
+        chunkRafId = 0;
+        if (disposed) return;
+
+        applyKozoPaperTile();
+
+        if (!assets) {
+          const moreSteps = bakeNextAtmosphereStep();
+          assets = getCachedAtmosphereAssets();
+          if (moreSteps || !assets) {
+            scheduleNext();
+            return;
+          }
+        }
+
+        syncAtmosCanvasSize();
+        if (!atmosHasPainted) {
+          renderAtmosphereFrame(atmosElapsedSec);
+        }
+        syncAtmosLoop();
+      };
+
+      scheduleNext();
     };
 
     const setSheetState = (
@@ -1083,7 +529,7 @@ export default function StudioFeaturedH2() {
         sheetEl.style.visibility = visible ? "visible" : "hidden";
         sheetEl.style.pointerEvents = visible ? "auto" : "none";
         if (visible && (!assets || !kozoTileApplied || !atmosHasPainted)) {
-          ensureAtmosphereAssets();
+          scheduleAssetBake(true);
         } else {
           syncAtmosLoop();
         }
@@ -1095,19 +541,36 @@ export default function StudioFeaturedH2() {
     };
 
     const clearDynamicStyles = () => {
-      setTrackWillChange(false);
-      trackEl.style.transform = "";
+      if (lastTrackTransform !== "") {
+        lastTrackTransform = "";
+        trackEl.style.transform = "";
+      }
       for (let i = 0; i < featuredWorks.length; i++) {
         const plateEl = plateRefs.current[i];
         const imgLayerEl = imgLayerRefs.current[i];
         const captionEl = captionRefs.current[i];
         const whisperEl = whisperRefs.current[i];
-        if (plateEl) plateEl.style.transform = "";
-        if (imgLayerEl) imgLayerEl.style.transform = "";
-        if (captionEl) captionEl.style.transform = "";
+        if (plateEl && lastPlateTransforms[i] !== "") {
+          lastPlateTransforms[i] = "";
+          plateEl.style.transform = "";
+        }
+        if (imgLayerEl && lastImgTransforms[i] !== "") {
+          lastImgTransforms[i] = "";
+          imgLayerEl.style.transform = "";
+        }
+        if (captionEl && lastCaptionTransforms[i] !== "") {
+          lastCaptionTransforms[i] = "";
+          captionEl.style.transform = "";
+        }
         if (whisperEl) {
-          whisperEl.style.opacity = "1";
-          whisperEl.style.transform = "";
+          if (lastWhisperOpacities[i] !== "1") {
+            lastWhisperOpacities[i] = "1";
+            whisperEl.style.opacity = "1";
+          }
+          if (lastWhisperTransforms[i] !== "") {
+            lastWhisperTransforms[i] = "";
+            whisperEl.style.transform = "";
+          }
         }
       }
     };
@@ -1118,27 +581,41 @@ export default function StudioFeaturedH2() {
         return;
       }
 
-      trackEl.style.transform =
-        x <= 0.01 ? "" : `translate3d(${(-x).toFixed(2)}px, 0, 0)`;
+      const qx = quantizeStep(x, 0.25);
+      const nextTrackTransform =
+        qx <= 0 ? "translate3d(0, 0, 0)" : `translate3d(${(-qx).toFixed(2)}px, 0, 0)`;
+      if (lastTrackTransform !== nextTrackTransform) {
+        lastTrackTransform = nextTrackTransform;
+        trackEl.style.transform = nextTrackTransform;
+      }
 
       const absSkew = Math.abs(skew);
-      const isFlat = absSkew < 0.005;
+      const isFlat = absSkew < 0.06;
+      const qSkew = isFlat ? 0 : quantizeStep(skew, 0.03);
       const skewNorm = absSkew / MAX_SKEW_DEG;
-      const scaleY = 1 - skewNorm * MAX_SCALE_TENSION;
+      const qScaleY = isFlat ? 1 : quantizeStep(1 - skewNorm * MAX_SCALE_TENSION, 0.001);
       const plateTransform = isFlat
-        ? ""
-        : `skewX(${skew.toFixed(3)}deg) scaleY(${scaleY.toFixed(4)})`;
+        ? "translate3d(0, 0, 0)"
+        : `skewX(${qSkew.toFixed(2)}deg) scaleY(${qScaleY.toFixed(3)})`;
 
-      const imgLagPx = isFlat ? 0 : (-skew / MAX_SKEW_DEG) * MAX_IMAGE_LAG_PX;
-      const imgBleedScale = 1 + skewNorm * MAX_IMAGE_BLEED_SCALE;
-      const imgTransform = isFlat
-        ? ""
-        : `translate3d(${imgLagPx.toFixed(2)}px, 0, 0) scale(${imgBleedScale.toFixed(4)})`;
+      const qImgLag = isFlat
+        ? 0
+        : quantizeStep((-skew / MAX_SKEW_DEG) * MAX_IMAGE_LAG_PX, 0.25);
+      const qImgScale = isFlat
+        ? 1
+        : quantizeStep(1 + skewNorm * MAX_IMAGE_BLEED_SCALE, 0.001);
+      const imgTransform =
+        isFlat || (qImgLag === 0 && qImgScale === 1)
+          ? "translate3d(0, 0, 0)"
+          : `translate3d(${qImgLag.toFixed(2)}px, 0, 0) scale(${qImgScale.toFixed(3)})`;
 
-      const captionLagPx = isFlat ? 0 : -skew * CAPTION_LAG_FACTOR;
-      const captionTransform = isFlat
-        ? ""
-        : `translate3d(${captionLagPx.toFixed(2)}px, 0, 0)`;
+      const qCaptionLag = isFlat
+        ? 0
+        : quantizeStep(-skew * CAPTION_LAG_FACTOR, 0.25);
+      const captionTransform =
+        isFlat || qCaptionLag === 0
+          ? "translate3d(0, 0, 0)"
+          : `translate3d(${qCaptionLag.toFixed(2)}px, 0, 0)`;
 
       const viewportCenter = metrics.vw * 0.5;
       const focusInner = metrics.vw * 0.24;
@@ -1146,35 +623,63 @@ export default function StudioFeaturedH2() {
       const focusRange = Math.max(1, focusOuter - focusInner);
 
       for (let i = 0; i < featuredWorks.length; i++) {
+        const cardLeft = metrics.cardLefts[i] ?? 0;
+        const cardWidth = metrics.cardWidths[i] ?? 0;
+        const cardRight = cardLeft + cardWidth;
+        if (cardRight < x - 120 || cardLeft > x + metrics.vw + 120) {
+          continue;
+        }
+
         const plateEl = plateRefs.current[i];
-        if (plateEl && plateEl.style.transform !== plateTransform) {
+        if (plateEl && lastPlateTransforms[i] !== plateTransform) {
+          lastPlateTransforms[i] = plateTransform;
           plateEl.style.transform = plateTransform;
         }
 
         const imgLayerEl = imgLayerRefs.current[i];
-        if (imgLayerEl && imgLayerEl.style.transform !== imgTransform) {
+        if (imgLayerEl && lastImgTransforms[i] !== imgTransform) {
+          lastImgTransforms[i] = imgTransform;
           imgLayerEl.style.transform = imgTransform;
         }
 
         const captionEl = captionRefs.current[i];
-        if (captionEl && captionEl.style.transform !== captionTransform) {
+        if (captionEl && lastCaptionTransforms[i] !== captionTransform) {
+          lastCaptionTransforms[i] = captionTransform;
           captionEl.style.transform = captionTransform;
         }
 
         const whisperEl = whisperRefs.current[i];
         if (whisperEl) {
           if (prefersReducedMotion) {
-            whisperEl.style.opacity = "1";
-            whisperEl.style.transform = "";
+            if (lastWhisperOpacities[i] !== "1") {
+              lastWhisperOpacities[i] = "1";
+              whisperEl.style.opacity = "1";
+            }
+            if (lastWhisperTransforms[i] !== "") {
+              lastWhisperTransforms[i] = "";
+              whisperEl.style.transform = "";
+            }
           } else {
             const cardCenter = (metrics.cardCenters[i] ?? 0) - x;
             const dist = Math.abs(cardCenter - viewportCenter);
             const t = clamp(1 - (dist - focusInner) / focusRange, 0, 1);
             const focus = t * t * (3 - 2 * t);
-            whisperEl.style.opacity = focus.toFixed(3);
-            const liftY = (1 - focus) * 6;
-            whisperEl.style.transform =
-              liftY < 0.05 ? "" : `translate3d(0, ${liftY.toFixed(2)}px, 0)`;
+            const qFocus = quantizeStep(focus, 0.01);
+            const nextOpacity =
+              qFocus >= 1 ? "1" : qFocus <= 0 ? "0" : qFocus.toFixed(2);
+            if (lastWhisperOpacities[i] !== nextOpacity) {
+              lastWhisperOpacities[i] = nextOpacity;
+              whisperEl.style.opacity = nextOpacity;
+            }
+            const qLiftY = quantizeStep((1 - focus) * 6, 0.25);
+            const nextTransform =
+              qLiftY <= 0
+                ? "translate3d(0, 0, 0)"
+                : `translate3d(0, ${qLiftY.toFixed(2)}px, 0)`;
+            if (lastWhisperTransforms[i] !== nextTransform) {
+              lastWhisperTransforms[i] = nextTransform;
+              whisperEl.style.transform = nextTransform;
+            }
           }
         }
       }
@@ -1241,7 +746,6 @@ export default function StudioFeaturedH2() {
       targetX = pHoriz * metrics.maxDx;
 
       if (prefersReducedMotion) {
-        setTrackWillChange(false);
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
@@ -1252,13 +756,13 @@ export default function StudioFeaturedH2() {
 
       // While sheet is hidden above the section, snap cleanly to rest at 0% CPU
       if (pIn <= 0.0005) {
-        setTrackWillChange(false);
         currentX = 0;
         targetX = 0;
         filteredVel = 0;
         skewDeg = 0;
         skewVelocity = 0;
         applyHorizontalFrame(0, 0);
+        syncAtmosLoop();
         return;
       }
 
@@ -1277,7 +781,7 @@ export default function StudioFeaturedH2() {
       const kineticVel =
         Math.abs(filteredVel) >= Math.abs(trackVel) ? filteredVel : trackVel;
 
-      // Target skew: skewX(clamp(-5.5deg, -vel * k, 5.5deg))
+      // Target skew: skewX(clamp(-5.0deg, -vel * k, 5.0deg))
       const targetSkew = clamp(
         -kineticVel * SKEW_GAIN,
         -MAX_SKEW_DEG,
@@ -1298,16 +802,15 @@ export default function StudioFeaturedH2() {
         Math.abs(skewVelocity) < 0.02;
 
       if (settled) {
-        setTrackWillChange(false);
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
         skewVelocity = 0;
         applyHorizontalFrame(currentX, 0);
+        syncAtmosLoop();
         return;
       }
 
-      setTrackWillChange(true);
       applyHorizontalFrame(currentX, skewDeg);
       scrollRafId = window.requestAnimationFrame(scrollTick);
     };
@@ -1315,6 +818,7 @@ export default function StudioFeaturedH2() {
     const wakeScrollLoop = () => {
       if (!isNearViewport) return;
       if (!scrollRafId) {
+        stopAtmosLoop();
         lastScrollTime = performance.now() - 16.67;
         scrollRafId = window.requestAnimationFrame(scrollTick);
       }
@@ -1330,7 +834,6 @@ export default function StudioFeaturedH2() {
 
       if (!hasInitialized || prefersReducedMotion || !metrics.isDesktop) {
         hasInitialized = true;
-        setTrackWillChange(false);
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
@@ -1341,16 +844,24 @@ export default function StudioFeaturedH2() {
         applyHorizontalFrame(currentX, skewDeg);
         if (Math.abs(targetX - currentX) >= 0.08 || Math.abs(skewDeg) >= 0.008) {
           wakeScrollLoop();
-        } else {
-          setTrackWillChange(false);
         }
       }
     };
 
     const measure = () => {
-      metrics.isDesktop = window.innerWidth >= 768;
-      metrics.vw = Math.max(1, window.innerWidth);
-      metrics.vh = Math.max(1, window.innerHeight);
+      const nextVw = Math.max(1, window.innerWidth);
+      const nextVh = Math.max(1, window.innerHeight);
+      if (
+        !coarsePointer ||
+        nextVw !== lastMeasuredVw ||
+        Math.abs(nextVh - stableVh) >= 150
+      ) {
+        lastMeasuredVw = nextVw;
+        stableVh = nextVh;
+      }
+      metrics.isDesktop = nextVw >= 768;
+      metrics.vw = nextVw;
+      metrics.vh = stableVh;
 
       if (assets) {
         syncAtmosCanvasSize();
@@ -1358,6 +869,8 @@ export default function StudioFeaturedH2() {
 
       syncSectionBoundsFromRect(sectionEl.getBoundingClientRect());
       metrics.maxDx = Math.max(0, trackEl.scrollWidth - viewportEl.clientWidth);
+      metrics.cardLefts = cardRefs.current.map((card) => (card ? card.offsetLeft : 0));
+      metrics.cardWidths = cardRefs.current.map((card) => (card ? card.offsetWidth : 0));
       metrics.cardCenters = cardRefs.current.map((card) =>
         card ? card.offsetLeft + card.offsetWidth * 0.5 : 0,
       );
@@ -1367,6 +880,10 @@ export default function StudioFeaturedH2() {
       isNearViewport =
         scrollY + metrics.vh + 280 >= metrics.sectionTop &&
         scrollY - 280 <= metrics.sectionTop + metrics.sectionHeight;
+      isInViewport =
+        scrollY + metrics.vh >= metrics.sectionTop &&
+        scrollY <= metrics.sectionTop + metrics.sectionHeight;
+      syncCardLayersWarmState();
 
       syncScrollStateFromCachedMetrics();
 
@@ -1385,6 +902,7 @@ export default function StudioFeaturedH2() {
 
     const onReducedMotionChange = (event: MediaQueryListEvent) => {
       prefersReducedMotion = event.matches;
+      syncCardLayersWarmState();
       measure();
       syncAtmosLoop();
     };
@@ -1395,31 +913,34 @@ export default function StudioFeaturedH2() {
     ro.observe(sectionEl);
     ro.observe(trackEl);
 
-    // Defer kozo paper & sky sprite baking until user approaches within 1000px of Projects
+    // Defer kozo paper & sky sprite baking in 1-sprite-per-idle-frame chunks (never overlaps Hero->Wave at y=392)
     const preloadObserver = new IntersectionObserver(
       (entries) => {
-        const entry = entries[0];
+        const entry = entries[entries.length - 1];
         if (!entry) return;
         syncSectionBoundsFromRect(entry.boundingClientRect);
         if (entry.isIntersecting) {
-          scheduleAssetBake();
+          setWarmImages(true);
+          scheduleAssetBake(false);
         }
       },
-      { rootMargin: "1000px 0px" },
+      { rootMargin: "1200px 0px" },
     );
     preloadObserver.observe(sectionEl);
 
     const nearObserver = new IntersectionObserver(
       (entries) => {
-        const entry = entries[0];
+        const entry = entries[entries.length - 1];
         if (!entry) return;
         syncSectionBoundsFromRect(entry.boundingClientRect);
         const intersecting = Boolean(entry.isIntersecting);
         const wasNear = isNearViewport;
         isNearViewport = intersecting;
+        syncCardLayersWarmState();
         if (intersecting) {
+          setWarmImages(true);
           if (!assets || !kozoTileApplied || !atmosHasPainted) {
-            ensureAtmosphereAssets();
+            scheduleAssetBake(true);
           }
           syncScrollStateFromCachedMetrics();
         } else if (wasNear) {
@@ -1437,7 +958,6 @@ export default function StudioFeaturedH2() {
           filteredVel = 0;
           skewDeg = 0;
           skewVelocity = 0;
-          setTrackWillChange(false);
           applyHorizontalFrame(currentX, 0);
         }
       },
@@ -1447,10 +967,11 @@ export default function StudioFeaturedH2() {
 
     const viewObserver = new IntersectionObserver(
       (entries) => {
-        const entry = entries[0];
+        const entry = entries[entries.length - 1];
         if (!entry) return;
         syncSectionBoundsFromRect(entry.boundingClientRect);
         isInViewport = Boolean(entry.isIntersecting);
+        syncCardLayersWarmState();
         syncAtmosLoop();
       },
       { threshold: 0 },
@@ -1481,11 +1002,13 @@ export default function StudioFeaturedH2() {
   return (
     <section
       ref={sectionRef}
+      data-no-nested-scroll="true"
       aria-label="Projects"
-      className="pointer-events-none relative min-h-[210vh] w-full bg-transparent text-[#13202E] md:min-h-[480vh]"
+      className="pointer-events-none relative min-h-[198vh] w-full bg-transparent text-[#13202E] md:min-h-[480vh]"
     >
       <div
         ref={viewportRef}
+        style={{ contain: "layout style" }}
         className="pointer-events-none sticky top-0 h-dvh w-full overflow-hidden [isolation:isolate]"
       >
         {/* 1:1 thelinestudio.com +15deg slanted Dawn Sky -> Kozo Washi paper sheet rising OVER the pinned Koi Pond */}
@@ -1503,6 +1026,7 @@ export default function StudioFeaturedH2() {
             aria-hidden="true"
             className="pointer-events-none absolute left-0 top-0 -bottom-[32vh] z-0 w-[116vw] border-l border-t border-black/[0.08] shadow-[0_-18px_48px_rgba(0,0,0,0.28)]"
             style={{
+              contain: "strict",
               backgroundColor: "#F7F4EC",
               backgroundImage:
                 "radial-gradient(66% 36% at 18% 4%, rgba(255, 255, 255, 0.56) 0%, rgba(235, 242, 247, 0) 74%), linear-gradient(180deg, #EBF2F7 0%, #F3F6F6 48%, #F7F4EC 100%)",
@@ -1526,15 +1050,16 @@ export default function StudioFeaturedH2() {
           <canvas
             ref={atmosCanvasRef}
             aria-hidden="true"
+            style={{ contain: "strict" }}
             className="pointer-events-none absolute inset-0 z-[1] block h-full w-full"
           />
 
           {/* H2 Kinetic Velocity-Skew Staggered Horizontal Runway */}
-          <div className="relative z-[2] flex h-full w-full flex-col justify-center py-14 md:py-0">
+          <div className="relative z-[2] flex h-full w-full flex-col justify-center py-10 md:py-0">
             {/* Radical minimal top-left upright Harvey serif title */}
-            <div className="pointer-events-none relative z-20 mb-8 px-[clamp(1.5rem,6.5vw,6.5rem)] md:absolute md:inset-x-0 md:top-[clamp(2.5rem,5.8vh,3.75rem)] md:mb-0">
+            <div className="pointer-events-none relative z-20 mb-6 px-[clamp(1.5rem,6.5vw,6.5rem)] md:absolute md:inset-x-0 md:top-[clamp(2.5rem,5.8vh,3.75rem)] md:mb-0">
               <h2
-                className="text-[clamp(2rem,3.15vw,2.85rem)] leading-[0.95] tracking-[-0.025em] text-[#13202E]"
+                className="text-[clamp(2.25rem,8vw,2.85rem)] leading-[0.95] tracking-[-0.025em] text-[#13202E] md:text-[clamp(2rem,3.15vw,2.85rem)]"
                 style={{ fontFamily: FONT_DISPLAY, fontWeight: 400 }}
               >
                 Projects
@@ -1542,10 +1067,10 @@ export default function StudioFeaturedH2() {
             </div>
 
             {/* Horizontal Editorial Track (native touch swipe on < 768px, kinetic velocity-skew runway on desktop) */}
-            <div className="relative z-10 w-full overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible md:pt-[52px] md:snap-none">
+            <div className="relative z-10 w-full overflow-x-auto snap-x snap-mandatory touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible md:pt-[52px] md:snap-none md:touch-auto">
               <div
                 ref={trackRef}
-                className="relative flex w-max items-center gap-[7vw] px-[clamp(1.5rem,6.5vw,6.5rem)]"
+                className="relative flex w-max items-center gap-5 px-[clamp(1.5rem,6.5vw,6.5rem)] md:gap-[7vw]"
               >
                 {featuredWorks.map((project, index) => {
                   const isElevated = index % 2 === 0;
@@ -1558,7 +1083,7 @@ export default function StudioFeaturedH2() {
                       href={project.href ?? "#"}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className={`group block w-[84vw] shrink-0 snap-center focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[#13202E] md:w-[min(62vw,880px,calc((100dvh-250px)*1.6))] ${
+                      className={`group block w-[82vw] shrink-0 snap-center [contain:layout_style] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-6 focus-visible:outline-[#13202E] md:w-[min(62vw,880px,calc((100dvh-250px)*1.6))] ${
                         isElevated
                           ? "md:-translate-y-[26px]"
                           : "md:translate-y-[26px]"
@@ -1569,7 +1094,7 @@ export default function StudioFeaturedH2() {
                         ref={(el) => {
                           plateRefs.current[index] = el;
                         }}
-                        className="relative aspect-[16/10] w-full overflow-hidden rounded-[3px] bg-[#EFECE3] ring-1 ring-[#13202E]/[0.10] shadow-[0_22px_50px_-26px_rgba(16,28,42,0.18),0_4px_14px_-4px_rgba(16,28,42,0.07)] transition-shadow duration-500 ease-out group-hover:ring-[#13202E]/[0.20] group-hover:shadow-[0_32px_68px_-24px_rgba(16,28,42,0.24),0_8px_22px_-6px_rgba(16,28,42,0.10)]"
+                        className="relative aspect-[16/10] w-full overflow-hidden rounded-[3px] bg-[#EFECE3] ring-1 ring-[#13202E]/[0.10] shadow-[0_14px_30px_-18px_rgba(16,28,42,0.18)] transition-shadow duration-500 ease-out group-hover:ring-[#13202E]/[0.20] group-hover:shadow-[0_24px_48px_-18px_rgba(16,28,42,0.22)]"
                       >
                         <div
                           ref={(el) => {
@@ -1584,7 +1109,8 @@ export default function StudioFeaturedH2() {
                               fill
                               quality={90}
                               priority={false}
-                              loading="lazy"
+                              loading={warmImages ? "eager" : "lazy"}
+                              decoding="async"
                               sizes="(max-width: 767px) 84vw, 880px"
                               draggable={false}
                               className="object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
@@ -1622,7 +1148,7 @@ export default function StudioFeaturedH2() {
                           ref={(el) => {
                             whisperRefs.current[index] = el;
                           }}
-                          className="mt-1.5 truncate text-[13.5px] leading-snug tracking-[0.005em] text-[#4B5560]"
+                          className="mt-1.5 line-clamp-2 text-[13.5px] leading-snug tracking-[0.005em] text-[#4B5560] md:line-clamp-none md:truncate"
                           style={{ fontFamily: FONT_SANS }}
                         >
                           {project.line}

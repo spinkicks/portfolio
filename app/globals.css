@@ -66,7 +66,7 @@
    ============================================================ */
 @layer base {
   html {
-    scroll-behavior: smooth;
+    scroll-behavior: auto;
   }
 
   body {
@@ -88,15 +88,17 @@
     display: none;
   }
 
-  /* Custom cursors */
-  * {
-    cursor: url("/cursor-main.cur"), auto;
-  }
-  a,
-  button,
-  summary,
-  [role="button"] {
-    cursor: url("/cursor-hover.cur"), pointer;
+  /* Custom cursors (fine hover pointers only; never overhead on touch devices) */
+  @media (hover: hover) and (pointer: fine) {
+    * {
+      cursor: url("/cursor-main.cur"), auto;
+    }
+    a,
+    button,
+    summary,
+    [role="button"] {
+      cursor: url("/cursor-hover.cur"), pointer;
+    }
   }
   :disabled {
     cursor: not-allowed;

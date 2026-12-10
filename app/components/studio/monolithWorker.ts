@@ -6,8 +6,8 @@ import {
   type VitrineChassisHandle,
 } from "./monolithScene/vitrineChassis";
 import {
-  populateBotanicalDioramas,
-  type DioramasHandle,
+  populateBotanicalDioramasStaged,
+  type StagedDioramasHandle,
 } from "./monolithScene/botanicalDioramas";
 
 export type MonolithWorkerIn =
@@ -150,7 +150,7 @@ let camera: THREE.PerspectiveCamera | null = null;
 let monolithGroup: THREE.Group | null = null;
 
 let chassis: VitrineChassisHandle | null = null;
-let dioramas: DioramasHandle | null = null;
+let dioramas: StagedDioramasHandle | null = null;
 let shadowMesh: THREE.Mesh | null = null;
 
 let galleryEnvTex: THREE.DataTexture | null = null;
@@ -160,7 +160,15 @@ let shadowMat: THREE.MeshBasicMaterial | null = null;
 const textTextures: THREE.Texture[] = [];
 const cloudTextures: THREE.Texture[] = [];
 
+let canvasRef: OffscreenCanvas | null = null;
+let sceneCompiled = false;
+let contextLost = false;
+let initGen = 0;
+let pendingTextBitmaps: ImageBitmap[] | null = null;
+let pendingCloudBitmaps: ImageBitmap[] | null = null;
 let canvasW = 760;
+let canvasH = 760;
+let canvasDpr = 1;
 let rafId = 0;
 let disposed = false;
 let inView = false;
@@ -176,7 +184,7 @@ let smoothPtrY = 0;
 let prevTime = 0;
 
 function renderOnce() {
-  if (!renderer || !scene || !camera) return;
+  if (!renderer || !scene || !camera || !sceneCompiled || contextLost) return;
   renderer.render(scene, camera);
 }
 
@@ -190,6 +198,8 @@ function tick(now: number) {
   if (
     disposed ||
     !inView ||
+    !sceneCompiled ||
+    contextLost ||
     !renderer ||
     !scene ||
     !camera ||
@@ -244,7 +254,14 @@ function tick(now: number) {
 }
 
 function startLoop() {
-  if (!rafId && !disposed && inView && renderer) {
+  if (
+    !rafId &&
+    !disposed &&
+    inView &&
+    sceneCompiled &&
+    !contextLost &&
+    renderer
+  ) {
     prevTime = performance.now();
     rafId = self.requestAnimationFrame(tick);
   }
@@ -257,94 +274,227 @@ function stopLoop() {
   }
 }
 
-function initScene(
-  canvas: OffscreenCanvas,
-  width: number,
-  height: number,
-  dpr: number
-) {
-  canvasW = Math.max(1, width);
-  renderer = new THREE.WebGLRenderer({
-    canvas: canvas as unknown as HTMLCanvasElement,
-    alpha: true,
-    antialias: true,
-    powerPreference: "high-performance",
-  });
-  renderer.setPixelRatio(Math.min(dpr || 1, 1.5));
-  renderer.setSize(canvasW, Math.max(1, height), false);
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-
-  scene = new THREE.Scene();
-
-  galleryEnvTex = createGalleryDaylightEnvMap();
-  scene.environment = galleryEnvTex;
-  scene.environmentIntensity = 1.1;
-
-  camera = new THREE.PerspectiveCamera(
-    33,
-    canvasW / Math.max(1, height),
-    0.1,
-    40
-  );
-  updateCameraDistance();
-
-  const ambientLight = new THREE.HemisphereLight(0xfffaf0, 0x48523e, 0.88);
-  scene.add(ambientLight);
-
-  const keyLight = new THREE.DirectionalLight(0xfff0d0, 2.75);
-  keyLight.position.set(-4.2, 5.4, 6.2);
-  scene.add(keyLight);
-
-  const rimLight = new THREE.DirectionalLight(0xd6ebff, 1.12);
-  rimLight.position.set(5.4, 2.6, -3.2);
-  scene.add(rimLight);
-
-  const frontFill = new THREE.DirectionalLight(0xfff5e2, 0.52);
-  frontFill.position.set(1.2, 0.8, 5.4);
-  scene.add(frontFill);
-
-  monolithGroup = new THREE.Group();
-  monolithGroup.rotation.y = currentAngleY;
-  monolithGroup.rotation.x = 0.035;
-  scene.add(monolithGroup);
-
-  chassis = createVitrineChassis();
-  monolithGroup.add(chassis.group);
-  dioramas = populateBotanicalDioramas(chassis.alcoveRoots);
-  chassis.update(0, currentAngleY);
-
-  shadowTex = createTerrariumShadowTexture();
-  shadowGeo = new THREE.PlaneGeometry(3.9, 3.9);
-  shadowMat = new THREE.MeshBasicMaterial({
-    map: shadowTex,
-    transparent: true,
-    depthWrite: false,
-    opacity: 0.85,
-  });
-  shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-  shadowMesh.rotation.x = -Math.PI * 0.5;
-  shadowMesh.position.set(0, -2.04, 0);
-  scene.add(shadowMesh);
-
-  renderer.compile(scene, camera);
-  renderOnce();
+function onContextLost(e: Event) {
+  e.preventDefault();
+  contextLost = true;
+  stopLoop();
 }
 
-function applyTextOverlays(bitmaps: ImageBitmap[]) {
-  const mats = chassis?.textMaterials;
-  if (!renderer || !mats || disposed) {
-    for (const b of bitmaps) b.close();
-    return;
+function onContextRestored() {
+  contextLost = false;
+  if (!disposed && canvasRef) {
+    void initScene(canvasRef, canvasW, canvasH, canvasDpr);
   }
-  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+}
+
+function nextWorkerFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    self.requestAnimationFrame(() => resolve());
+  });
+}
+
+async function stageRemainingChambers(gen: number) {
+  for (const idx of [1, 2, 3] as const) {
+    await nextWorkerFrame();
+    if (
+      disposed ||
+      contextLost ||
+      gen !== initGen ||
+      !renderer ||
+      !scene ||
+      !camera ||
+      !dioramas
+    ) {
+      return;
+    }
+    const chamberRoot = dioramas.buildChamber(idx);
+    if (!chamberRoot) continue;
+    if (typeof renderer.compileAsync === "function") {
+      await renderer.compileAsync(chamberRoot, camera, scene);
+    } else {
+      renderer.compile(chamberRoot, camera, scene);
+    }
+    if (disposed || contextLost || gen !== initGen) return;
+    if (!inView) {
+      renderOnce();
+    }
+  }
+}
+
+function cleanupSceneResources() {
+  stopLoop();
+  if (monolithGroup && chassis) {
+    monolithGroup.remove(chassis.group);
+  }
+  if (scene && shadowMesh) {
+    scene.remove(shadowMesh);
+  }
+  dioramas?.dispose();
+  dioramas = null;
+  chassis?.dispose();
+  chassis = null;
+  shadowMesh = null;
+  monolithGroup = null;
 
   for (const t of textTextures) t.dispose();
   textTextures.length = 0;
 
   for (const t of cloudTextures) t.dispose();
   cloudTextures.length = 0;
+
+  shadowGeo?.dispose();
+  shadowGeo = null;
+  shadowMat?.dispose();
+  shadowMat = null;
+  shadowTex?.dispose();
+  shadowTex = null;
+  galleryEnvTex?.dispose();
+  galleryEnvTex = null;
+  renderer?.dispose();
+  renderer = null;
+  scene = null;
+  camera = null;
+}
+
+async function initScene(
+  canvas: OffscreenCanvas,
+  width: number,
+  height: number,
+  dpr: number
+) {
+  const gen = ++initGen;
+  cleanupSceneResources();
+  canvasRef = canvas;
+  canvasW = Math.max(1, width);
+  canvasH = Math.max(1, height);
+  canvasDpr = dpr;
+  sceneCompiled = false;
+
+  try {
+    canvas.removeEventListener("webglcontextlost", onContextLost);
+    canvas.removeEventListener("webglcontextrestored", onContextRestored);
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
+
+    renderer = new THREE.WebGLRenderer({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      alpha: true,
+      antialias: true,
+      powerPreference: "high-performance",
+    });
+    renderer.setPixelRatio(Math.min(dpr || 1, 1.5));
+    renderer.setSize(canvasW, canvasH, false);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    scene = new THREE.Scene();
+
+    galleryEnvTex = createGalleryDaylightEnvMap();
+    scene.environment = galleryEnvTex;
+    scene.environmentIntensity = 1.1;
+
+    camera = new THREE.PerspectiveCamera(
+      33,
+      canvasW / canvasH,
+      0.1,
+      40
+    );
+    updateCameraDistance();
+
+    const ambientLight = new THREE.HemisphereLight(0xfffaf0, 0x48523e, 0.88);
+    scene.add(ambientLight);
+
+    const keyLight = new THREE.DirectionalLight(0xfff0d0, 2.75);
+    keyLight.position.set(-4.2, 5.4, 6.2);
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight(0xd6ebff, 1.12);
+    rimLight.position.set(5.4, 2.6, -3.2);
+    scene.add(rimLight);
+
+    const frontFill = new THREE.DirectionalLight(0xfff5e2, 0.52);
+    frontFill.position.set(1.2, 0.8, 5.4);
+    scene.add(frontFill);
+
+    monolithGroup = new THREE.Group();
+    monolithGroup.rotation.y = currentAngleY;
+    monolithGroup.rotation.x = 0.035;
+    scene.add(monolithGroup);
+
+    // Phase 1: build crystal vitrine chassis + Chamber 0 UT Austin Tower ONLY for fast first frame
+    chassis = createVitrineChassis();
+    monolithGroup.add(chassis.group);
+    dioramas = populateBotanicalDioramasStaged(chassis.alcoveRoots);
+    chassis.update(0, currentAngleY);
+
+    shadowTex = createTerrariumShadowTexture();
+    shadowGeo = new THREE.PlaneGeometry(3.9, 3.9);
+    shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.85,
+    });
+    shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+    shadowMesh.rotation.x = -Math.PI * 0.5;
+    shadowMesh.position.set(0, -2.04, 0);
+    scene.add(shadowMesh);
+
+    if (typeof renderer.compileAsync === "function") {
+      await renderer.compileAsync(scene, camera);
+    } else {
+      renderer.compile(scene, camera);
+    }
+    if (disposed || gen !== initGen) return;
+
+    sceneCompiled = true;
+    // Sync any resize or texture uploads that arrived while shaders compiled asynchronously
+    renderer.setPixelRatio(Math.min(canvasDpr || 1, 1.5));
+    renderer.setSize(canvasW, canvasH, false);
+    camera.aspect = canvasW / canvasH;
+    updateCameraDistance();
+
+    if (pendingTextBitmaps) {
+      const bmps = pendingTextBitmaps;
+      pendingTextBitmaps = null;
+      applyTextOverlays(bmps);
+    }
+    if (pendingCloudBitmaps) {
+      const bmps = pendingCloudBitmaps;
+      pendingCloudBitmaps = null;
+      applyCloudTextures(bmps);
+    }
+
+    renderOnce();
+    if (inView) {
+      startLoop();
+    }
+
+    // Phase 2: stage Chambers 1, 2, 3 across non-blocking background frames
+    void stageRemainingChambers(gen);
+  } catch {
+    sceneCompiled = false;
+  }
+}
+
+function applyTextOverlays(bitmaps: ImageBitmap[]) {
+  if (disposed) {
+    for (const b of bitmaps) b.close();
+    return;
+  }
+  const mats = chassis?.textMaterials;
+  if (!renderer || !mats || !sceneCompiled) {
+    if (pendingTextBitmaps) {
+      for (const b of pendingTextBitmaps) b.close();
+    }
+    pendingTextBitmaps = bitmaps;
+    return;
+  }
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
+
+  for (const t of textTextures) t.dispose();
+  textTextures.length = 0;
 
   bitmaps.forEach((bmp, idx) => {
     const tex = new THREE.Texture(bmp);
@@ -366,8 +516,15 @@ function applyTextOverlays(bitmaps: ImageBitmap[]) {
 }
 
 function applyCloudTextures(bitmaps: ImageBitmap[]) {
-  if (!renderer || !chassis || disposed) {
+  if (disposed) {
     for (const b of bitmaps) b.close();
+    return;
+  }
+  if (!renderer || !chassis || !sceneCompiled) {
+    if (pendingCloudBitmaps) {
+      for (const b of pendingCloudBitmaps) b.close();
+    }
+    pendingCloudBitmaps = bitmaps;
     return;
   }
   const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 4);
@@ -398,81 +555,79 @@ function applyCloudTextures(bitmaps: ImageBitmap[]) {
 
 function disposeAll() {
   disposed = true;
-  stopLoop();
-  if (monolithGroup && chassis) {
-    monolithGroup.remove(chassis.group);
+  ++initGen;
+  sceneCompiled = false;
+  if (canvasRef) {
+    canvasRef.removeEventListener("webglcontextlost", onContextLost);
+    canvasRef.removeEventListener("webglcontextrestored", onContextRestored);
+    canvasRef = null;
   }
-  if (scene && shadowMesh) {
-    scene.remove(shadowMesh);
+  if (pendingTextBitmaps) {
+    for (const b of pendingTextBitmaps) b.close();
+    pendingTextBitmaps = null;
   }
-  dioramas?.dispose();
-  dioramas = null;
-  chassis?.dispose();
-  chassis = null;
-  shadowMesh = null;
-
-  for (const t of textTextures) t.dispose();
-  textTextures.length = 0;
-
-  for (const t of cloudTextures) t.dispose();
-  cloudTextures.length = 0;
-
-  shadowGeo?.dispose();
-  shadowMat?.dispose();
-  shadowTex?.dispose();
-  galleryEnvTex?.dispose();
-  renderer?.dispose();
-  renderer = null;
-  scene = null;
-  camera = null;
+  if (pendingCloudBitmaps) {
+    for (const b of pendingCloudBitmaps) b.close();
+    pendingCloudBitmaps = null;
+  }
+  cleanupSceneResources();
 }
 
-self.onmessage = (e: MessageEvent<MonolithWorkerIn>) => {
-  const msg = e.data;
-  switch (msg.type) {
-    case "init":
-      initScene(msg.canvas, msg.width, msg.height, msg.dpr);
-      break;
-    case "textures":
-      applyTextOverlays(msg.bitmaps);
-      break;
-    case "cloudTextures":
-      applyCloudTextures(msg.bitmaps);
-      break;
-    case "resize":
-      if (renderer && camera) {
+const isDedicatedWorker =
+  typeof self !== "undefined" &&
+  typeof WorkerGlobalScope !== "undefined" &&
+  self instanceof WorkerGlobalScope;
+
+if (isDedicatedWorker) {
+  self.onmessage = (e: MessageEvent<MonolithWorkerIn>) => {
+    const msg = e.data;
+    switch (msg.type) {
+      case "init":
+        void initScene(msg.canvas, msg.width, msg.height, msg.dpr);
+        break;
+      case "textures":
+        applyTextOverlays(msg.bitmaps);
+        break;
+      case "cloudTextures":
+        applyCloudTextures(msg.bitmaps);
+        break;
+      case "resize":
         canvasW = Math.max(1, msg.width);
-        renderer.setPixelRatio(Math.min(msg.dpr || 1, 1.5));
-        renderer.setSize(canvasW, Math.max(1, msg.height), false);
-        camera.aspect = canvasW / Math.max(1, msg.height);
-        updateCameraDistance();
-        if (inView) renderOnce();
-      }
-      break;
-    case "scroll":
-      targetAngleY = msg.targetAngleY;
-      if (!rafId && inView) startLoop();
-      break;
-    case "pointer":
-      pointerX = msg.nx;
-      pointerY = msg.ny;
-      break;
-    case "drag":
-      dragging = msg.dragging;
-      if (dragging && typeof msg.deltaX === "number") {
-        dragOffsetY += msg.deltaX * 0.0095;
-        dragVelY = msg.deltaX * 0.008;
-      } else if (dragging) {
-        dragVelY = 0;
-      }
-      break;
-    case "visibility":
-      inView = msg.inView;
-      if (inView) startLoop();
-      else stopLoop();
-      break;
-    case "dispose":
-      disposeAll();
-      break;
-  }
-};
+        canvasH = Math.max(1, msg.height);
+        canvasDpr = msg.dpr;
+        if (renderer && camera && sceneCompiled) {
+          renderer.setPixelRatio(Math.min(msg.dpr || 1, 1.5));
+          renderer.setSize(canvasW, canvasH, false);
+          camera.aspect = canvasW / canvasH;
+          updateCameraDistance();
+          if (inView) renderOnce();
+        }
+        break;
+      case "scroll":
+        targetAngleY = msg.targetAngleY;
+        if (!rafId && inView && sceneCompiled) startLoop();
+        break;
+      case "pointer":
+        pointerX = msg.nx;
+        pointerY = msg.ny;
+        break;
+      case "drag":
+        dragging = msg.dragging;
+        if (dragging && typeof msg.deltaX === "number") {
+          dragOffsetY += msg.deltaX * 0.0095;
+          dragVelY = msg.deltaX * 0.008;
+        } else if (dragging) {
+          dragVelY = 0;
+        }
+        break;
+      case "visibility":
+        inView = msg.inView;
+        if (inView) startLoop();
+        else stopLoop();
+        break;
+      case "dispose":
+        disposeAll();
+        break;
+    }
+  };
+}

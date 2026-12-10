@@ -455,7 +455,6 @@ const CircularCarousel = ({
   const [ready, setReady] = useState(false);
   const [dragging, setDragging] = useState(false);
   const readyRef = useRef(false);
-  readyRef.current = ready;
 
   const stateRef = useRef<CarouselState>({
     angle: 0,
@@ -507,10 +506,8 @@ const CircularCarousel = ({
     reduced,
   };
   const settingsRef = useRef(settings);
-  settingsRef.current = settings;
 
   const onChangeRef = useRef(onChange);
-  onChangeRef.current = onChange;
 
   const dragSign = layout.inward ? -1 : 1;
   const directionSign = (direction === "right" ? 1 : -1) * dragSign;
@@ -521,19 +518,28 @@ const CircularCarousel = ({
   }, [directionSign]);
 
   const incomingRef = useRef(incoming);
-  incomingRef.current = incoming;
   const listRef = useRef(list);
-  listRef.current = list;
   const sourcesKey = incoming.map((item) => item.src).join("|");
+
+  useEffect(() => {
+    readyRef.current = ready;
+    settingsRef.current = settings;
+    onChangeRef.current = onChange;
+    incomingRef.current = incoming;
+    listRef.current = list;
+  });
 
   useEffect(() => {
     let cancelled = false;
     const next = incomingRef.current;
     const smooth = readyRef.current && next.length === listRef.current.length;
     if (!smooth) {
-      setReady(false);
-      setLeaving(null);
-      setList(next);
+      queueMicrotask(() => {
+        if (cancelled) return;
+        setReady(false);
+        setLeaving(null);
+        setList(next);
+      });
     }
     const sources = next.slice(0, 16).map((item) => item.src);
     const detected: Record<string, number> = {};

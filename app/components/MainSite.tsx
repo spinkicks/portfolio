@@ -3,7 +3,7 @@
 import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Mail, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Mail, Moon, Sparkles, Terminal, X } from "lucide-react";
 import {
   Backdrop,
   BackdropSwitch,
@@ -132,9 +132,11 @@ function getNavServerSnapshot() {
 function TopNav({
   onSwitch,
   onOpenStudio,
+  onOpenV0,
 }: {
   onSwitch: () => void;
   onOpenStudio?: () => void;
+  onOpenV0?: () => void;
 }) {
   const visible = useSyncExternalStore(subscribeNav, getNavSnapshot, getNavServerSnapshot);
 
@@ -170,6 +172,18 @@ function TopNav({
         <Terminal size={14} aria-hidden="true" />
         v1
       </button>
+      {onOpenV0 && (
+        <button
+          type="button"
+          onClick={onOpenV0}
+          aria-label="Switch to v0 (Original)"
+          title="Switch to v0 (Original)"
+          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line-soft bg-ink-800/70 px-3.5 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-cyan hover:text-fg"
+        >
+          <Moon size={14} aria-hidden="true" />
+          v0
+        </button>
+      )}
     </header>
   );
 }
@@ -177,9 +191,11 @@ function TopNav({
 export default function MainSite({
   onSwitch,
   onOpenStudio,
+  onOpenV0,
 }: {
   onSwitch: () => void;
   onOpenStudio?: () => void;
+  onOpenV0?: () => void;
 }) {
   const [scene, setScene] = useState<BackdropId>(DEFAULT_BACKDROP);
   return (
@@ -193,7 +209,7 @@ export default function MainSite({
 
       <Backdrop id={scene} />
 
-      <TopNav onSwitch={onSwitch} onOpenStudio={onOpenStudio} />
+      <TopNav onSwitch={onSwitch} onOpenStudio={onOpenStudio} onOpenV0={onOpenV0} />
 
       <SocialRail className="hidden lg:flex" />
 

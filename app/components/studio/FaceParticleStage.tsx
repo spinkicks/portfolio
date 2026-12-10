@@ -11,6 +11,7 @@ import type { StudioWorkerInMessage, StudioWorkerOutMessage } from "./worker";
 type WorkerBridge = {
   worker: Worker;
   disposeTimer: ReturnType<typeof setTimeout> | null;
+  ready: boolean;
   settled: boolean;
   fontsNotified: boolean;
   lastWidth: number;
@@ -72,6 +73,7 @@ function getOrCreateWorkerBridge(
     const bridge: WorkerBridge = {
       worker,
       disposeTimer: null,
+      ready: false,
       settled: false,
       fontsNotified: false,
       lastWidth: cssWidth,
@@ -81,6 +83,7 @@ function getOrCreateWorkerBridge(
     };
 
     worker.onmessage = (event: MessageEvent<StudioWorkerOutMessage>) => {
+      if (event.data.type === "ready") bridge.ready = true;
       if (event.data.type === "settled") bridge.settled = true;
       bridge.onMessage?.(event.data);
     };
@@ -105,14 +108,20 @@ function getOrCreateWorkerBridge(
 }
 
 export default function FaceParticleStage({
+  onReady,
   onSettled,
   visibilityTargetRef,
 }: {
+  onReady?: () => void;
   onSettled?: () => void;
   visibilityTargetRef?: React.RefObject<HTMLElement | null>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const readyCbRef = useRef(onReady);
   const settledCbRef = useRef(onSettled);
+  useEffect(() => {
+    readyCbRef.current = onReady;
+  }, [onReady]);
   useEffect(() => {
     settledCbRef.current = onSettled;
   }, [onSettled]);
@@ -130,8 +139,10 @@ export default function FaceParticleStage({
     if (bridge) {
       const post = (msg: StudioWorkerInMessage) => bridge.worker.postMessage(msg);
 
+      if (bridge.ready) readyCbRef.current?.();
       if (bridge.settled) settledCbRef.current?.();
       bridge.onMessage = (msg) => {
+        if (msg.type === "ready") readyCbRef.current?.();
         if (msg.type === "settled") settledCbRef.current?.();
       };
 
@@ -319,6 +330,7 @@ export default function FaceParticleStage({
         engine = new FaceParticleEngine(canvas, data, { reduceMotion, maxCount });
         applyResize();
         engine.prewarmGpu();
+        readyCbRef.current?.();
         morphOriginMs = null;
         if (!settledCalled && engine.isMorphComplete) {
           settledCalled = true;

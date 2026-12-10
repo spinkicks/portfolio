@@ -3,27 +3,37 @@ import { buildChamber3EagleScout } from "./dioramas/eagleScout";
 import { buildChamber2LaurelMonument } from "./dioramas/laurelCrown";
 import { buildChamber1Lighthouse } from "./dioramas/lighthouse";
 import {
-  createSharedResources,
+  createCoreResources,
   createTriCardGeometry,
+  extendSharedResources,
+  type CoreSharedResources,
   type DioramasHandle,
+  type SharedResources,
 } from "./dioramas/shared";
 import { buildChamber0UTAustin } from "./dioramas/utTower";
 
 export type { DioramasHandle };
+
+export type StagedDioramasHandle = DioramasHandle & {
+  /** Lazily constructs chamber 1, 2, or 3 on demand (idempotent) and returns its root group */
+  buildChamber: (index: 1 | 2 | 3) => THREE.Group | null;
+};
 
 // ============================================================================
 // Public Entry Point
 // ============================================================================
 
 /**
- * Populates the 4 alcoveRoots with museum-grade high-detail procedural botanical & architectural dioramas:
- * - 0: UT Austin Tower (real semicircular arches, recessed windows/mullions, dentil cornices, 48-seg gilded clock) & Live-Oak Terrarium
- * - 1: Sunlit Coastal Limestone & Brushed-Brass Lighthouse with Fresnel Beacon, Live-Oak Hillock & Pocket Compass
- * - 2: Sculpted 24k Gold Laurel Crown Monument (94 3D veined leaves, bow & berries) atop a 16-Flute Carrara Marble Pedestal
- * - 3: Real 1:1 3D BSA Logo Emblem atop a Jagged Alpine Granite Crag & 18-Tree Conifer Pine Forest
+ * Staged two-phase diorama builder:
+ * - Phase 1 (immediate): constructs Chamber 0 (UT Austin Tower) with lightweight core resources
+ *   so the 3D crystal box renders its first frame in < 350ms on cold boot / early scroll.
+ * - Phase 2 (background frames): lazily constructs Chambers 1, 2, 3 via buildChamber(1 | 2 | 3).
  */
-export function populateBotanicalDioramas(alcoveRoots: THREE.Group[]): DioramasHandle {
-  const res = createSharedResources();
+export function populateBotanicalDioramasStaged(
+  alcoveRoots: THREE.Group[],
+): StagedDioramasHandle {
+  const coreRes: CoreSharedResources = createCoreResources();
+  let extRes: SharedResources | null = null;
   const disposables: THREE.BufferGeometry[] = [];
   const extraDisposers: (() => void)[] = [];
 
@@ -31,17 +41,37 @@ export function populateBotanicalDioramas(alcoveRoots: THREE.Group[]): DioramasH
   disposables.push(triCardGeo);
 
   const c0 = alcoveRoots[0]
-    ? buildChamber0UTAustin(alcoveRoots[0], res, triCardGeo, disposables)
+    ? buildChamber0UTAustin(alcoveRoots[0], coreRes, triCardGeo, disposables)
     : null;
-  const c1 = alcoveRoots[1]
-    ? buildChamber1Lighthouse(alcoveRoots[1], res, triCardGeo, disposables)
-    : null;
-  const c2 = alcoveRoots[2]
-    ? buildChamber2LaurelMonument(alcoveRoots[2], res, triCardGeo, disposables)
-    : null;
-  const c3 = alcoveRoots[3]
-    ? buildChamber3EagleScout(alcoveRoots[3], res, triCardGeo, disposables, extraDisposers)
-    : null;
+
+  let c1: ReturnType<typeof buildChamber1Lighthouse> | null = null;
+  let c2: ReturnType<typeof buildChamber2LaurelMonument> | null = null;
+  let c3: ReturnType<typeof buildChamber3EagleScout> | null = null;
+
+  const ensureExtendedResources = (): SharedResources => {
+    if (!extRes) {
+      extRes = extendSharedResources(coreRes);
+    }
+    return extRes;
+  };
+
+  const buildChamber = (index: 1 | 2 | 3): THREE.Group | null => {
+    const root = alcoveRoots[index];
+    if (!root) return null;
+    const res = ensureExtendedResources();
+    if (index === 1) {
+      if (!c1) c1 = buildChamber1Lighthouse(root, res, triCardGeo, disposables);
+      return root;
+    }
+    if (index === 2) {
+      if (!c2) c2 = buildChamber2LaurelMonument(root, res, triCardGeo, disposables);
+      return root;
+    }
+    if (!c3) {
+      c3 = buildChamber3EagleScout(root, res, triCardGeo, disposables, extraDisposers);
+    }
+    return root;
+  };
 
   const update = (tSec: number, _dt: number) => {
     void _dt;
@@ -51,21 +81,21 @@ export function populateBotanicalDioramas(alcoveRoots: THREE.Group[]): DioramasH
       c0.oakSwayGroup.rotation.x = Math.cos(tSec * 0.8) * 0.0038;
     }
 
-    if (c1) {
+    if (c1 && extRes) {
       c1.coastalSwayGroup.rotation.z = Math.sin(tSec * 1.05 + 0.8) * 0.0068;
       c1.coastalSwayGroup.rotation.x = Math.cos(tSec * 0.78 + 0.4) * 0.0035;
       c1.beaconRotor.rotation.y = tSec * 0.82;
       const beaconPulse = 0.5 + 0.5 * Math.sin(tSec * 2.1);
-      res.beaconCore.emissiveIntensity = 1.65 + beaconPulse * 0.55;
-      res.beaconHalo.opacity = 0.19 + beaconPulse * 0.11;
+      extRes.beaconCore.emissiveIntensity = 1.65 + beaconPulse * 0.55;
+      extRes.beaconHalo.opacity = 0.19 + beaconPulse * 0.11;
     }
 
-    if (c2) {
+    if (c2 && extRes) {
       c2.laurelSwayGroup.rotation.z = Math.sin(tSec * 0.98 + 1.4) * 0.0065;
       c2.laurelSwayGroup.rotation.x = Math.cos(tSec * 0.76 + 0.9) * 0.0034;
       // Subtle majestic museum sun-glint breathing across the 24k gold laurel leaves
       c2.wreathGroup.rotation.y = Math.sin(tSec * 0.55) * 0.018;
-      res.chiseledGold.emissiveIntensity = 0.065 + 0.045 * (0.5 + 0.5 * Math.sin(tSec * 1.4));
+      extRes.chiseledGold.emissiveIntensity = 0.065 + 0.045 * (0.5 + 0.5 * Math.sin(tSec * 1.4));
     }
 
     if (c3) {
@@ -83,13 +113,25 @@ export function populateBotanicalDioramas(alcoveRoots: THREE.Group[]): DioramasH
     for (const geo of disposables) {
       geo.dispose();
     }
-    for (const mat of res.materials) {
+    const activeRes = extRes ?? coreRes;
+    for (const mat of activeRes.materials) {
       mat.dispose();
     }
-    for (const tex of res.textures) {
+    for (const tex of activeRes.textures) {
       tex.dispose();
     }
   };
 
-  return { update, dispose };
+  return { buildChamber, update, dispose };
+}
+
+/**
+ * Eager compatibility helper that constructs all 4 alcoveRoots upfront.
+ */
+export function populateBotanicalDioramas(alcoveRoots: THREE.Group[]): DioramasHandle {
+  const staged = populateBotanicalDioramasStaged(alcoveRoots);
+  staged.buildChamber(1);
+  staged.buildChamber(2);
+  staged.buildChamber(3);
+  return staged;
 }

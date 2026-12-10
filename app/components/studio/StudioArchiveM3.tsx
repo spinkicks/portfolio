@@ -88,7 +88,7 @@ function DirectoryCellContent({
       <div className="relative z-[1]">
         <div className="flex items-baseline justify-between gap-4">
           <h3
-            className={`min-w-0 truncate text-[25px] leading-[1.12] tracking-[-0.015em] text-[#111215] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`min-w-0 truncate text-[22px] leading-[1.12] tracking-[-0.015em] text-[#111215] transition-transform duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] sm:text-[25px] ${
               isActive
                 ? "translate-x-[3px]"
                 : "group-hover:translate-x-[3px] group-focus-visible:translate-x-[3px]"
@@ -117,7 +117,7 @@ function DirectoryCellContent({
         </div>
 
         <p
-          className={`mt-1.5 truncate text-[13.5px] leading-[1.45] transition-colors duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          className={`mt-1.5 line-clamp-2 text-[13.5px] leading-[1.45] transition-colors duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] md:line-clamp-none md:truncate ${
             isActive
               ? "text-[#2D2F36]"
               : "text-[#55575F] group-hover:text-[#2D2F36] group-focus-visible:text-[#2D2F36]"
@@ -155,6 +155,7 @@ export default function StudioArchiveM3() {
     y: "below",
   });
   const reducedMotionRef = useRef(false);
+  const lastTouchTsRef = useRef(0);
 
   const springRef = useRef({
     curX: 0,
@@ -585,6 +586,13 @@ export default function StudioArchiveM3() {
     project: ProtoProject,
     e: React.FocusEvent<HTMLElement>,
   ) => {
+    // Do not pop a hover preview card from touch taps on tablets/mobile
+    if (
+      e.timeStamp - lastTouchTsRef.current < 800 ||
+      !window.matchMedia("(any-pointer: fine)").matches
+    ) {
+      return;
+    }
     if (!gridBoundsRef.current.valid) {
       measureGridBounds();
     }
@@ -677,7 +685,7 @@ export default function StudioArchiveM3() {
                 : index === 1
                   ? "md:border-t md:border-black/10"
                   : "";
-            const cellClasses = `group relative block w-full border-b border-black/10 px-2 py-5 transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${topRuleClass} ${
+            const cellClasses = `group relative block w-full border-b border-black/10 px-2 py-4 sm:py-5 transition-opacity duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${topRuleClass} ${
               isDimmed ? "opacity-55" : "opacity-100"
             }`;
 
@@ -691,6 +699,11 @@ export default function StudioArchiveM3() {
                   data-directory-item={project.name}
                   onPointerEnter={(e) => handleCellPointerEnter(project, e)}
                   onPointerMove={(e) => handleCellPointerMove(project, e)}
+                  onPointerDown={(e) => {
+                    if (e.pointerType === "touch") {
+                      lastTouchTsRef.current = e.timeStamp;
+                    }
+                  }}
                   onFocus={(e) => handleCellFocus(project, e)}
                   onBlur={handleDirectoryLeave}
                   className={`${cellClasses} focus-visible:outline-none`}

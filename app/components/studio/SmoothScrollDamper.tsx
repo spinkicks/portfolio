@@ -23,9 +23,9 @@ const DAMP_RATE = 12;
 const SETTLE_EPSILON = 0.35;
 const EXTERNAL_SCROLL_EPSILON = 0.5;
 const LINE_HEIGHT_PX = 16;
-const MAX_SCROLL_STALE_MS = 500;
-const LAST_TARGET_CACHE_TTL_MS = 250;
-const NODE_SCROLLABLE_CACHE_TTL_MS = 300;
+const MAX_SCROLL_STALE_MS = 5000;
+const LAST_TARGET_CACHE_TTL_MS = 15000;
+const NODE_SCROLLABLE_CACHE_TTL_MS = 15000;
 
 const SCROLL_KEYS = new Set([
   "ArrowUp",
@@ -74,7 +74,18 @@ interface NodeScrollableEntry {
   ts: number;
 }
 
-const nodeScrollableCache = new WeakMap<Element, NodeScrollableEntry>();
+let nodeScrollableCache = new WeakMap<Element, NodeScrollableEntry>();
+const ancestorPath: Element[] = [];
+
+function isExplicitScrollableNode(el: Element): boolean {
+  if (el.tagName === "TEXTAREA" || el.tagName === "SELECT") {
+    return true;
+  }
+  if (el.getAttribute("contenteditable") === "true") {
+    return true;
+  }
+  return el instanceof HTMLElement && el.dataset.scrollable === "true";
+}
 
 function canElementScrollInDirection(node: Element, deltaY: number): boolean {
   if (deltaY < 0) {
@@ -109,6 +120,13 @@ function isScrollableContainer(node: Element, now: number): boolean {
 
 export default function SmoothScrollDamper() {
   useEffect(() => {
+    // 100% bypass on touch-only / coarse-pointer mobile devices so native iOS/Android
+    // inertial scroll, scroll-up momentum, and window.scrollTo are never intercepted.
+    const finePointerQuery = window.matchMedia("(any-pointer: fine)");
+    if (!finePointerQuery.matches) {
+      return;
+    }
+
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
 
@@ -165,21 +183,40 @@ export default function SmoothScrollDamper() {
       }
 
       let node: Element | null = target instanceof Element ? target : null;
-      let foundScrollableNode: Element | null = null;
+      let noNestedScrollIdx = -1;
+      ancestorPath.length = 0;
 
       while (
         node &&
         node !== document.body &&
         node !== document.documentElement
       ) {
-        if (isScrollableContainer(node, now)) {
-          if (canElementScrollInDirection(node, deltaY)) {
-            foundScrollableNode = node;
-            break;
-          }
+        const idx = ancestorPath.length;
+        ancestorPath.push(node);
+        if (
+          node instanceof HTMLElement &&
+          node.dataset.noNestedScroll === "true"
+        ) {
+          noNestedScrollIdx = idx;
         }
         node = node.parentElement;
       }
+
+      let foundScrollableNode: Element | null = null;
+      for (let i = 0; i < ancestorPath.length; i++) {
+        const cur = ancestorPath[i];
+        if (i <= noNestedScrollIdx && !isExplicitScrollableNode(cur)) {
+          continue;
+        }
+        if (
+          isScrollableContainer(cur, now) &&
+          canElementScrollInDirection(cur, deltaY)
+        ) {
+          foundScrollableNode = cur;
+          break;
+        }
+      }
+      ancestorPath.length = 0;
 
       lastWheelTarget = target;
       lastWheelDir = dir;
@@ -331,8 +368,16 @@ export default function SmoothScrollDamper() {
       }
     };
 
+    const resetScrollableCache = () => {
+      lastWheelTarget = null;
+      lastWheelScrollableNode = null;
+      lastWheelCheckMs = 0;
+      nodeScrollableCache = new WeakMap<Element, NodeScrollableEntry>();
+    };
+
     const onResize = () => {
       measureMaxScroll();
+      resetScrollableCache();
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -376,8 +421,8 @@ export default function SmoothScrollDamper() {
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
       docResizeObserver?.disconnect();
-      lastWheelTarget = null;
-      lastWheelScrollableNode = null;
+      resetScrollableCache();
+      ancestorPath.length = 0;
       if (window.scrollTo === patchedScrollTo) {
         window.scrollTo = origScrollTo;
       }

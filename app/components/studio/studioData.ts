@@ -1,7 +1,7 @@
 /**
  * Distilled portfolio data for the Studio showcase sections.
  * Curated into 4 monumental featured works (horizontal runway) and
- * 6 archive works (minimal index list with hover previews).
+ * 7 archive works (minimal index list with hover previews).
  */
 
 export const identity = {
@@ -126,7 +126,7 @@ export const featuredWorks: ProtoProject[] = [
   },
 ];
 
-/** Remaining 6 works for the clean minimal list with hover preview & direct click */
+/** Remaining 7 works for the clean minimal list with hover preview & direct click */
 export const archiveWorks: ProtoProject[] = [
   {
     name: "UTMAX",
@@ -176,6 +176,14 @@ export const archiveWorks: ProtoProject[] = [
     year: "2026",
     line: "Sub-250ms C++17 runtime ranker hitting 99.67% local pairwise accuracy.",
   },
+  {
+    name: "Blazing Audio",
+    discipline: "Web Audio · EdTech",
+    year: "2026",
+    line: "Interactive Brilliant-style audio engineering learning platform with 24 Web Audio exercises.",
+    href: "https://blazing-audio-alpha.web.app/",
+    image: "/projects/blazingaudio.png",
+  },
 ];
 
 export const protoProjects: ProtoProject[] = [...featuredWorks, ...archiveWorks];
@@ -184,9 +192,16 @@ export type ProtoAward = {
   title: string;
   issuer: string;
   year: string;
+  note?: string;
 };
 
 export const protoAwards: ProtoAward[] = [
+  {
+    title: "2nd Place, HackTX 2026",
+    issuer: "Agents Track",
+    year: "2026",
+    note: "Awarded 2nd place in the HackTX 2026 Agents Track for an autonomous multi-agent system.",
+  },
   {
     title: "1st Place, FinTech Hackathon",
     issuer: "Fintectual · 40+ teams",

@@ -93,12 +93,12 @@ export function fbmTile(u: number, v: number, basePeriod: number, octaves: numbe
 // ============================================================================
 
 /**
- * 1. Ultra-Lush 256x256 RGBA Alpha-Cutout Botanical Leaf-Sprig Cluster.
+ * 1. Ultra-Lush 128x128 RGBA Alpha-Cutout Botanical Leaf-Sprig Cluster.
  * Paints 108 tightly layered miniature oak/laurel leaves forming a plush, velvety
  * domed cluster core with softly feathered individual leaf edges (zero scratchy holes!).
  */
 function createBotanicalLeafSpriteTexture(): THREE.DataTexture {
-  const size = 256;
+  const size = 128;
   const data = new Uint8Array(size * size * 4);
   const rng = mulberry32(88429);
 
@@ -130,7 +130,7 @@ function createBotanicalLeafSpriteTexture(): THREE.DataTexture {
   ) => {
     const cosA = Math.cos(angle);
     const sinA = Math.sin(angle);
-    const pad = Math.ceil(Math.max(len, wid) + 3);
+    const pad = Math.ceil(Math.max(len, wid) + 2);
     const minX = Math.max(0, Math.floor(cx - pad));
     const maxX = Math.min(size - 1, Math.ceil(cx + pad));
     const minY = Math.max(0, Math.floor(cy - pad));
@@ -167,14 +167,14 @@ function createBotanicalLeafSpriteTexture(): THREE.DataTexture {
   // Layer 0: Lush deep-forest inner core leaves so canopies look billowing & plush (no sparse pinholes!)
   for (let i = 0; i < 32; i++) {
     const ang = (i / 32) * Math.PI * 2 + (rng() - 0.5) * 0.3;
-    const rad = rng() * 52;
-    const cx = 128 + Math.cos(ang) * rad;
-    const cy = 132 + Math.sin(ang) * rad * 0.92;
+    const rad = rng() * 26;
+    const cx = 64 + Math.cos(ang) * rad;
+    const cy = 66 + Math.sin(ang) * rad * 0.92;
     paintLeaf(
       cx,
       cy,
-      20 + rng() * 11,
-      11 + rng() * 5,
+      10 + rng() * 5.5,
+      5.5 + rng() * 2.5,
       ang + (rng() - 0.5) * 0.8,
       26,
       50,
@@ -189,14 +189,14 @@ function createBotanicalLeafSpriteTexture(): THREE.DataTexture {
   // Layer 1: Rich mid-canopy warm Texas live-oak leaves extending into a soft feathery silhouette
   for (let i = 0; i < 42; i++) {
     const ang = (i / 42) * Math.PI * 2 + (rng() - 0.5) * 0.28;
-    const rad = 16 + rng() * 72;
-    const cx = 128 + Math.cos(ang) * rad;
-    const cy = 126 + Math.sin(ang) * rad * 0.92;
+    const rad = 8 + rng() * 36;
+    const cx = 64 + Math.cos(ang) * rad;
+    const cy = 63 + Math.sin(ang) * rad * 0.92;
     paintLeaf(
       cx,
       cy,
-      16 + rng() * 9.5,
-      8.5 + rng() * 4.2,
+      8 + rng() * 4.75,
+      4.25 + rng() * 2.1,
       ang + (rng() - 0.5) * 0.65,
       56,
       96,
@@ -211,15 +211,15 @@ function createBotanicalLeafSpriteTexture(): THREE.DataTexture {
   // Layer 2: Warm sunlit olive-gold crown leaves catching top-left afternoon sunlight (Concept F glow!)
   for (let i = 0; i < 34; i++) {
     const ang = (i / 34) * Math.PI * 2 + rng() * 0.35;
-    const rad = 10 + rng() * 76;
-    const cx = 122 + Math.cos(ang) * rad;
-    const cy = 116 + Math.sin(ang) * rad * 0.88;
-    const sunBoost = cy < 134 ? 1.07 : 0.92;
+    const rad = 5 + rng() * 38;
+    const cx = 61 + Math.cos(ang) * rad;
+    const cy = 58 + Math.sin(ang) * rad * 0.88;
+    const sunBoost = cy < 67 ? 1.07 : 0.92;
     paintLeaf(
       cx,
       cy,
-      13.5 + rng() * 8,
-      7 + rng() * 3.4,
+      6.75 + rng() * 4,
+      3.5 + rng() * 1.7,
       ang + (rng() - 0.5) * 0.75,
       104 * sunBoost,
       142 * sunBoost,
@@ -241,11 +241,11 @@ function createBotanicalLeafSpriteTexture(): THREE.DataTexture {
 }
 
 /**
- * 2. Photorealistic 256x256 RGBA Alpha-Cutout Alpine Conifer Pine-Needle Bough Spray.
+ * 2. Photorealistic 128x128 RGBA Alpha-Cutout Alpine Conifer Pine-Needle Bough Spray.
  * Paints lush feathery spruce needle sprays radiating from dark conifer twigs for Chamber 3!
  */
 function createPineBoughTexture(): THREE.DataTexture {
-  const size = 256;
+  const size = 128;
   const data = new Uint8Array(size * size * 4);
   const rng = mulberry32(31919);
 
@@ -296,18 +296,18 @@ function createPineBoughTexture(): THREE.DataTexture {
 
   // Upward-swept feathery evergreen spruce boughs radiating around center
   const branches: [number, number, number, number][] = [
-    [128, 138, 128, 22],
-    [128, 136, 48, 56],
-    [128, 136, 208, 56],
-    [128, 138, 28, 128],
-    [128, 138, 228, 128],
-    [128, 140, 52, 198],
-    [128, 140, 204, 198],
-    [128, 142, 128, 218],
+    [64, 69, 64, 11],
+    [64, 68, 24, 28],
+    [64, 68, 104, 28],
+    [64, 69, 14, 64],
+    [64, 69, 114, 64],
+    [64, 70, 26, 99],
+    [64, 70, 102, 99],
+    [64, 71, 64, 109],
   ];
 
   for (const [x0, y0, x1, y1] of branches) {
-    drawStroke(x0, y0, x1, y1, 2.8, 52, 36, 22, 38, 28, 18);
+    drawStroke(x0, y0, x1, y1, 1.4, 52, 36, 22, 38, 28, 18);
   }
 
   for (let pass = 0; pass < 2; pass++) {
@@ -317,17 +317,17 @@ function createPineBoughTexture(): THREE.DataTexture {
       const count = isSunlit ? 22 : 30;
       for (let i = 0; i < count; i++) {
         const t = 0.05 + (i / count) * 0.93;
-        const ox = lerp(x0, x1, t) + (rng() - 0.5) * 4.5;
-        const oy = lerp(y0, y1, t) + (rng() - 0.5) * 4.5;
+        const ox = lerp(x0, x1, t) + (rng() - 0.5) * 2.25;
+        const oy = lerp(y0, y1, t) + (rng() - 0.5) * 2.25;
         for (const side of [-1, 1]) {
           const spread = (0.36 + rng() * 0.58) * side;
-          const nLen = (19 + (1 - t * 0.35) * 21) * (0.78 + rng() * 0.44);
+          const nLen = (9.5 + (1 - t * 0.35) * 10.5) * (0.78 + rng() * 0.44);
           const nx = ox + Math.cos(bAng + spread) * nLen;
           const ny = oy + Math.sin(bAng + spread) * nLen;
           if (isSunlit) {
-            drawStroke(ox, oy, nx, ny, 2.1, 46, 94, 44, 130, 176, 80);
+            drawStroke(ox, oy, nx, ny, 1.05, 46, 94, 44, 130, 176, 80);
           } else {
-            drawStroke(ox, oy, nx, ny, 2.9, 16, 46, 22, 34, 78, 38);
+            drawStroke(ox, oy, nx, ny, 1.45, 16, 46, 22, 34, 78, 38);
           }
         }
       }
@@ -344,10 +344,10 @@ function createPineBoughTexture(): THREE.DataTexture {
 }
 
 /**
- * 3. Procedural 256x256 seamless velvety moss/turf Albedo + Bump DataTextures.
+ * 3. Procedural 128x128 seamless velvety moss/turf Albedo + Bump DataTextures.
  */
 function createMossTurfTextures(): { albedo: THREE.DataTexture; bump: THREE.DataTexture } {
-  const size = 256;
+  const size = 128;
   const albedoData = new Uint8Array(size * size * 4);
   const bumpData = new Uint8Array(size * size * 4);
 
@@ -411,10 +411,10 @@ function createMossTurfTextures(): { albedo: THREE.DataTexture; bump: THREE.Data
 }
 
 /**
- * 4. Procedural 256x256 Finely Dressed Warm Texas Coursed Ashlar Limestone Albedo + Bump.
+ * 4. Procedural 128x128 Finely Dressed Warm Texas Coursed Ashlar Limestone Albedo + Bump.
  */
 function createLimestoneMasonryTextures(): { albedo: THREE.DataTexture; bump: THREE.DataTexture } {
-  const size = 256;
+  const size = 128;
   const albedoData = new Uint8Array(size * size * 4);
   const bumpData = new Uint8Array(size * size * 4);
 
@@ -503,10 +503,10 @@ function createLimestoneMasonryTextures(): { albedo: THREE.DataTexture; bump: TH
 }
 
 /**
- * 5. Procedural 256x256 Rough-Hewn Alpine Granite Crag Albedo + Bump DataTextures.
+ * 5. Procedural 128x128 Rough-Hewn Alpine Granite Crag Albedo + Bump DataTextures.
  */
 function createAlpineGraniteTextures(): { albedo: THREE.DataTexture; bump: THREE.DataTexture } {
-  const size = 256;
+  const size = 128;
   const albedoData = new Uint8Array(size * size * 4);
   const bumpData = new Uint8Array(size * size * 4);
 
@@ -567,7 +567,7 @@ function createAlpineGraniteTextures(): { albedo: THREE.DataTexture; bump: THREE
 }
 
 /**
- * 6. Procedural 256x256 Veined Warm Carrara/Travertine Museum Marble Albedo + Bump + Roughness.
+ * 6. Procedural 128x128 Veined Warm Carrara/Travertine Museum Marble Albedo + Bump + Roughness.
  * Generates honed ivory-cream marble interlaced with domain-warped taupe & honey-gold mineral veins.
  */
 function createCarraraMarbleTextures(): {
@@ -575,7 +575,7 @@ function createCarraraMarbleTextures(): {
   bump: THREE.DataTexture;
   roughness: THREE.DataTexture;
 } {
-  const size = 256;
+  const size = 128;
   const albedoData = new Uint8Array(size * size * 4);
   const bumpData = new Uint8Array(size * size * 4);
   const roughData = new Uint8Array(size * size * 4);
@@ -676,7 +676,7 @@ function createCarraraMarbleTextures(): {
 }
 
 /**
- * 7. Procedural 256x256 Anisotropic Chiseled 24k Museum Gold Leaf Albedo + Bump + Roughness.
+ * 7. Procedural 128x128 Anisotropic Chiseled 24k Museum Gold Leaf Albedo + Bump + Roughness.
  * Creates fine longitudinal chased/burnished gold micro-grain with rich warm gilded patina.
  */
 function createChiseledGoldTextures(): {
@@ -684,7 +684,7 @@ function createChiseledGoldTextures(): {
   bump: THREE.DataTexture;
   roughness: THREE.DataTexture;
 } {
-  const size = 256;
+  const size = 128;
   const albedoData = new Uint8Array(size * size * 4);
   const bumpData = new Uint8Array(size * size * 4);
   const roughData = new Uint8Array(size * size * 4);
@@ -1160,10 +1160,10 @@ export function foliageCardTint(
 }
 
 // ============================================================================
-// Shared PBR Materials & Procedural Texture Registry
+// Shared PBR Materials & Procedural Texture Registry (Core + Lazy Chambers 1-3)
 // ============================================================================
 
-export type SharedResources = {
+export type CoreSharedResources = {
   limestone: THREE.MeshStandardMaterial;
   limestoneTrim: THREE.MeshStandardMaterial;
   limestoneShadow: THREE.MeshStandardMaterial;
@@ -1171,6 +1171,14 @@ export type SharedResources = {
   belfryShadow: THREE.MeshStandardMaterial;
   clockFace: THREE.MeshStandardMaterial;
   brass: THREE.MeshStandardMaterial;
+  bark: THREE.MeshStandardMaterial;
+  mossTerrain: THREE.MeshStandardMaterial;
+  leafCards: THREE.MeshStandardMaterial;
+  materials: THREE.Material[];
+  textures: THREE.Texture[];
+};
+
+export type SharedResources = CoreSharedResources & {
   antiqueBronze: THREE.MeshStandardMaterial;
   darkTimber: THREE.MeshStandardMaterial;
   lanternGlass: THREE.MeshStandardMaterial;
@@ -1180,23 +1188,14 @@ export type SharedResources = {
   carraraMarbleShadow: THREE.MeshStandardMaterial;
   chiseledGold: THREE.MeshStandardMaterial;
   goldRecess: THREE.MeshStandardMaterial;
-  bark: THREE.MeshStandardMaterial;
-  mossTerrain: THREE.MeshStandardMaterial;
   alpineGranite: THREE.MeshStandardMaterial;
-  leafCards: THREE.MeshStandardMaterial;
   pineCards: THREE.MeshStandardMaterial;
-  materials: THREE.Material[];
-  textures: THREE.Texture[];
 };
 
-export function createSharedResources(): SharedResources {
+export function createCoreResources(): CoreSharedResources {
   const leafTex = createBotanicalLeafSpriteTexture();
-  const pineTex = createPineBoughTexture();
   const mossTex = createMossTurfTextures();
   const stoneTex = createLimestoneMasonryTextures();
-  const graniteTex = createAlpineGraniteTextures();
-  const marbleTex = createCarraraMarbleTextures();
-  const goldTex = createChiseledGoldTextures();
 
   const limestone = new THREE.MeshStandardMaterial({
     color: 0xf4e8d2,
@@ -1257,6 +1256,73 @@ export function createSharedResources(): SharedResources {
     envMapIntensity: 1.35,
   });
 
+  const bark = new THREE.MeshStandardMaterial({
+    color: 0x463222,
+    roughness: 0.93,
+    metalness: 0.0,
+    envMapIntensity: 0.32,
+  });
+
+  const mossTerrain = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: mossTex.albedo,
+    bumpMap: mossTex.bump,
+    bumpScale: 0.038,
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.0,
+    envMapIntensity: 0.42,
+  });
+
+  const leafCards = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: leafTex,
+    alphaTest: 0.40,
+    side: THREE.DoubleSide,
+    roughness: 0.78,
+    metalness: 0.0,
+    envMapIntensity: 0.45,
+  });
+
+  return {
+    limestone,
+    limestoneTrim,
+    limestoneShadow,
+    bronzeWindow,
+    belfryShadow,
+    clockFace,
+    brass,
+    bark,
+    mossTerrain,
+    leafCards,
+    materials: [
+      limestone,
+      limestoneTrim,
+      limestoneShadow,
+      bronzeWindow,
+      belfryShadow,
+      clockFace,
+      brass,
+      bark,
+      mossTerrain,
+      leafCards,
+    ],
+    textures: [
+      leafTex,
+      mossTex.albedo,
+      mossTex.bump,
+      stoneTex.albedo,
+      stoneTex.bump,
+    ],
+  };
+}
+
+export function extendSharedResources(core: CoreSharedResources): SharedResources {
+  const pineTex = createPineBoughTexture();
+  const graniteTex = createAlpineGraniteTextures();
+  const marbleTex = createCarraraMarbleTextures();
+  const goldTex = createChiseledGoldTextures();
+
   const antiqueBronze = new THREE.MeshStandardMaterial({
     color: 0x6f5327,
     roughness: 0.31,
@@ -1266,8 +1332,6 @@ export function createSharedResources(): SharedResources {
 
   const darkTimber = new THREE.MeshStandardMaterial({
     color: 0x5c3e26,
-    bumpMap: graniteTex.bump,
-    bumpScale: 0.016,
     roughness: 0.84,
     metalness: 0.02,
     envMapIntensity: 0.36,
@@ -1351,26 +1415,6 @@ export function createSharedResources(): SharedResources {
     envMapIntensity: 1.18,
   });
 
-  const bark = new THREE.MeshStandardMaterial({
-    color: 0x463222,
-    bumpMap: graniteTex.bump,
-    bumpScale: 0.025,
-    roughness: 0.93,
-    metalness: 0.0,
-    envMapIntensity: 0.32,
-  });
-
-  const mossTerrain = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: mossTex.albedo,
-    bumpMap: mossTex.bump,
-    bumpScale: 0.038,
-    vertexColors: true,
-    roughness: 0.92,
-    metalness: 0.0,
-    envMapIntensity: 0.42,
-  });
-
   const alpineGranite = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: graniteTex.albedo,
@@ -1380,16 +1424,6 @@ export function createSharedResources(): SharedResources {
     roughness: 0.85,
     metalness: 0.03,
     envMapIntensity: 0.56,
-  });
-
-  const leafCards = new THREE.MeshStandardMaterial({
-    color: 0xffffff,
-    map: leafTex,
-    alphaTest: 0.40,
-    side: THREE.DoubleSide,
-    roughness: 0.78,
-    metalness: 0.0,
-    envMapIntensity: 0.45,
   });
 
   const pineCards = new THREE.MeshStandardMaterial({
@@ -1403,13 +1437,7 @@ export function createSharedResources(): SharedResources {
   });
 
   return {
-    limestone,
-    limestoneTrim,
-    limestoneShadow,
-    bronzeWindow,
-    belfryShadow,
-    clockFace,
-    brass,
+    ...core,
     antiqueBronze,
     darkTimber,
     lanternGlass,
@@ -1419,19 +1447,10 @@ export function createSharedResources(): SharedResources {
     carraraMarbleShadow,
     chiseledGold,
     goldRecess,
-    bark,
-    mossTerrain,
     alpineGranite,
-    leafCards,
     pineCards,
     materials: [
-      limestone,
-      limestoneTrim,
-      limestoneShadow,
-      bronzeWindow,
-      belfryShadow,
-      clockFace,
-      brass,
+      ...core.materials,
       antiqueBronze,
       darkTimber,
       lanternGlass,
@@ -1441,19 +1460,12 @@ export function createSharedResources(): SharedResources {
       carraraMarbleShadow,
       chiseledGold,
       goldRecess,
-      bark,
-      mossTerrain,
       alpineGranite,
-      leafCards,
       pineCards,
     ],
     textures: [
-      leafTex,
+      ...core.textures,
       pineTex,
-      mossTex.albedo,
-      mossTex.bump,
-      stoneTex.albedo,
-      stoneTex.bump,
       graniteTex.albedo,
       graniteTex.bump,
       marbleTex.albedo,
@@ -1464,4 +1476,8 @@ export function createSharedResources(): SharedResources {
       goldTex.roughness,
     ],
   };
+}
+
+export function createSharedResources(): SharedResources {
+  return extendSharedResources(createCoreResources());
 }

@@ -1,54 +1,34 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="David Ordonez Editorial Monogram">
   <defs>
-    <linearGradient id="bg01" x1="8" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
+    <linearGradient id="obs" x1="8" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#19202C"/>
       <stop offset="50%" stop-color="#0F131A"/>
       <stop offset="100%" stop-color="#090C12"/>
     </linearGradient>
-    <linearGradient id="rim01" x1="6" y1="2" x2="58" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F5EFE4" stop-opacity="0.38"/>
-      <stop offset="50%" stop-color="#B9C1CE" stop-opacity="0.22"/>
-      <stop offset="100%" stop-color="#F5EFE4" stop-opacity="0.26"/>
-    </linearGradient>
-    <linearGradient id="frame01" x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#F5EFE4" stop-opacity="0.42"/>
-      <stop offset="50%" stop-color="#D7CCB8" stop-opacity="0.20"/>
-      <stop offset="100%" stop-color="#F5EFE4" stop-opacity="0.34"/>
-    </linearGradient>
-    <linearGradient id="glyph01" x1="18" y1="12" x2="48" y2="52" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FCF9F2"/>
-      <stop offset="55%" stop-color="#F5EFE4"/>
-      <stop offset="100%" stop-color="#E4DAC7"/>
-    </linearGradient>
   </defs>
 
-  <!-- Deep obsidian architectural rounded square with luminous edge rim for Dark Chrome tabs -->
-  <rect x="1" y="1" width="62" height="62" rx="13" fill="url(#bg01)" stroke="url(#rim01)" stroke-width="1.35"/>
+  <!-- Full-bleed edge-to-edge obsidian architectural tile -->
+  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#obs)"/>
 
-  <!-- Subtle engraved inner gallery hairline frame -->
-  <rect x="5.6" y="5.6" width="52.8" height="52.8" rx="9" fill="none" stroke="url(#frame01)" stroke-width="0.95"/>
-
-  <!-- Handcrafted high-contrast Cormorant / Harvey calligraphic serif D (pure path, zero text) -->
-  <path fill="url(#glyph01)" fill-rule="evenodd" d="
-    M 13.5 13.2
-    L 30.6 13.2
-    C 44.2 13.2 51.6 20.6 51.6 32.0
-    C 51.6 43.4 44.2 50.8 30.6 50.8
-    L 13.5 50.8
-    L 13.5 49.5
-    C 17.6 49.2 19.3 47.7 19.3 43.6
-    L 19.3 20.4
-    C 19.3 16.3 17.6 14.8 13.5 14.5
+  <!-- Optically centered calligraphic editorial D in warm alabaster (#F8F6F0) -->
+  <path fill="#F8F6F0" fill-rule="evenodd" d="
+    M 17.2 14.2
+    L 30.8 14.2
+    C 41.8 14.2 47.6 21.1 47.6 32.0
+    C 47.6 42.9 41.8 49.8 30.8 49.8
+    L 17.2 49.8
+    L 17.2 48.3
+    C 20.6 48.0 21.8 46.6 21.8 43.0
+    L 21.8 21.0
+    C 21.8 17.4 20.6 16.0 17.2 15.7
     Z
 
-    M 25.0 16.2
-    C 25.0 16.2 25.0 17.0 25.0 18.2
-    L 25.0 45.8
-    C 25.0 47.0 25.0 47.8 25.0 47.8
-    C 26.2 48.2 27.9 48.4 29.8 48.4
-    C 38.6 48.4 42.9 42.2 42.9 32.0
-    C 42.9 21.8 38.6 15.6 29.8 15.6
-    C 27.9 15.6 26.2 15.8 25.0 16.2
+    M 26.8 17.2
+    L 26.8 46.8
+    C 27.8 47.1 29.1 47.2 30.5 47.2
+    C 37.4 47.2 40.6 41.4 40.6 32.0
+    C 40.6 22.6 37.4 16.8 30.5 16.8
+    C 29.1 16.8 27.8 16.9 26.8 17.2
     Z
   "/>
 </svg>

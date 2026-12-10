@@ -1,7 +1,12 @@
 /// <reference lib="webworker" />
 
 export type RGB = [number, number, number];
-export type MineralPattern = "jade" | "slate" | "agate" | "travertine";
+export type MineralPattern =
+  | "jade"
+  | "slate"
+  | "agate"
+  | "travertine"
+  | "basalt";
 
 export interface MineralWorkerSpec {
   index: number;
@@ -230,6 +235,37 @@ function sampleMineralSurfaceInto(
       (microGrain - 0.5) * 0.09;
     rough =
       0.22 + dendrite * 0.14 - quartzBand * 0.07 + (microGrain - 0.5) * 0.06;
+  } else if (spec.pattern === "basalt") {
+    // Crystalline fine-grain volcanic alpine basalt + silver-mist quartz fracture veins
+    const grain = fbm3(nx * 3.8 + 1.4, ny * 3.8 - 2.2, nz * 3.8 + 0.9, 4);
+    const crystal = noise3(nx * 28.0 - 1.7, ny * 28.0 + 3.1, nz * 28.0 - 2.5);
+    const fractureA = Math.abs(
+      Math.sin((bandCoord * 2.9 + w1 * 2.4 + (w2 - 0.5) * 1.15) * Math.PI)
+    );
+    const fractureB = Math.abs(
+      Math.sin((bandCoord * 5.4 - w2 * 3.1 + (w1 - 0.5) * 0.9) * Math.PI)
+    );
+    const silverVein =
+      Math.pow(1 - fractureA, 14.0) * 0.85 +
+      Math.pow(1 - fractureB, 18.0) * 0.55;
+    deepMix =
+      smoothstep(0.42, 0.78, grain) * 0.64 +
+      smoothstep(0.62, 0.92, crystal) * 0.18;
+    veinMix = smoothstep(0.35, 0.72, w2) * 0.48;
+    hiMix =
+      clamp(silverVein, 0, 1) * 0.78 +
+      smoothstep(0.68, 0.9, 1 - grain) * 0.24;
+    h =
+      0.5 +
+      (grain - 0.5) * 0.22 +
+      silverVein * 0.16 +
+      (crystal - 0.5) * 0.12 +
+      (microGrain - 0.5) * 0.14;
+    rough =
+      0.32 +
+      deepMix * 0.14 -
+      silverVein * 0.12 +
+      (crystal - 0.5) * 0.08;
   } else {
     // Silky river travertine limestone strata + frosted eucalyptus quartz veins
     const sed =
