@@ -43,12 +43,17 @@ function createSeededRandom(seed: number): () => number {
 
 /* ============================================================================
    B6 UPPER SKY ATMOSPHERE — PRE-BAKED SPRITES & KOZO WASHI FIBER TILE
-   All offscreen textures are generated ONCE on mount (cached across remounts)
-   for locked 120 FPS while visible and 0% GPU/CPU whenever offscreen or hidden.
+   All offscreen textures are lazily baked on approach (cached across remounts)
+   for zero Hero boot cost, locked 60 Hz sky canvas at DPR=1.0 while visible,
+   and 0% GPU/CPU whenever pIn <= 0.0005, offscreen, or hidden.
    ============================================================================ */
 
 type RibbonVariant = "longStepped" | "slenderSpear" | "doubleTier" | "horizonVeil";
 type RibbonPalette = "cool" | "warm";
+type RibbonSpriteKey = `${RibbonVariant}:${RibbonPalette}`;
+
+const ATMOS_MIN_INTERVAL_MS = 15.5;
+const KOZO_TILE_SIZE = 256;
 
 interface RibbonSprite {
   canvas: HTMLCanvasElement;
@@ -107,7 +112,7 @@ interface UpperPollenMote {
 
 interface AtmosphereAssets {
   kozoTileUrl: string | null;
-  ribbonSprites: Record<`${RibbonVariant}:${RibbonPalette}`, RibbonSprite>;
+  ribbonSprites: Partial<Record<RibbonSpriteKey, RibbonSprite>>;
   swallowSprites: readonly [
     HTMLCanvasElement,
     HTMLCanvasElement,
@@ -255,7 +260,7 @@ const SKY_SWALLOWS: readonly SkySwallowSpec[] = [
 ];
 
 function createKozoPaperTileDataUrl(): string | null {
-  const size = 384;
+  const size = KOZO_TILE_SIZE;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -265,11 +270,11 @@ function createKozoPaperTileDataUrl(): string | null {
   const rand = createSeededRandom(0x6b6f7a6f);
   ctx.clearRect(0, 0, size, size);
 
-  // Soft organic handmade paper pulp density mottling (wrapped seamlessly across tile)
-  for (let i = 0; i < 34; i++) {
+  // Soft organic handmade paper pulp density mottling (wrapped seamlessly across 256x256 tile)
+  for (let i = 0; i < 16; i++) {
     const cx = rand() * size;
     const cy = rand() * size;
-    const r = 36 + rand() * 72;
+    const r = 24 + rand() * 48;
     const warmHighlight = rand() > 0.45;
     const color = warmHighlight
       ? `rgba(255, 253, 246, ${(0.18 + rand() * 0.16).toFixed(3)})`
@@ -314,13 +319,13 @@ function createKozoPaperTileDataUrl(): string | null {
 
   // Long silky *kōzo* mulberry fibers (wrapped seamlessly across tile edges)
   ctx.lineCap = "round";
-  for (let i = 0; i < 175; i++) {
+  for (let i = 0; i < 78; i++) {
     const x = rand() * size;
     const y = rand() * size;
-    const len = 11 + rand() * 30;
+    const len = 10 + rand() * 26;
     const baseAngle = rand() > 0.72 ? Math.PI * 0.5 : 0;
     const angle = baseAngle + (rand() - 0.5) * 1.15;
-    const bend = (rand() - 0.5) * 9;
+    const bend = (rand() - 0.5) * 8;
     const mx = x + Math.cos(angle) * len * 0.5 - Math.sin(angle) * bend;
     const my = y + Math.sin(angle) * len * 0.5 + Math.cos(angle) * bend;
     const ex = x + Math.cos(angle) * len;
@@ -339,10 +344,10 @@ function createKozoPaperTileDataUrl(): string | null {
     for (let ox = -size; ox <= size; ox += size) {
       for (let oy = -size; oy <= size; oy += size) {
         if (
-          x + ox < -42 ||
-          x + ox > size + 42 ||
-          y + oy < -42 ||
-          y + oy > size + 42
+          x + ox < -38 ||
+          x + ox > size + 38 ||
+          y + oy < -38 ||
+          y + oy > size + 38
         ) {
           continue;
         }
@@ -355,7 +360,7 @@ function createKozoPaperTileDataUrl(): string | null {
   }
 
   // Sparse tiny organic *chiri* bark flecks
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 8; i++) {
     const x = rand() * size;
     const y = rand() * size;
     const rx = 0.7 + rand() * 1.3;
@@ -379,7 +384,8 @@ function bakeSuyariRibbonSprite(
   palette: RibbonPalette,
 ): RibbonSprite {
   const geom = RIBBON_GEOMETRIES[variant];
-  const scale = 2;
+  // Matched to DPR=1.0 sky canvas (every ribbon draws at <= 0.93x logicalW -> zero upscaling, 4x lighter bake)
+  const scale = 1;
   const pad = 16;
   const canvas = document.createElement("canvas");
   canvas.width = (geom.logicalW + pad * 2) * scale;
@@ -644,18 +650,19 @@ let cachedAssets: AtmosphereAssets | null = null;
 function getAtmosphereAssets(): AtmosphereAssets {
   if (cachedAssets) return cachedAssets;
 
+  // Bake only the distinct variant:palette ribbons actually rendered in SKY_RIBBONS
+  const ribbonSprites: Partial<Record<RibbonSpriteKey, RibbonSprite>> = {};
+  for (let i = 0; i < SKY_RIBBONS.length; i++) {
+    const rib = SKY_RIBBONS[i];
+    const key: RibbonSpriteKey = `${rib.variant}:${rib.palette}`;
+    if (!ribbonSprites[key]) {
+      ribbonSprites[key] = bakeSuyariRibbonSprite(rib.variant, rib.palette);
+    }
+  }
+
   cachedAssets = {
     kozoTileUrl: createKozoPaperTileDataUrl(),
-    ribbonSprites: {
-      "longStepped:cool": bakeSuyariRibbonSprite("longStepped", "cool"),
-      "longStepped:warm": bakeSuyariRibbonSprite("longStepped", "warm"),
-      "slenderSpear:cool": bakeSuyariRibbonSprite("slenderSpear", "cool"),
-      "slenderSpear:warm": bakeSuyariRibbonSprite("slenderSpear", "warm"),
-      "doubleTier:cool": bakeSuyariRibbonSprite("doubleTier", "cool"),
-      "doubleTier:warm": bakeSuyariRibbonSprite("doubleTier", "warm"),
-      "horizonVeil:cool": bakeSuyariRibbonSprite("horizonVeil", "cool"),
-      "horizonVeil:warm": bakeSuyariRibbonSprite("horizonVeil", "warm"),
-    },
+    ribbonSprites,
     swallowSprites: [
       bakeSwallowPose(0),
       bakeSwallowPose(1),
@@ -698,18 +705,19 @@ export default function StudioFeaturedH2() {
     }
 
     const atmosCtx = atmosCanvas.getContext("2d", { alpha: true });
-    const assets = getAtmosphereAssets();
-
-    if (paperTileRef.current && assets.kozoTileUrl) {
-      paperTileRef.current.style.backgroundImage = `url("${assets.kozoTileUrl}")`;
-    }
+    // Deferred atmosphere & kozo tile bake (zero synchronous boot cost at scrollY = 0)
+    let assets: AtmosphereAssets | null = cachedAssets;
+    let kozoTileApplied = false;
+    let disposed = false;
+    let idleBakeKind: "idle" | "timeout" | null = null;
+    let idleBakeId = 0;
 
     const metrics = {
       isDesktop: false,
       vw: 1440,
       vh: 900,
-      dpr: 1,
       sectionTop: 0,
+      sectionHeight: 1,
       maxStickyScroll: 1,
       maxDx: 0,
       cardCenters: [] as number[],
@@ -720,14 +728,17 @@ export default function StudioFeaturedH2() {
     );
     let prefersReducedMotion = reducedMotionQuery.matches;
 
-    // Visibility & pause gates
-    let isNearViewport = true;
+    // Visibility, compositor layer, & pause gates
+    let isNearViewport = false;
     let isInViewport = false;
     let sheetVisible = false;
+    let lastPIn = 0;
     let lastSheetVisible: boolean | null = null;
     let lastSheetTransform = "INIT";
+    let lastSheetWillChange = false;
+    let lastTrackWillChange = false;
 
-    // Scroll + H2 velocity-skew physics state
+    // Scroll + H2 velocity-skew physics state (locked at native 120 Hz)
     let scrollRafId = 0;
     let lastScrollTime = 0;
     let lastHorizScroll = 0;
@@ -738,12 +749,54 @@ export default function StudioFeaturedH2() {
     let skewVelocity = 0;
     let hasInitialized = false;
 
-    // B6 upper-sky atmosphere loop state (paused at 0% GPU/CPU when offscreen or hidden)
+    // B6 upper-sky atmosphere loop state (throttled to 60 Hz at DPR=1.0; 0% when hidden/offscreen/pIn<=0.0005)
     let atmosRafId = 0;
     let lastAtmosMs = 0;
     let atmosElapsedSec = 0;
+    let atmosHasPainted = false;
+
+    const cancelPendingAssetBake = () => {
+      if (!idleBakeKind) return;
+      if (
+        idleBakeKind === "idle" &&
+        typeof window.cancelIdleCallback === "function"
+      ) {
+        window.cancelIdleCallback(idleBakeId);
+      } else {
+        window.clearTimeout(idleBakeId);
+      }
+      idleBakeKind = null;
+      idleBakeId = 0;
+    };
+
+    const syncAtmosCanvasSize = () => {
+      // Cap sky canvas DPR to 1.0: 4x fewer Retina pixels with identical soft mist/swallow quality
+      const targetW = Math.max(1, Math.round(metrics.vw));
+      const targetH = Math.max(1, Math.round(metrics.vh));
+      if (atmosCanvas.width !== targetW || atmosCanvas.height !== targetH) {
+        atmosCanvas.width = targetW;
+        atmosCanvas.height = targetH;
+        atmosHasPainted = false;
+      }
+    };
+
+    const syncSectionBoundsFromRect = (rect: DOMRectReadOnly) => {
+      metrics.sectionTop = rect.top + window.scrollY;
+      metrics.sectionHeight = Math.max(1, rect.height);
+      metrics.maxStickyScroll = Math.max(
+        1,
+        metrics.sectionHeight - metrics.vh,
+      );
+    };
+
+    const setTrackWillChange = (active: boolean) => {
+      if (active === lastTrackWillChange) return;
+      lastTrackWillChange = active;
+      trackEl.style.willChange = active ? "transform" : "";
+    };
 
     const getScrollKinematics = () => {
+      // Zero getBoundingClientRect() on scroll: uses cached sectionTop & maxStickyScroll
       const scrolledPastTop = window.scrollY - metrics.sectionTop;
       const enterSpan = metrics.vh / 1.12;
       const pIn = clamp(scrolledPastTop / enterSpan, 0, 1);
@@ -754,10 +807,13 @@ export default function StudioFeaturedH2() {
     };
 
     const renderAtmosphereFrame = (timeSec: number) => {
-      if (!atmosCtx) return;
+      if (!atmosCtx || !assets) return;
 
-      const { vw, vh, dpr, isDesktop } = metrics;
-      atmosCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const { vw, vh, isDesktop } = metrics;
+      if (atmosCanvas.width !== Math.round(vw) || atmosCanvas.height !== Math.round(vh)) {
+        syncAtmosCanvasSize();
+      }
+      atmosCtx.setTransform(1, 0, 0, 1, 0, 0);
       atmosCtx.clearRect(0, 0, vw, vh);
 
       const viewportScale = clamp(vw / 1440, 0.68, 1.08);
@@ -767,6 +823,7 @@ export default function StudioFeaturedH2() {
       for (let i = 0; i < SKY_RIBBONS.length; i++) {
         const rib = SKY_RIBBONS[i];
         const sprite = assets.ribbonSprites[`${rib.variant}:${rib.palette}`];
+        if (!sprite) continue;
         const drawW = sprite.logicalW * rib.scale * viewportScale;
         const drawH = sprite.logicalH * rib.scale * viewportScale;
         const screenY = rib.yFrac * vh - drawH * 0.5;
@@ -892,7 +949,14 @@ export default function StudioFeaturedH2() {
       }
 
       atmosCtx.globalAlpha = 1;
+      atmosHasPainted = true;
     };
+
+    const isAtmosAllowed = () =>
+      isInViewport &&
+      sheetVisible &&
+      !document.hidden &&
+      (prefersReducedMotion || lastPIn > 0.0005);
 
     const stopAtmosLoop = () => {
       if (atmosRafId) {
@@ -905,27 +969,44 @@ export default function StudioFeaturedH2() {
     const atmosTick = (now: number) => {
       atmosRafId = 0;
       if (
+        disposed ||
         !isInViewport ||
         !sheetVisible ||
+        lastPIn <= 0.0005 ||
         document.hidden ||
-        prefersReducedMotion
+        prefersReducedMotion ||
+        !assets
       ) {
         lastAtmosMs = 0;
         return;
       }
-      const dt = lastAtmosMs
-        ? Math.min(0.05, (now - lastAtmosMs) * 0.001)
-        : 1 / 60;
-      lastAtmosMs = now;
-      atmosElapsedSec += dt;
+
+      // Throttle slow sky mist/swallows/pollen to 60 Hz (minIntervalMs = 15.5ms)
+      if (lastAtmosMs > 0) {
+        const elapsedMs = now - lastAtmosMs;
+        if (elapsedMs < ATMOS_MIN_INTERVAL_MS) {
+          atmosRafId = window.requestAnimationFrame(atmosTick);
+          return;
+        }
+        const dt = Math.min(0.05, elapsedMs * 0.001);
+        lastAtmosMs = now;
+        atmosElapsedSec += dt;
+      } else {
+        lastAtmosMs = now;
+        atmosElapsedSec += 1 / 60;
+      }
 
       renderAtmosphereFrame(atmosElapsedSec);
       atmosRafId = window.requestAnimationFrame(atmosTick);
     };
 
     const syncAtmosLoop = () => {
-      if (!isInViewport || !sheetVisible || document.hidden) {
+      if (disposed || !isAtmosAllowed()) {
         stopAtmosLoop();
+        return;
+      }
+      if (!assets) {
+        ensureAtmosphereAssets();
         return;
       }
       if (prefersReducedMotion) {
@@ -934,19 +1015,78 @@ export default function StudioFeaturedH2() {
         return;
       }
       if (!atmosRafId) {
+        if (!atmosHasPainted) {
+          renderAtmosphereFrame(atmosElapsedSec);
+        }
         lastAtmosMs = 0;
-        renderAtmosphereFrame(atmosElapsedSec);
         atmosRafId = window.requestAnimationFrame(atmosTick);
       }
     };
 
-    const setSheetState = (visible: boolean, transform: string) => {
+    const ensureAtmosphereAssets = () => {
+      if (disposed) return;
+      cancelPendingAssetBake();
+
+      if (!assets) {
+        assets = getAtmosphereAssets();
+      }
+      if (!kozoTileApplied && paperTileRef.current && assets.kozoTileUrl) {
+        paperTileRef.current.style.backgroundImage = `url("${assets.kozoTileUrl}")`;
+        kozoTileApplied = true;
+      }
+
+      syncAtmosCanvasSize();
+
+      // Paint initial sky frame once on approach so the sheet never flashes empty on first tilt
+      if (!atmosHasPainted) {
+        renderAtmosphereFrame(atmosElapsedSec);
+      }
+      syncAtmosLoop();
+    };
+
+    const scheduleAssetBake = () => {
+      if (disposed || (assets && kozoTileApplied && atmosHasPainted) || idleBakeKind) {
+        return;
+      }
+      if (typeof window.requestIdleCallback === "function") {
+        idleBakeKind = "idle";
+        idleBakeId = window.requestIdleCallback(
+          () => {
+            idleBakeKind = null;
+            idleBakeId = 0;
+            ensureAtmosphereAssets();
+          },
+          { timeout: 250 },
+        );
+      } else {
+        idleBakeKind = "timeout";
+        idleBakeId = window.setTimeout(() => {
+          idleBakeKind = null;
+          idleBakeId = 0;
+          ensureAtmosphereAssets();
+        }, 16);
+      }
+    };
+
+    const setSheetState = (
+      visible: boolean,
+      transform: string,
+      activeTilt: boolean,
+    ) => {
+      if (activeTilt !== lastSheetWillChange) {
+        lastSheetWillChange = activeTilt;
+        sheetEl.style.willChange = activeTilt ? "transform" : "";
+      }
       if (visible !== lastSheetVisible) {
         lastSheetVisible = visible;
         sheetVisible = visible;
         sheetEl.style.visibility = visible ? "visible" : "hidden";
         sheetEl.style.pointerEvents = visible ? "auto" : "none";
-        syncAtmosLoop();
+        if (visible && (!assets || !kozoTileApplied || !atmosHasPainted)) {
+          ensureAtmosphereAssets();
+        } else {
+          syncAtmosLoop();
+        }
       }
       if (transform !== lastSheetTransform) {
         lastSheetTransform = transform;
@@ -955,6 +1095,7 @@ export default function StudioFeaturedH2() {
     };
 
     const clearDynamicStyles = () => {
+      setTrackWillChange(false);
       trackEl.style.transform = "";
       for (let i = 0; i < featuredWorks.length; i++) {
         const plateEl = plateRefs.current[i];
@@ -1040,16 +1181,20 @@ export default function StudioFeaturedH2() {
     };
 
     const applySheetTilt = (scrolledPastTop: number, pIn: number) => {
+      const prevWasActive = lastPIn > 0.0005;
+      lastPIn = pIn;
+
       if (prefersReducedMotion) {
-        setSheetState(scrolledPastTop >= -2, "");
+        setSheetState(scrolledPastTop >= -2, "", false);
         return;
       }
 
       // 1:1 thelinestudio.com linear corner tilt: (15% X, 110% Y, +15deg) -> (0, 0, 0deg) over vh / 1.12
+      // Keep will-change: transform ONLY during active tilt (0 < pIn < 1), cleared when hidden or flat
       if (pIn <= 0.0005) {
-        setSheetState(false, "translate3d(15%, 110%, 0) rotate(15deg)");
+        setSheetState(false, "translate3d(15%, 110%, 0) rotate(15deg)", false);
       } else if (pIn >= 0.9995) {
-        setSheetState(true, "");
+        setSheetState(true, "", false);
       } else {
         const rem = 1 - pIn;
         const tx = 15 * rem;
@@ -1058,7 +1203,12 @@ export default function StudioFeaturedH2() {
         setSheetState(
           true,
           `translate3d(${tx.toFixed(3)}%, ${ty.toFixed(3)}%, 0) rotate(${deg.toFixed(3)}deg)`,
+          true,
         );
+      }
+
+      if (prevWasActive !== (pIn > 0.0005)) {
+        syncAtmosLoop();
       }
     };
 
@@ -1091,6 +1241,7 @@ export default function StudioFeaturedH2() {
       targetX = pHoriz * metrics.maxDx;
 
       if (prefersReducedMotion) {
+        setTrackWillChange(false);
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
@@ -1101,6 +1252,7 @@ export default function StudioFeaturedH2() {
 
       // While sheet is hidden above the section, snap cleanly to rest at 0% CPU
       if (pIn <= 0.0005) {
+        setTrackWillChange(false);
         currentX = 0;
         targetX = 0;
         filteredVel = 0;
@@ -1146,6 +1298,7 @@ export default function StudioFeaturedH2() {
         Math.abs(skewVelocity) < 0.02;
 
       if (settled) {
+        setTrackWillChange(false);
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
@@ -1154,6 +1307,7 @@ export default function StudioFeaturedH2() {
         return;
       }
 
+      setTrackWillChange(true);
       applyHorizontalFrame(currentX, skewDeg);
       scrollRafId = window.requestAnimationFrame(scrollTick);
     };
@@ -1166,30 +1320,7 @@ export default function StudioFeaturedH2() {
       }
     };
 
-    const measure = () => {
-      metrics.isDesktop = window.innerWidth >= 768;
-      metrics.vw = Math.max(1, window.innerWidth);
-      metrics.vh = Math.max(1, window.innerHeight);
-      metrics.dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-      const targetW = Math.round(metrics.vw * metrics.dpr);
-      const targetH = Math.round(metrics.vh * metrics.dpr);
-      if (atmosCanvas.width !== targetW || atmosCanvas.height !== targetH) {
-        atmosCanvas.width = targetW;
-        atmosCanvas.height = targetH;
-      }
-
-      const sectionRect = sectionEl.getBoundingClientRect();
-      metrics.sectionTop = sectionRect.top + window.scrollY;
-      metrics.maxStickyScroll = Math.max(
-        1,
-        sectionEl.offsetHeight - metrics.vh,
-      );
-      metrics.maxDx = Math.max(0, trackEl.scrollWidth - viewportEl.clientWidth);
-      metrics.cardCenters = cardRefs.current.map((card) =>
-        card ? card.offsetLeft + card.offsetWidth * 0.5 : 0,
-      );
-
+    const syncScrollStateFromCachedMetrics = () => {
       const { scrolledPastTop, pIn, horizSpan, horizScroll } =
         getScrollKinematics();
       applySheetTilt(scrolledPastTop, pIn);
@@ -1199,6 +1330,7 @@ export default function StudioFeaturedH2() {
 
       if (!hasInitialized || prefersReducedMotion || !metrics.isDesktop) {
         hasInitialized = true;
+        setTrackWillChange(false);
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
@@ -1209,10 +1341,36 @@ export default function StudioFeaturedH2() {
         applyHorizontalFrame(currentX, skewDeg);
         if (Math.abs(targetX - currentX) >= 0.08 || Math.abs(skewDeg) >= 0.008) {
           wakeScrollLoop();
+        } else {
+          setTrackWillChange(false);
         }
       }
+    };
 
-      if (sheetVisible || prefersReducedMotion) {
+    const measure = () => {
+      metrics.isDesktop = window.innerWidth >= 768;
+      metrics.vw = Math.max(1, window.innerWidth);
+      metrics.vh = Math.max(1, window.innerHeight);
+
+      if (assets) {
+        syncAtmosCanvasSize();
+      }
+
+      syncSectionBoundsFromRect(sectionEl.getBoundingClientRect());
+      metrics.maxDx = Math.max(0, trackEl.scrollWidth - viewportEl.clientWidth);
+      metrics.cardCenters = cardRefs.current.map((card) =>
+        card ? card.offsetLeft + card.offsetWidth * 0.5 : 0,
+      );
+
+      // Initialize proximity gate accurately on mount/resize without waiting for first IO callback
+      const scrollY = window.scrollY;
+      isNearViewport =
+        scrollY + metrics.vh + 280 >= metrics.sectionTop &&
+        scrollY - 280 <= metrics.sectionTop + metrics.sectionHeight;
+
+      syncScrollStateFromCachedMetrics();
+
+      if (assets && isAtmosAllowed()) {
         renderAtmosphereFrame(atmosElapsedSec);
       }
     };
@@ -1232,20 +1390,38 @@ export default function StudioFeaturedH2() {
     };
 
     measure();
-    // Paint one crisp initial sky frame so the sheet never flashes empty on first tilt
-    renderAtmosphereFrame(0);
 
     const ro = new ResizeObserver(measure);
     ro.observe(sectionEl);
     ro.observe(trackEl);
 
+    // Defer kozo paper & sky sprite baking until user approaches within 1000px of Projects
+    const preloadObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (!entry) return;
+        syncSectionBoundsFromRect(entry.boundingClientRect);
+        if (entry.isIntersecting) {
+          scheduleAssetBake();
+        }
+      },
+      { rootMargin: "1000px 0px" },
+    );
+    preloadObserver.observe(sectionEl);
+
     const nearObserver = new IntersectionObserver(
       (entries) => {
-        const intersecting = Boolean(entries[0]?.isIntersecting);
+        const entry = entries[0];
+        if (!entry) return;
+        syncSectionBoundsFromRect(entry.boundingClientRect);
+        const intersecting = Boolean(entry.isIntersecting);
         const wasNear = isNearViewport;
         isNearViewport = intersecting;
         if (intersecting) {
-          measure();
+          if (!assets || !kozoTileApplied || !atmosHasPainted) {
+            ensureAtmosphereAssets();
+          }
+          syncScrollStateFromCachedMetrics();
         } else if (wasNear) {
           if (scrollRafId) {
             window.cancelAnimationFrame(scrollRafId);
@@ -1261,6 +1437,7 @@ export default function StudioFeaturedH2() {
           filteredVel = 0;
           skewDeg = 0;
           skewVelocity = 0;
+          setTrackWillChange(false);
           applyHorizontalFrame(currentX, 0);
         }
       },
@@ -1270,7 +1447,10 @@ export default function StudioFeaturedH2() {
 
     const viewObserver = new IntersectionObserver(
       (entries) => {
-        isInViewport = Boolean(entries[0]?.isIntersecting);
+        const entry = entries[0];
+        if (!entry) return;
+        syncSectionBoundsFromRect(entry.boundingClientRect);
+        isInViewport = Boolean(entry.isIntersecting);
         syncAtmosLoop();
       },
       { threshold: 0 },
@@ -1283,9 +1463,12 @@ export default function StudioFeaturedH2() {
     reducedMotionQuery.addEventListener("change", onReducedMotionChange);
 
     return () => {
+      disposed = true;
+      cancelPendingAssetBake();
       if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
       stopAtmosLoop();
       ro.disconnect();
+      preloadObserver.disconnect();
       nearObserver.disconnect();
       viewObserver.disconnect();
       window.removeEventListener("scroll", wakeScrollLoop);
@@ -1308,7 +1491,7 @@ export default function StudioFeaturedH2() {
         {/* 1:1 thelinestudio.com +15deg slanted Dawn Sky -> Kozo Washi paper sheet rising OVER the pinned Koi Pond */}
         <div
           ref={sheetRef}
-          className="relative flex h-full w-full origin-top-left flex-col justify-center will-change-transform"
+          className="relative flex h-full w-full origin-top-left flex-col justify-center"
           style={{
             transform: "translate3d(15%, 110%, 0) rotate(15deg)",
             visibility: "hidden",
@@ -1328,13 +1511,13 @@ export default function StudioFeaturedH2() {
               backgroundPosition: "0 0, 0 0",
             }}
           >
-            {/* Subtle pre-baked seamless handmade *kōzo* mulberry paper fiber texture (0ms/frame) */}
+            {/* Subtle lazily pre-baked seamless 256x256 handmade *kōzo* mulberry paper fiber texture (0ms/frame) */}
             <div
               ref={paperTileRef}
               className="absolute inset-0 opacity-[0.82]"
               style={{
                 backgroundRepeat: "repeat",
-                backgroundSize: "384px 384px",
+                backgroundSize: `${KOZO_TILE_SIZE}px ${KOZO_TILE_SIZE}px`,
               }}
             />
           </div>
@@ -1362,7 +1545,7 @@ export default function StudioFeaturedH2() {
             <div className="relative z-10 w-full overflow-x-auto snap-x snap-mandatory [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible md:pt-[52px] md:snap-none">
               <div
                 ref={trackRef}
-                className="relative flex w-max items-center gap-[7vw] px-[clamp(1.5rem,6.5vw,6.5rem)] will-change-transform"
+                className="relative flex w-max items-center gap-[7vw] px-[clamp(1.5rem,6.5vw,6.5rem)]"
               >
                 {featuredWorks.map((project, index) => {
                   const isElevated = index % 2 === 0;
@@ -1386,13 +1569,13 @@ export default function StudioFeaturedH2() {
                         ref={(el) => {
                           plateRefs.current[index] = el;
                         }}
-                        className="relative aspect-[16/10] w-full overflow-hidden rounded-[3px] bg-[#EFECE3] ring-1 ring-[#13202E]/[0.10] shadow-[0_22px_50px_-26px_rgba(16,28,42,0.18),0_4px_14px_-4px_rgba(16,28,42,0.07)] transition-shadow duration-500 ease-out will-change-transform group-hover:ring-[#13202E]/[0.20] group-hover:shadow-[0_32px_68px_-24px_rgba(16,28,42,0.24),0_8px_22px_-6px_rgba(16,28,42,0.10)]"
+                        className="relative aspect-[16/10] w-full overflow-hidden rounded-[3px] bg-[#EFECE3] ring-1 ring-[#13202E]/[0.10] shadow-[0_22px_50px_-26px_rgba(16,28,42,0.18),0_4px_14px_-4px_rgba(16,28,42,0.07)] transition-shadow duration-500 ease-out group-hover:ring-[#13202E]/[0.20] group-hover:shadow-[0_32px_68px_-24px_rgba(16,28,42,0.24),0_8px_22px_-6px_rgba(16,28,42,0.10)]"
                       >
                         <div
                           ref={(el) => {
                             imgLayerRefs.current[index] = el;
                           }}
-                          className="relative h-full w-full will-change-transform"
+                          className="relative h-full w-full"
                         >
                           {project.image && (
                             <Image
@@ -1400,7 +1583,8 @@ export default function StudioFeaturedH2() {
                               alt={project.name}
                               fill
                               quality={90}
-                              loading="eager"
+                              priority={false}
+                              loading="lazy"
                               sizes="(max-width: 767px) 84vw, 880px"
                               draggable={false}
                               className="object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
@@ -1418,7 +1602,7 @@ export default function StudioFeaturedH2() {
                         ref={(el) => {
                           captionRefs.current[index] = el;
                         }}
-                        className="mt-[18px] will-change-transform"
+                        className="mt-[18px]"
                       >
                         <div className="flex items-baseline gap-2.5">
                           <h3
@@ -1438,7 +1622,7 @@ export default function StudioFeaturedH2() {
                           ref={(el) => {
                             whisperRefs.current[index] = el;
                           }}
-                          className="mt-1.5 truncate text-[13.5px] leading-snug tracking-[0.005em] text-[#4B5560] will-change-[transform,opacity]"
+                          className="mt-1.5 truncate text-[13.5px] leading-snug tracking-[0.005em] text-[#4B5560]"
                           style={{ fontFamily: FONT_SANS }}
                         >
                           {project.line}

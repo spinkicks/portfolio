@@ -545,8 +545,8 @@ export default function StudioExperienceP3() {
       aria-label="Experience"
       className="relative z-10 w-full bg-transparent text-[#111215]"
     >
-      <div className="mx-auto w-full max-w-[1280px] px-6 py-24 sm:px-10 md:px-14 md:py-32">
-        <div className="grid grid-cols-1 items-center gap-16 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-16 xl:gap-20">
+      <div className="mx-auto w-full max-w-[1280px] px-6 pt-6 pb-6 sm:px-10 md:px-14 md:pt-8 md:pb-10">
+        <div className="grid grid-cols-1 items-center gap-10 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:gap-16 xl:gap-20">
           {/* Left (~40%): Upright Harvey heading + ultra-compact company index */}
           <div className="min-w-0">
             <h2
@@ -563,7 +563,7 @@ export default function StudioExperienceP3() {
             <ul
               role="list"
               aria-label="Companies"
-              className="mt-10 border-b border-black/10"
+              className="mt-7 border-b border-black/10 md:mt-8"
             >
               {protoExperiences.map((exp, idx) => {
                 const isActive = idx === activeIndex;
@@ -629,7 +629,7 @@ export default function StudioExperienceP3() {
           </div>
 
           {/* Right (~60%): Tactile 3D Perspective-Fanned Career Dossier Deck */}
-          <div className="flex min-w-0 items-center justify-center pt-16 pr-6 sm:pt-20 sm:pr-14 lg:justify-end lg:pt-[76px] lg:pr-[68px]">
+          <div className="flex min-w-0 items-center justify-center pt-10 pr-6 sm:pt-16 sm:pr-14 lg:justify-end lg:pt-[76px] lg:pr-[68px]">
             <div
               className="relative h-[350px] w-full max-w-[516px] [--fan-scale:0.42] sm:h-[368px] sm:[--fan-scale:0.76] lg:[--fan-scale:1]"
               style={{ perspective: "1200px" }}

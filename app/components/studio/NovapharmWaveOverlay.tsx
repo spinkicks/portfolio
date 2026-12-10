@@ -2,8 +2,8 @@
 
 import React, { useEffect, useRef } from "react";
 
-/** Number of horizontal wave segments (129 vertices along the crest curve for facet-free clip-path). */
-export const NOVAPHARM_WAVE_SAMPLES = 128;
+/** Number of horizontal wave segments (49 vertices along the crest curve for smooth, compact clip-path). */
+export const NOVAPHARM_WAVE_SAMPLES = 48;
 
 /** Scroll distance (as a fraction of viewport height) over which the wave sweeps bottom -> top. */
 export const NOVAPHARM_WAVE_SPAN_VH = 0.96;
@@ -308,12 +308,12 @@ type NovapharmWaveOverlayProps = {
 /**
  * 1:1 Novapharm rising liquid wave transition overlay (single-draw-call WebGL2).
  *
- * Synchronizes BOTH the 128-segment CSS `clip-path: polygon(...)` on `clipTargetRef`
+ * Synchronizes BOTH the 48-segment CSS `clip-path: polygon(...)` on `clipTargetRef`
  * and the continuous WebGL2 optical liquid meniscus / subsurface caustic shader inside
  * the exact same RAF tick so there is zero frame drift and zero stair-step banding.
  *
- * Zero GPU overhead outside the active transition (`p <= 0` or `p >= 0.999`):
- * RAF stops completely and the overlay canvas hides.
+ * Zero GPU/RAF overhead outside the active transition (`scrollY <= 0` or `scrollY >= waveSpan`):
+ * scroll listener returns immediately without waking RAF, and the overlay canvas hides.
  */
 export default function NovapharmWaveOverlay({
   clipTargetRef,
@@ -324,16 +324,8 @@ export default function NovapharmWaveOverlay({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const gl = canvas.getContext("webgl2", {
-      alpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      premultipliedAlpha: true,
-      preserveDrawingBuffer: false,
-      powerPreference: "high-performance",
-    });
-
+    let gl: WebGL2RenderingContext | null = null;
+    let glInitialized = false;
     let program: WebGLProgram | null = null;
     let vao: WebGLVertexArrayObject | null = null;
     let uResPxLoc: WebGLUniformLocation | null = null;
@@ -341,8 +333,46 @@ export default function NovapharmWaveOverlay({
     let uTimeLoc: WebGLUniformLocation | null = null;
     let uProgressLoc: WebGLUniformLocation | null = null;
 
+    const reducedMotionQuery = window.matchMedia(
+      "(prefers-reduced-motion: reduce)"
+    );
+    let prefersReducedMotion = reducedMotionQuery.matches;
+    let contextLost = false;
+
+    let vw = Math.max(1, window.innerWidth);
+    let vh = Math.max(1, window.innerHeight);
+    let pw = vw;
+    let ph = vh;
+
+    let idleCallbackId: number | null = null;
+    let idleFallbackTimer: number | null = null;
+
+    const cancelDeferredGLInit = () => {
+      if (
+        idleCallbackId !== null &&
+        typeof window.cancelIdleCallback === "function"
+      ) {
+        window.cancelIdleCallback(idleCallbackId);
+        idleCallbackId = null;
+      }
+      if (idleFallbackTimer !== null) {
+        window.clearTimeout(idleFallbackTimer);
+        idleFallbackTimer = null;
+      }
+    };
+
+    const syncCanvasBackingSize = () => {
+      if (canvas.width !== pw || canvas.height !== ph) {
+        canvas.width = pw;
+        canvas.height = ph;
+      }
+      if (gl && !contextLost) {
+        gl.viewport(0, 0, pw, ph);
+      }
+    };
+
     const initGLResources = () => {
-      if (!gl) return;
+      if (!gl || contextLost) return;
       program = createWaveProgram(gl);
       vao = program ? gl.createVertexArray() : null;
       uResPxLoc = program ? gl.getUniformLocation(program, "u_resPx") : null;
@@ -357,20 +387,27 @@ export default function NovapharmWaveOverlay({
         gl.bindVertexArray(vao);
       }
     };
-    initGLResources();
 
-    const reducedMotionQuery = window.matchMedia(
-      "(prefers-reduced-motion: reduce)"
-    );
-    let prefersReducedMotion = reducedMotionQuery.matches;
-    let contextLost = false;
+    const ensureGLInitialized = () => {
+      if (glInitialized || contextLost) return;
+      glInitialized = true;
+      cancelDeferredGLInit();
+      syncCanvasBackingSize();
+      gl = canvas.getContext("webgl2", {
+        alpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        premultipliedAlpha: true,
+        preserveDrawingBuffer: false,
+        powerPreference: "high-performance",
+      });
+      if (!gl) return;
+      initGLResources();
+      gl.viewport(0, 0, pw, ph);
+    };
 
-    let vw = Math.max(1, window.innerWidth);
-    let vh = Math.max(1, window.innerHeight);
-    let pw = 1;
-    let ph = 1;
-
-    // Pre-computed horizontal percentage prefixes for zero-overhead 128-segment polygon generation
+    // Pre-computed horizontal percentage prefixes for zero-overhead 48-segment polygon generation
     const uCoords = new Float32Array(NOVAPHARM_WAVE_SAMPLES + 1);
     const uPrefixes: string[] = new Array(NOVAPHARM_WAVE_SAMPLES + 1);
     for (let i = 0; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
@@ -385,15 +422,11 @@ export default function NovapharmWaveOverlay({
     const resizeCanvas = () => {
       vw = Math.max(1, window.innerWidth);
       vh = Math.max(1, window.innerHeight);
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      pw = Math.max(1, Math.round(vw * dpr));
-      ph = Math.max(1, Math.round(vh * dpr));
-      if (canvas.width !== pw || canvas.height !== ph) {
-        canvas.width = pw;
-        canvas.height = ph;
-      }
-      if (gl && !contextLost) {
-        gl.viewport(0, 0, pw, ph);
+      // Cap DPR strictly to 1.0: translucent refractive meniscus is visually identical at 1x CSS px
+      pw = vw;
+      ph = vh;
+      if (glInitialized) {
+        syncCanvasBackingSize();
       }
     };
     resizeCanvas();
@@ -425,6 +458,7 @@ export default function NovapharmWaveOverlay({
         target.style.pointerEvents = "none";
         target.style.clipPath = "polygon(0% 100%, 100% 100%, 100% 100%, 0% 100%)";
       }
+      canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
       clearWebGL();
     };
@@ -436,6 +470,7 @@ export default function NovapharmWaveOverlay({
         target.style.pointerEvents = "auto";
         target.style.clipPath = "";
       }
+      canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
       clearWebGL();
     };
@@ -450,9 +485,10 @@ export default function NovapharmWaveOverlay({
     const renderFrame = (nowMs: number) => {
       rafId = 0;
       const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
-      const progress = Math.max(0, Math.min(1, window.scrollY / waveSpan));
+      const sy = window.scrollY;
+      const progress = Math.max(0, Math.min(1, sy / waveSpan));
 
-      if (progress <= 0.0005) {
+      if (sy <= 0 || progress <= 0.0005) {
         if (lastState !== "below") {
           lastState = "below";
           applyBelowState();
@@ -460,7 +496,7 @@ export default function NovapharmWaveOverlay({
         return;
       }
 
-      if (progress >= 0.999) {
+      if (sy >= waveSpan || progress >= 0.999) {
         if (lastState !== "above") {
           lastState = "above";
           applyAboveState();
@@ -468,7 +504,13 @@ export default function NovapharmWaveOverlay({
         return;
       }
 
-      // Active wave transition: update 128-segment clip-path & WebGL2 meniscus in the exact same tick
+      if (document.hidden) {
+        return;
+      }
+
+      ensureGLInitialized();
+
+      // Active wave transition: update 48-segment clip-path & WebGL2 meniscus in the exact same tick
       const target = clipTargetRef.current;
       if (lastState !== "active") {
         lastState = "active";
@@ -476,6 +518,7 @@ export default function NovapharmWaveOverlay({
           target.style.visibility = "visible";
         }
         canvas.style.visibility = "visible";
+        canvas.style.opacity = "1";
       }
       if (target) {
         target.style.pointerEvents = progress > 0.12 ? "auto" : "none";
@@ -502,51 +545,112 @@ export default function NovapharmWaveOverlay({
     };
 
     const ensureRunning = () => {
-      if (!rafId) {
+      if (!rafId && !document.hidden) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
 
     const onScroll = () => {
+      const sy = window.scrollY;
+      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+
+      // Never wake RAF when already settled at top (Hero) or past wave (Zones C–G)
+      if (sy <= 0 && lastState === "below") return;
+      if (sy >= waveSpan && lastState === "above") return;
+
+      const progress = sy / waveSpan;
+      if (progress <= 0.0005 && lastState === "below") return;
+      if (progress >= 0.999 && lastState === "above") return;
+
+      if (!glInitialized && sy > 0 && sy < waveSpan) {
+        ensureGLInitialized();
+      }
       ensureRunning();
     };
 
     const onResize = () => {
       resizeCanvas();
+      const sy = window.scrollY;
+      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+      if (sy <= 0 && lastState === "below") return;
+      if (sy >= waveSpan && lastState === "above") return;
       lastState = "init";
       ensureRunning();
     };
 
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else if (lastState === "active") {
+        ensureRunning();
+      }
+    };
+
     const onReducedMotionChange = (e: MediaQueryListEvent) => {
       prefersReducedMotion = e.matches;
-      ensureRunning();
+      if (lastState === "active") {
+        ensureRunning();
+      }
     };
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
       contextLost = true;
+      stopLoop();
     };
 
     const onContextRestored = () => {
       contextLost = false;
-      initGLResources();
-      resizeCanvas();
-      lastState = "init";
-      ensureRunning();
+      if (glInitialized && gl) {
+        initGLResources();
+        syncCanvasBackingSize();
+      } else {
+        glInitialized = false;
+      }
+      const sy = window.scrollY;
+      const waveSpan = Math.max(1, vh * NOVAPHARM_WAVE_SPAN_VH);
+      if (sy > 0 && sy < waveSpan) {
+        lastState = "init";
+        ensureRunning();
+      }
     };
 
+    // Apply initial clip/visibility state immediately without forcing WebGL2 boot compile
     renderFrame(performance.now());
+
+    // Defer WebGL2 context + shader compile past Hero boot via requestIdleCallback
+    // (or immediately on first scroll > 0) to eliminate the ~52ms boot LoAF.
+    if (!glInitialized) {
+      idleFallbackTimer = window.setTimeout(() => {
+        idleFallbackTimer = null;
+        if (glInitialized) return;
+        if (typeof window.requestIdleCallback === "function") {
+          idleCallbackId = window.requestIdleCallback(
+            () => {
+              idleCallbackId = null;
+              ensureGLInitialized();
+            },
+            { timeout: 1500 }
+          );
+        } else {
+          ensureGLInitialized();
+        }
+      }, 2600);
+    }
 
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
     reducedMotionQuery.addEventListener("change", onReducedMotionChange);
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     return () => {
+      cancelDeferredGLInit();
       stopLoop();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
@@ -563,7 +667,7 @@ export default function NovapharmWaveOverlay({
       ref={canvasRef}
       aria-hidden="true"
       className="pointer-events-none absolute inset-0 z-30 h-full w-full select-none"
-      style={{ visibility: "hidden" }}
+      style={{ visibility: "hidden", opacity: 0 }}
     />
   );
 }

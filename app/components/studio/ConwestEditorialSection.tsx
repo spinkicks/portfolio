@@ -74,14 +74,47 @@ export default function ConwestEditorialSection({
     let prefersReducedMotion = reducedMotionQuery.matches;
     let isNearViewport = false;
     let rafId: number | null = null;
-    let lastScrollY = Number.NaN;
+    let forceNextFrame = false;
+    let lastG = Number.NaN;
+
+    const updateMetricsFromRect = (rect: DOMRectReadOnly): boolean => {
+      const nextTop = rect.top + window.scrollY;
+      const nextH = Math.max(rect.height, 1);
+      const nextVh = Math.max(window.innerHeight, 1);
+      const changed =
+        Math.abs(nextTop - metrics.sectionTop) > 0.5 ||
+        Math.abs(nextH - metrics.sectionH) > 0.5 ||
+        nextVh !== metrics.vh;
+      metrics.sectionTop = nextTop;
+      metrics.sectionH = nextH;
+      metrics.vh = nextVh;
+      return changed;
+    };
 
     const measureMetrics = () => {
       const rect = sectionEl.getBoundingClientRect();
-      metrics.sectionTop = rect.top + window.scrollY;
-      metrics.sectionH = Math.max(rect.height, 1);
-      metrics.vh = Math.max(window.innerHeight, 1);
-      lastScrollY = Number.NaN;
+      updateMetricsFromRect(rect);
+      lastG = Number.NaN;
+      return rect;
+    };
+
+    const computeProgress = (scrollY: number): number => {
+      const { sectionTop, sectionH, vh } = metrics;
+      const scrolledPastTop = scrollY - sectionTop;
+
+      // Start smoothly right as the section enters the viewport (zero blank white top wait)
+      const entryLead = vh * 0.45;
+      const tailHoldPx = vh * (tailHoldVh / 100);
+      const maxStickyScroll = Math.max(sectionH - vh - tailHoldPx, 1);
+      const contentEnd = Math.max(
+        1,
+        maxStickyScroll - Math.min(vh * 0.25, maxStickyScroll * 0.1)
+      );
+      return clamp(
+        (scrolledPastTop + entryLead) / (contentEnd + entryLead),
+        0,
+        1
+      );
     };
 
     const applyReducedMotionState = () => {
@@ -112,29 +145,15 @@ export default function ConwestEditorialSection({
 
       if (prefersReducedMotion) {
         applyReducedMotionState();
+        lastG = 1;
         return;
       }
 
-      const scrollY = window.scrollY;
-      if (!force && scrollY === lastScrollY) return;
-      lastScrollY = scrollY;
+      const G = computeProgress(window.scrollY);
+      if (!force && G === lastG) return;
+      lastG = G;
 
-      const { sectionTop, sectionH, vh } = metrics;
-      const scrolledPastTop = scrollY - sectionTop;
-
-      // Start smoothly right as the section enters the viewport (zero blank white top wait)
-      const entryLead = vh * 0.45;
-      const tailHoldPx = vh * (tailHoldVh / 100);
-      const maxStickyScroll = Math.max(sectionH - vh - tailHoldPx, 1);
-      const contentEnd = Math.max(
-        1,
-        maxStickyScroll - Math.min(vh * 0.25, maxStickyScroll * 0.1)
-      );
-      const G = clamp(
-        (scrolledPastTop + entryLead) / (contentEnd + entryLead),
-        0,
-        1
-      );
+      const { vh } = metrics;
 
       // Background editorial headline: 6 staggered words + unified fade-out
       const z = 0.045;
@@ -179,19 +198,31 @@ export default function ConwestEditorialSection({
     };
 
     const scheduleRender = (force = false) => {
-      if (force) lastScrollY = Number.NaN;
+      if (force) {
+        forceNextFrame = true;
+        lastG = Number.NaN;
+      }
       if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => renderFrame(force));
+      rafId = window.requestAnimationFrame(() => {
+        const shouldForce = forceNextFrame;
+        forceNextFrame = false;
+        renderFrame(shouldForce);
+      });
     };
 
     const onScroll = () => {
       if (!isNearViewport || prefersReducedMotion) return;
+      // Early-return with 0 RAFs & 0 DOM writes when settled at G===0 or G===1 (Zone G footer)
+      const nextG = computeProgress(window.scrollY);
+      if (nextG === lastG) return;
       scheduleRender(false);
     };
 
     const onResize = () => {
       measureMetrics();
-      scheduleRender(true);
+      if (isNearViewport || prefersReducedMotion) {
+        scheduleRender(true);
+      }
     };
 
     const onReducedMotionChange = (event: MediaQueryListEvent) => {
@@ -208,6 +239,7 @@ export default function ConwestEditorialSection({
     });
     resizeObserver.observe(sectionEl);
     resizeObserver.observe(rowEl);
+    resizeObserver.observe(document.body);
 
     const intersectionObserver = new IntersectionObserver(
       (entries) => {
@@ -215,19 +247,27 @@ export default function ConwestEditorialSection({
         if (!entry) return;
         const wasNear = isNearViewport;
         isNearViewport = entry.isIntersecting;
+        const changed = updateMetricsFromRect(entry.boundingClientRect);
         if (isNearViewport) {
-          measureMetrics();
-          scheduleRender(true);
+          const nextG = computeProgress(window.scrollY);
+          if (changed || nextG !== lastG) {
+            scheduleRender(true);
+          }
         } else if (wasNear) {
-          // Commit the final clamped boundary frame when leaving viewport
-          scheduleRender(true);
+          // Commit the final clamped boundary frame only if progress has not already settled
+          const nextG = computeProgress(window.scrollY);
+          if (changed || nextG !== lastG) {
+            scheduleRender(true);
+          }
         }
       },
       { rootMargin: "200px 0px" }
     );
     intersectionObserver.observe(sectionEl);
 
-    measureMetrics();
+    const initialRect = measureMetrics();
+    isNearViewport =
+      initialRect.top <= metrics.vh + 200 && initialRect.bottom >= -200;
     renderFrame(true);
 
     window.addEventListener("scroll", onScroll, { passive: true });

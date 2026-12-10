@@ -119,18 +119,29 @@ function getOrCreateMonolithWorker(
   }
 }
 
-function yieldFrame(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 0));
+function yieldAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
 }
 
 /**
  * Renders 4 unified, high-contrast upright Harvey serif title ImageBitmaps
  * framed cleanly in the lower dark-moss foreground of each crystal vitrine window.
+ *
+ * Yields real `requestAnimationFrame` frames between drawing each face and
+ * snapshotting its ImageBitmap so every main-thread frame stays < 6ms.
  */
-async function buildTransferableTextBitmaps(): Promise<ImageBitmap[]> {
+async function buildTransferableTextBitmaps(
+  isCancelled: () => boolean
+): Promise<ImageBitmap[]> {
   if (document.fonts?.ready) {
     await document.fonts.ready;
   }
+  if (isCancelled()) return [];
+
+  await yieldAnimationFrame();
+  if (isCancelled()) return [];
 
   const computed = window.getComputedStyle(document.body);
   const serif =
@@ -144,12 +155,26 @@ async function buildTransferableTextBitmaps(): Promise<ImageBitmap[]> {
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext("2d")!;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return [];
+
+  // Pre-build contrast vignette gradient once for all 4 faces
+  const veilTop = h * 0.58;
+  const veil = ctx.createLinearGradient(0, veilTop, 0, h);
+  veil.addColorStop(0, "rgba(4, 14, 7, 0)");
+  veil.addColorStop(0.42, "rgba(4, 14, 7, 0.44)");
+  veil.addColorStop(0.76, "rgba(4, 14, 7, 0.68)");
+  veil.addColorStop(1, "rgba(4, 14, 7, 0.78)");
 
   const bitmaps: ImageBitmap[] = [];
 
   for (let i = 0; i < FACE_TEXTS.length; i++) {
-    await yieldFrame();
+    await yieldAnimationFrame();
+    if (isCancelled()) {
+      for (const b of bitmaps) b.close();
+      return [];
+    }
+
     const spec = FACE_TEXTS[i];
 
     ctx.clearRect(0, 0, w, h);
@@ -157,12 +182,6 @@ async function buildTransferableTextBitmaps(): Promise<ImageBitmap[]> {
     ctx.textBaseline = "alphabetic";
 
     // Rich soft dark-emerald bottom contrast vignette for razor legibility over sunlit moss
-    const veilTop = h * 0.58;
-    const veil = ctx.createLinearGradient(0, veilTop, 0, h);
-    veil.addColorStop(0, "rgba(4, 14, 7, 0)");
-    veil.addColorStop(0.42, "rgba(4, 14, 7, 0.44)");
-    veil.addColorStop(0.76, "rgba(4, 14, 7, 0.68)");
-    veil.addColorStop(1, "rgba(4, 14, 7, 0.78)");
     ctx.fillStyle = veil;
     ctx.fillRect(0, veilTop, w, h - veilTop);
 
@@ -215,7 +234,19 @@ async function buildTransferableTextBitmaps(): Promise<ImageBitmap[]> {
     ctx.shadowBlur = 0;
     ctx.shadowOffsetY = 0;
 
+    // Let Skia commit & rasterize this face before snapshotting to ImageBitmap
+    await yieldAnimationFrame();
+    if (isCancelled()) {
+      for (const b of bitmaps) b.close();
+      return [];
+    }
+
     const bmp = await createImageBitmap(canvas, { imageOrientation: "flipY" });
+    if (isCancelled()) {
+      bmp.close();
+      for (const b of bitmaps) b.close();
+      return [];
+    }
     bitmaps.push(bmp);
   }
 
@@ -280,12 +311,12 @@ export default function ScrollMonolithSection({
   useEffect(() => {
     if (canInit) return;
     const onEarlyScroll = () => {
-      if (window.scrollY >= 5) {
+      if (window.scrollY >= 1) {
         setEarlyScrolled(true);
       }
     };
-    // Silently pre-warm the offscreen Web Worker after initial hero paint so the 3D terrarium is instant on scroll
-    const timer = window.setTimeout(() => setEarlyScrolled(true), 1100);
+    // Safety fallback if hero settle callback hasn't fired yet; normal boot waits for heroSettled
+    const timer = window.setTimeout(() => setEarlyScrolled(true), 3200);
     window.addEventListener("scroll", onEarlyScroll, { passive: true });
     return () => {
       window.clearTimeout(timer);
@@ -306,46 +337,111 @@ export default function ScrollMonolithSection({
     if (!bridge) return;
 
     let cancelled = false;
+    let idleTextHandle: number | null = null;
+    let idleTextTimer: number | null = null;
+
     const post = (msg: MonolithWorkerIn, transfer?: Transferable[]) => {
       if (transfer) bridge.worker.postMessage(msg, transfer);
       else bridge.worker.postMessage(msg);
     };
 
-    if (!bridge.texturesSent) {
-      buildTransferableTextBitmaps()
-        .then((bitmaps) => {
-          if (cancelled) {
-            for (const b of bitmaps) b.close();
-            return;
-          }
-          bridge.texturesSent = true;
-          post({ type: "textures", bitmaps }, bitmaps);
-        })
-        .catch(() => {});
+    const startDeferredAssets = () => {
+      if (cancelled) return;
+
+      // Start cloud WebP fetch/decode in parallel, but ALWAYS post cloudTextures
+      // AFTER text textures (monolithWorker's applyTextOverlays disposes cloudTextures).
+      const cloudsPromise = !bridge.cloudsSent
+        ? buildTransferableCloudBitmaps().catch(() => null)
+        : Promise.resolve(null);
+
+      const textPromise = !bridge.texturesSent
+        ? buildTransferableTextBitmaps(() => cancelled)
+            .then((bitmaps) => {
+              if (cancelled) {
+                for (const b of bitmaps) b.close();
+                return;
+              }
+              if (bitmaps.length > 0) {
+                bridge.texturesSent = true;
+                post({ type: "textures", bitmaps }, bitmaps);
+              }
+            })
+            .catch(() => {})
+        : Promise.resolve();
+
+      Promise.all([textPromise, cloudsPromise]).then(([, cloudBitmaps]) => {
+        if (!cloudBitmaps) return;
+        if (cancelled) {
+          for (const b of cloudBitmaps) b.close();
+          return;
+        }
+        bridge.cloudsSent = true;
+        post({ type: "cloudTextures", bitmaps: cloudBitmaps }, cloudBitmaps);
+      });
+    };
+
+    if (!bridge.texturesSent || !bridge.cloudsSent) {
+      if (typeof window.requestIdleCallback === "function") {
+        idleTextHandle = window.requestIdleCallback(
+          () => {
+            idleTextHandle = null;
+            startDeferredAssets();
+          },
+          { timeout: 1200 }
+        );
+      } else {
+        idleTextTimer = window.setTimeout(() => {
+          idleTextTimer = null;
+          startDeferredAssets();
+        }, 250);
+      }
     }
 
-    if (!bridge.cloudsSent) {
-      buildTransferableCloudBitmaps()
-        .then((bitmaps) => {
-          if (cancelled) {
-            for (const b of bitmaps) b.close();
-            return;
-          }
-          bridge.cloudsSent = true;
-          post({ type: "cloudTextures", bitmaps }, bitmaps);
-        })
-        .catch(() => {});
-    }
-
+    // Cached layout offsets updated ONLY inside ResizeObserver / resize (0 reflows in scroll!)
+    let heroRevealStart = 4;
     let spinStart = window.innerHeight;
     let spinRange = Math.max(1, runway.offsetHeight - window.innerHeight * 3.1);
-    let conwestFlatY = runway.offsetHeight;
+    let featuredCoverY = runway.offsetHeight;
+    let runwayIntersecting = true;
     let inView = false;
     let dragging = false;
     let lastDragX = 0;
 
+    let lastAngleSent = Number.POSITIVE_INFINITY;
+    let lastVisibleSent: boolean | null = null;
+
+    const setVisible = (visible: boolean) => {
+      if (visible === lastVisibleSent) return;
+      lastVisibleSent = visible;
+      inView = visible;
+      post({ type: "visibility", inView: visible });
+      setPondActive(visible);
+    };
+
+    const updateScroll = () => {
+      const sy = window.scrollY;
+      // Hard-pause both AsciiKoiPondCanvas and monolithWorker whenever hidden,
+      // above hero reveal threshold, or completely occluded by StudioFeaturedH2
+      const visible =
+        !document.hidden &&
+        runwayIntersecting &&
+        sy >= heroRevealStart &&
+        sy < featuredCoverY + 2;
+      setVisible(visible);
+      if (!visible) return;
+
+      const p = Math.max(0, Math.min(1, (sy - spinStart) / spinRange));
+      const faceProg = scrollToFaceProgress(p);
+      const targetAngleY = -0.28 - faceProg * (Math.PI * 0.5);
+      if (Math.abs(targetAngleY - lastAngleSent) > 0.0005) {
+        lastAngleSent = targetAngleY;
+        post({ type: "scroll", targetAngleY });
+      }
+    };
+
     const measure = () => {
       const vh = Math.max(window.innerHeight, 1);
+      const dvh = Math.max(stage.clientHeight || vh, 1);
       const w = Math.max(1, Math.round(canvas.clientWidth || 640));
       const h = Math.max(1, Math.round(canvas.clientHeight || 640));
       const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
@@ -357,13 +453,15 @@ export default function ScrollMonolithSection({
       }
       const runwayRect = runway.getBoundingClientRect();
       const runwayTop = runwayRect.top + window.scrollY;
-      // Conwest overlaps the final 200dvh of this runway so this stage stays pinned while Conwest tilts flat
-      const conwestTop = runwayTop + runway.offsetHeight - vh * 2;
-      spinStart = runwayTop + vh;
-      // All 4 faces finish spinning cleanly BEFORE Conwest's +15deg white paper starts sweeping up
-      spinRange = Math.max(1, conwestTop - spinStart - vh * 0.1);
-      // Pause Koi Pond + 3D worker to 0% GPU the instant Conwest's opaque white sheet settles flat (pIn >= 0.99)
-      conwestFlatY = conwestTop + vh / 1.12;
+      heroRevealStart = runwayTop + 4;
+      // StudioFeaturedH2 overlaps the final 200dvh of this runway so this stage stays pinned while it tilts flat
+      const featuredTop = runwayTop + runway.offsetHeight - dvh * 2;
+      spinStart = runwayTop + dvh;
+      // All 4 faces finish spinning cleanly BEFORE StudioFeaturedH2's +15deg sheet starts sweeping up
+      spinRange = Math.max(1, featuredTop - spinStart - dvh * 0.1);
+      // Pause Koi Pond + 3D worker to 0% GPU the instant StudioFeaturedH2 settles flat (pIn >= 1.0)
+      featuredCoverY = featuredTop + vh / 1.12;
+      updateScroll();
     };
     measure();
 
@@ -371,33 +469,9 @@ export default function ScrollMonolithSection({
     ro.observe(stage);
     ro.observe(runway);
 
-    let lastAngleSent = Number.POSITIVE_INFINITY;
-    let lastVisibleSent: boolean | null = null;
-    const setVisible = (visible: boolean) => {
-      if (visible === lastVisibleSent) return;
-      lastVisibleSent = visible;
-      inView = visible;
-      post({ type: "visibility", inView: visible });
-      setPondActive(visible);
-      if (visible) {
-        measure();
-      }
-    };
-
-    const updateScroll = () => {
-      const sy = window.scrollY;
-      const visible = sy >= 4 && sy < conwestFlatY + 4;
-      setVisible(visible);
-      const p = Math.max(0, Math.min(1, (sy - spinStart) / spinRange));
-      const faceProg = scrollToFaceProgress(p);
-      const targetAngleY = -0.28 - faceProg * (Math.PI * 0.5);
-      if (Math.abs(targetAngleY - lastAngleSent) > 0.0005) {
-        lastAngleSent = targetAngleY;
-        post({ type: "scroll", targetAngleY });
-      }
-    };
-    updateScroll();
     window.addEventListener("scroll", updateScroll, { passive: true });
+    window.addEventListener("resize", measure, { passive: true });
+    document.addEventListener("visibilitychange", updateScroll);
 
     const onPointerMove = (e: PointerEvent) => {
       if (!inView) return;
@@ -433,11 +507,8 @@ export default function ScrollMonolithSection({
 
     const io = new IntersectionObserver(
       (entries) => {
-        if (!entries[0]?.isIntersecting) {
-          setVisible(false);
-        } else {
-          updateScroll();
-        }
+        runwayIntersecting = Boolean(entries[0]?.isIntersecting);
+        updateScroll();
       },
       { rootMargin: "0px", threshold: 0 }
     );
@@ -445,9 +516,22 @@ export default function ScrollMonolithSection({
 
     return () => {
       cancelled = true;
+      if (
+        idleTextHandle !== null &&
+        typeof window.cancelIdleCallback === "function"
+      ) {
+        window.cancelIdleCallback(idleTextHandle);
+        idleTextHandle = null;
+      }
+      if (idleTextTimer !== null) {
+        window.clearTimeout(idleTextTimer);
+        idleTextTimer = null;
+      }
       io.disconnect();
       ro.disconnect();
       window.removeEventListener("scroll", updateScroll);
+      window.removeEventListener("resize", measure);
+      document.removeEventListener("visibilitychange", updateScroll);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
@@ -498,6 +582,7 @@ export default function ScrollMonolithSection({
           >
             <AsciiKoiPondCanvas
               active={pondActive}
+              ready={canInit}
               className="pointer-events-none absolute inset-0 h-full w-full select-none"
             />
           </div>

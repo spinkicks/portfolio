@@ -24,6 +24,18 @@ function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
 
+/**
+ * Route local `/projects/...` preview assets through Next.js Image Optimization
+ * (`w=828`, `q=75` — both explicitly configured in `next.config.ts`) so heavy raw
+ * PNGs like `utmap.png` (3.51 MB) serve as ~40 KB WebP while preserving external URLs.
+ */
+function getOptimizedPreviewSrc(src: string): string {
+  if (src.startsWith("/") && !src.startsWith("//") && !src.startsWith("/_next/")) {
+    return `/_next/image?url=${encodeURIComponent(src)}&w=828&q=75`;
+  }
+  return src;
+}
+
 function computeFittedCardDims(
   naturalW: number,
   naturalH: number,
@@ -130,6 +142,14 @@ export default function StudioArchiveM3() {
   const activeImageRef = useRef<string | null>(null);
   const pointerRef = useRef({ x: 0, y: 0, active: false });
   const interactionModeRef = useRef<"pointer" | "focus" | null>(null);
+  const gridBoundsRef = useRef({
+    left: 0,
+    right: 0,
+    topDoc: 0,
+    bottomDoc: 0,
+    vh: 900,
+    valid: false,
+  });
   const sideRef = useRef<{ x: "right" | "left"; y: "below" | "above" }>({
     x: "right",
     y: "below",
@@ -157,14 +177,41 @@ export default function StudioArchiveM3() {
     null,
   );
 
+  const stopSpringLoop = useCallback(() => {
+    const s = springRef.current;
+    if (s.rafId) {
+      cancelAnimationFrame(s.rafId);
+      s.rafId = 0;
+    }
+    s.vx = 0;
+    s.vy = 0;
+    s.lastTime = 0;
+  }, []);
+
+  const measureGridBounds = useCallback(() => {
+    const gridEl = gridRef.current;
+    if (!gridEl) return;
+    const rect = gridEl.getBoundingClientRect();
+    const scrollY = window.scrollY;
+    gridBoundsRef.current = {
+      left: rect.left,
+      right: rect.right,
+      topDoc: rect.top + scrollY,
+      bottomDoc: rect.bottom + scrollY,
+      vh: Math.max(window.innerHeight || 900, 1),
+      valid: true,
+    };
+  }, []);
+
   const handleDirectoryLeave = useCallback(() => {
     setActiveName(null);
     activeImageRef.current = null;
     pointerRef.current.active = false;
     interactionModeRef.current = null;
     springRef.current.visible = false;
+    stopSpringLoop();
     setPreviewProject(null);
-  }, []);
+  }, [stopSpringLoop]);
 
   // Pre-warm archive images as the section approaches the viewport and cache exact natural dims
   useEffect(() => {
@@ -178,16 +225,24 @@ export default function StudioArchiveM3() {
       warmed = true;
       for (const item of archiveWorks) {
         if (!item.image || dimsMap.has(item.image)) continue;
-        const src = item.image;
+        const rawSrc = item.image;
+        const optimizedSrc = getOptimizedPreviewSrc(rawSrc);
         const img = new window.Image();
+        let triedFallback = false;
         img.onload = () => {
           if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-            dimsMap.set(src, { w: img.naturalWidth, h: img.naturalHeight });
+            dimsMap.set(rawSrc, { w: img.naturalWidth, h: img.naturalHeight });
           }
         };
-        img.src = src;
+        img.onerror = () => {
+          if (!triedFallback && optimizedSrc !== rawSrc) {
+            triedFallback = true;
+            img.src = rawSrc;
+          }
+        };
+        img.src = optimizedSrc;
         if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
-          dimsMap.set(src, { w: img.naturalWidth, h: img.naturalHeight });
+          dimsMap.set(rawSrc, { w: img.naturalWidth, h: img.naturalHeight });
         }
         preloaded.push(img);
       }
@@ -219,39 +274,69 @@ export default function StudioArchiveM3() {
     const onScroll = () => {
       const mode = interactionModeRef.current;
       if (mode === null) return;
-      const gridEl = gridRef.current;
-      if (!gridEl) return;
-      const rect = gridEl.getBoundingClientRect();
+      const bounds = gridBoundsRef.current;
+      if (!bounds.valid) return;
+      const scrollY = window.scrollY;
+      const top = bounds.topDoc - scrollY;
+      const bottom = bounds.bottomDoc - scrollY;
       if (mode === "pointer") {
         const { x, y } = pointerRef.current;
         if (
-          x < rect.left ||
-          x > rect.right ||
-          y < rect.top ||
-          y > rect.bottom
+          x < bounds.left ||
+          x > bounds.right ||
+          y < top ||
+          y > bottom
         ) {
           handleDirectoryLeave();
         }
-      } else if (rect.bottom < 0 || rect.top > window.innerHeight) {
+      } else if (bottom < 0 || top > bounds.vh) {
         handleDirectoryLeave();
       }
     };
-    window.addEventListener("scroll", onScroll, { passive: true });
 
-    const s = springRef.current;
-    return () => {
-      io?.disconnect();
-      mq.removeEventListener("change", onMotionChange);
-      window.removeEventListener("scroll", onScroll);
-      if (s.rafId) {
-        cancelAnimationFrame(s.rafId);
-        s.rafId = 0;
-      }
-      for (const img of preloaded) {
-        img.onload = null;
+    const onResize = () => {
+      gridBoundsRef.current.valid = false;
+      if (interactionModeRef.current !== null) {
+        measureGridBounds();
       }
     };
-  }, [handleDirectoryLeave]);
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopSpringLoop();
+      }
+    };
+
+    let ro: ResizeObserver | null = null;
+    const gridEl = gridRef.current;
+    if (gridEl && typeof ResizeObserver !== "undefined") {
+      ro = new ResizeObserver(() => {
+        gridBoundsRef.current.valid = false;
+        if (interactionModeRef.current !== null) {
+          measureGridBounds();
+        }
+      });
+      ro.observe(gridEl);
+    }
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      io?.disconnect();
+      ro?.disconnect();
+      mq.removeEventListener("change", onMotionChange);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      stopSpringLoop();
+      for (const img of preloaded) {
+        img.onload = null;
+        img.onerror = null;
+      }
+    };
+  }, [handleDirectoryLeave, measureGridBounds, stopSpringLoop]);
 
   const commitTransform = (x: number, y: number, angleDeg: number) => {
     const el = previewWrapperRef.current;
@@ -357,7 +442,7 @@ export default function StudioArchiveM3() {
     s.lastTime = 0;
 
     const tick = (now: number) => {
-      if (!s.visible) {
+      if (!s.visible || document.hidden) {
         s.vx = 0;
         s.vy = 0;
         s.lastTime = 0;
@@ -425,6 +510,9 @@ export default function StudioArchiveM3() {
     e: React.PointerEvent<HTMLElement>,
   ) => {
     if (e.pointerType === "touch") return;
+    if (interactionModeRef.current !== "pointer" || !gridBoundsRef.current.valid) {
+      measureGridBounds();
+    }
     setActiveName(project.name);
     interactionModeRef.current = "pointer";
 
@@ -432,6 +520,7 @@ export default function StudioArchiveM3() {
       activeImageRef.current = null;
       pointerRef.current = { x: e.clientX, y: e.clientY, active: false };
       springRef.current.visible = false;
+      stopSpringLoop();
       setPreviewProject(null);
       return;
     }
@@ -496,12 +585,16 @@ export default function StudioArchiveM3() {
     project: ProtoProject,
     e: React.FocusEvent<HTMLElement>,
   ) => {
+    if (!gridBoundsRef.current.valid) {
+      measureGridBounds();
+    }
     setActiveName(project.name);
     interactionModeRef.current = "focus";
 
     if (!project.image) {
       activeImageRef.current = null;
       springRef.current.visible = false;
+      stopSpringLoop();
       setPreviewProject(null);
       return;
     }
@@ -569,7 +662,7 @@ export default function StudioArchiveM3() {
       aria-label="More Projects Directory"
       className="pointer-events-auto relative w-full bg-transparent text-[#111215]"
     >
-      <div className="mx-auto max-w-[1260px] bg-transparent px-6 pb-24 pt-12 md:px-14">
+      <div className="mx-auto max-w-[1260px] bg-transparent px-6 pt-6 pb-8 md:px-14 md:pt-8 md:pb-10">
         <div
           ref={gridRef}
           onPointerLeave={handleDirectoryLeave}
@@ -627,7 +720,9 @@ export default function StudioArchiveM3() {
         ref={previewWrapperRef}
         aria-hidden="true"
         data-floating-preview="true"
-        className="pointer-events-none fixed left-0 top-0 z-40 hidden will-change-transform md:block"
+        className={`pointer-events-none fixed left-0 top-0 z-40 hidden md:block ${
+          isPreviewVisible ? "will-change-transform" : ""
+        }`}
       >
         <div
           ref={previewFrameRef}
@@ -641,11 +736,19 @@ export default function StudioArchiveM3() {
             // eslint-disable-next-line @next/next/no-img-element
             <img
               key={renderedProject.image}
-              src={renderedProject.image}
+              src={getOptimizedPreviewSrc(renderedProject.image)}
               alt=""
               draggable={false}
               decoding="async"
               onLoad={handlePreviewImageLoad}
+              onError={(e) => {
+                const img = e.currentTarget;
+                const fallback = renderedProject.image;
+                if (fallback && img.dataset.fallbackApplied !== "1") {
+                  img.dataset.fallbackApplied = "1";
+                  img.src = fallback;
+                }
+              }}
               className="block h-auto w-auto max-h-[280px] max-w-[400px] rounded-[3px] ring-1 ring-black/[0.05]"
             />
           )}

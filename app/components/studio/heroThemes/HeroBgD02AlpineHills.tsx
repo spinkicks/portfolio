@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef } from "react";
+import { CloudShader } from "../CloudShader";
 import type { HeroBgProps } from "./types";
 
 const FOG_VERT_SRC = `#version 300 es
@@ -19,8 +20,11 @@ void main() {
 }
 `;
 
+const FOG_MIN_INTERVAL_MS = 15.5;
+const FOG_OCCLUSION_VH_RATIO = 0.4;
+
 /**
- * Lightweight high-precision 4-octave quintic gradient-fBm valley fog shader.
+ * Lightweight high-precision 3-octave quintic gradient-fBm valley fog shader.
  * Renders silky, feathery, translucent warm-white alpine valley mist drifting
  * continuously across the bottom ~22% over the foreground emerald ridge and
  * softly veiling the lower edge of David's blazer with zero seams or hash artifacts.
@@ -60,9 +64,10 @@ float pnoise(vec2 p) {
 
 float fbm(vec2 p) {
   float v = 0.0;
-  float amp = 0.50;
+  // Normalized 3-octave amplitude sum (0.5357 * 1.75 = 0.9375) matches 4-octave mist density at 25% lower GPU cost
+  float amp = 0.5357;
   mat2 rot = mat2(0.84, 0.54, -0.54, 0.84);
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 3; i++) {
     v += amp * pnoise(p);
     p = rot * p * 2.02 + vec2(17.3, 9.7);
     amp *= 0.5;
@@ -392,6 +397,8 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
   }, [paused]);
 
   // Lightweight procedural WebGL2 (with 2D fallback) drifting valley fog canvas
+  // Deferred 1 RAF after hero mount so hero imagery paints instantaneously first;
+  // capped at 60 Hz and hard-paused once Zone B liquid wave covers bottom 34% (scrollY > 0.40 * vh).
   useEffect(() => {
     const canvas = fogCanvasRef.current;
     if (!canvas) return;
@@ -399,22 +406,16 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
     let disposed = false;
+    let initialized = false;
+    let initRafId = 0;
     let rafId = 0;
     let simTime = 18.0; // Start mid-drift so opening frame already has organic wisps
     let lastTimestamp = 0;
     let presence = settledRef.current ? 1.0 : 0.86;
+    let vh = window.innerHeight || 900;
+    let scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
 
-    // Try WebGL2 first; keep low resolution (~0.62x CSS) for ultra-silky ~120 FPS mist
-    const gl = canvas.getContext("webgl2", {
-      alpha: true,
-      premultipliedAlpha: true,
-      antialias: false,
-      depth: false,
-      stencil: false,
-      preserveDrawingBuffer: false,
-      powerPreference: "low-power",
-    });
-
+    let gl: WebGL2RenderingContext | null = null;
     let program: WebGLProgram | null = null;
     let vao: WebGLVertexArrayObject | null = null;
     let uTimeLoc: WebGLUniformLocation | null = null;
@@ -423,22 +424,8 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     let uPresenceLoc: WebGLUniformLocation | null = null;
     let ctx2d: CanvasRenderingContext2D | null = null;
 
-    if (gl) {
-      program = createFogProgram(gl);
-      if (program) {
-        vao = gl.createVertexArray();
-        uTimeLoc = gl.getUniformLocation(program, "uTime");
-        uResLoc = gl.getUniformLocation(program, "uResolution");
-        uParallaxLoc = gl.getUniformLocation(program, "uParallax");
-        uPresenceLoc = gl.getUniformLocation(program, "uPresence");
-      }
-    }
-
-    if (!gl || !program) {
-      ctx2d = canvas.getContext("2d");
-    }
-
     const syncCanvasSize = () => {
+      if (!initialized || disposed) return;
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(1, Math.round(rect.width || window.innerWidth));
       const cssH = Math.max(1, Math.round(rect.height || window.innerHeight * 0.34));
@@ -456,7 +443,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const drawFrame = () => {
-      if (disposed) return;
+      if (disposed || !initialized) return;
       const w = canvas.width;
       const h = canvas.height;
       if (w === 0 || h === 0) return;
@@ -521,29 +508,123 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
 
     const loop = (timestamp: number) => {
       rafId = 0;
-      if (disposed || pausedRef.current || reduceMotion) return;
+      if (
+        disposed ||
+        pausedRef.current ||
+        scrollOccluded ||
+        document.hidden ||
+        reduceMotion
+      ) {
+        lastTimestamp = 0;
+        return;
+      }
 
-      const dt =
-        lastTimestamp > 0 ? Math.min((timestamp - lastTimestamp) * 0.001, 0.05) : 0.016;
-      lastTimestamp = timestamp;
-      simTime += dt;
+      // Cap slow valley fog to 60 Hz (minIntervalMs = 15.5ms) -> 50% GPU savings at 120 Hz
+      if (lastTimestamp > 0) {
+        const elapsedMs = timestamp - lastTimestamp;
+        if (elapsedMs < FOG_MIN_INTERVAL_MS) {
+          rafId = requestAnimationFrame(loop);
+          return;
+        }
+        const dt = Math.min(elapsedMs * 0.001, 0.05);
+        lastTimestamp = timestamp;
+        simTime += dt;
 
-      const targetPresence = settledRef.current ? 1.0 : 0.86;
-      presence += (targetPresence - presence) * (1 - Math.exp(-dt * 2.4));
+        const targetPresence = settledRef.current ? 1.0 : 0.86;
+        presence += (targetPresence - presence) * (1 - Math.exp(-dt * 2.4));
+      } else {
+        lastTimestamp = timestamp;
+        const dt = 1 / 60;
+        simTime += dt;
+
+        const targetPresence = settledRef.current ? 1.0 : 0.86;
+        presence += (targetPresence - presence) * (1 - Math.exp(-dt * 2.4));
+      }
 
       drawFrame();
       rafId = requestAnimationFrame(loop);
     };
 
-    const startLoop = () => {
-      if (disposed || pausedRef.current) return;
+    const initFogRenderer = (rafTimestamp = 0) => {
+      if (disposed || initialized) return;
+      initialized = true;
+
+      // Try WebGL2 first; keep low resolution (~0.62x CSS) for ultra-silky 60 Hz mist
+      gl = canvas.getContext("webgl2", {
+        alpha: true,
+        premultipliedAlpha: true,
+        antialias: false,
+        depth: false,
+        stencil: false,
+        preserveDrawingBuffer: false,
+        powerPreference: "low-power",
+      });
+
+      if (gl) {
+        program = createFogProgram(gl);
+        if (program) {
+          vao = gl.createVertexArray();
+          uTimeLoc = gl.getUniformLocation(program, "uTime");
+          uResLoc = gl.getUniformLocation(program, "uResolution");
+          uParallaxLoc = gl.getUniformLocation(program, "uParallax");
+          uPresenceLoc = gl.getUniformLocation(program, "uPresence");
+        }
+      }
+
+      if (!gl || !program) {
+        ctx2d = canvas.getContext("2d");
+      }
+
+      syncCanvasSize();
+      drawFrame();
+      if (!reduceMotion) {
+        startLoop(rafTimestamp);
+      }
+    };
+
+    const startLoop = (anchorTimestamp = 0) => {
+      if (disposed) return;
+      scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+      if (pausedRef.current || scrollOccluded || document.hidden) return;
+      if (!initialized) {
+        // Wait for deferred initial RAF if already pending; otherwise initialize immediately on resume
+        if (!initRafId) {
+          initFogRenderer();
+        }
+        return;
+      }
       if (reduceMotion) {
         drawFrame();
         return;
       }
       if (!rafId) {
-        lastTimestamp = 0;
+        // Anchor directly in RAF timestamp domain when called from an active RAF callback
+        lastTimestamp = anchorTimestamp;
         rafId = requestAnimationFrame(loop);
+      }
+    };
+
+    const syncScrollOcclusion = () => {
+      const nextOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+      if (nextOccluded === scrollOccluded) return;
+      scrollOccluded = nextOccluded;
+      if (scrollOccluded) {
+        stopLoop();
+      } else if (!pausedRef.current && !document.hidden) {
+        startLoop();
+      }
+    };
+
+    const onResize = () => {
+      vh = window.innerHeight || 900;
+      syncScrollOcclusion();
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        stopLoop();
+      } else {
+        startLoop();
       }
     };
 
@@ -562,7 +643,10 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         uParallaxLoc = gl.getUniformLocation(program, "uParallax");
         uPresenceLoc = gl.getUniformLocation(program, "uPresence");
         syncCanvasSize();
-        startLoop();
+        drawFrame();
+        if (!reduceMotion) {
+          startLoop();
+        }
       }
     };
 
@@ -571,36 +655,51 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       if (reduceMotion) {
         stopLoop();
         drawFrame();
-      } else if (!pausedRef.current) {
+      } else {
         startLoop();
       }
     };
 
     const observer = new ResizeObserver(() => {
+      if (!initialized) return;
       syncCanvasSize();
-      drawFrame();
+      if (!scrollOccluded && !pausedRef.current) {
+        drawFrame();
+      }
     });
     observer.observe(canvas);
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
+    window.addEventListener("scroll", syncScrollOcclusion, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
     motionQuery.addEventListener("change", onMotionChange);
 
-    fogControlRef.current = { start: startLoop, stop: stopLoop };
+    fogControlRef.current = { start: () => startLoop(), stop: stopLoop };
 
-    syncCanvasSize();
-    drawFrame();
-
-    if (!pausedRef.current) {
-      startLoop();
-    }
+    // Defer WebGL2 shader compile by 1 RAF so Hero imagery paints instantaneously on frame 0
+    initRafId = requestAnimationFrame((initTimestamp) => {
+      initRafId = 0;
+      if (disposed) return;
+      scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+      if (pausedRef.current || scrollOccluded || document.hidden) return;
+      initFogRenderer(initTimestamp);
+    });
 
     return () => {
       disposed = true;
       fogControlRef.current = null;
+      if (initRafId) {
+        cancelAnimationFrame(initRafId);
+        initRafId = 0;
+      }
       stopLoop();
       observer.disconnect();
       canvas.removeEventListener("webglcontextlost", onContextLost);
       canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      window.removeEventListener("scroll", syncScrollOcclusion);
+      window.removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       motionQuery.removeEventListener("change", onMotionChange);
       if (gl) {
         if (vao) gl.deleteVertexArray(vao);
@@ -616,7 +715,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
       >
-        {/* Layer 1: Pale periwinkle dawn sky warming into champagne-ivory horizon glow (0.25x parallax) */}
+        {/* Layer 1: Pale periwinkle dawn sky + live volumetric drifting clouds behind far alpine ridge (0.25x parallax) */}
         <div
           ref={skyRef}
           className="absolute inset-0"
@@ -635,6 +734,22 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             sizes="100vw"
             className="object-cover object-center"
           />
+          <div className="pointer-events-none absolute inset-x-0 top-0 h-[70%]">
+            <CloudShader
+              className="h-full w-full"
+              active={!paused}
+              horizonFade
+              count={6}
+              scale={0.68}
+              speed={0.4}
+              initialTime={13}
+              renderScale={0.75}
+              maxScrollVh={0.95}
+              skyTopColor="#7895B2"
+              skyBottomColor="#D6DCE1"
+              cloudColor="#FBF8F2"
+            />
+          </div>
         </div>
 
         {/* Layer 2: Distant misty blue-grey alpine mountain range silhouettes (0.65x parallax) */}

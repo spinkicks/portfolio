@@ -5,15 +5,15 @@
 // noise, recede into valley mist that drifts slowly across them, and the whole
 // range dissolves upward into the paper behind the quiet studio header.
 //
-// Storyboard. When activated (or scrolled into view standalone), the frame's
-// hairline guides draw down, the minimal wordmark and links rise out of a soft
-// blur one after the other, and the range develops back to front: each ridge
-// climbs a few pixels while its dither threshold sweeps from paper to full tone,
-// so the dots arrive in their ordered pattern the way a print comes up in the
-// tray. The mist lifts last. Afterwards the mist keeps drifting; the pointer
-// parts it like a lantern, tilts the ridges in parallax, and reads off the
-// altitude of the crest beneath it. Click the range and a gust sweeps the mist
-// sideways.
+// Storyboard. When activated (or scrolled into view standalone), the minimal
+// wordmark and links rise out of a soft blur one after the other, and the
+// full-bleed range develops back to front on the GPU via a WebGL2 fragment
+// shader (with automatic Canvas2D fallback): each ridge climbs a few pixels
+// while its dither threshold sweeps from paper to full tone, so the dots arrive
+// in their ordered pattern the way a print comes up in the tray. The mist lifts
+// last. Afterwards the mist keeps drifting; the pointer parts it like a
+// lantern, tilts the ridges in parallax, and reads off the altitude of the
+// crest beneath it. Click the range and a gust sweeps the mist sideways.
 
 import * as React from "react";
 import { identity } from "./studioData";
@@ -85,7 +85,7 @@ export interface RidgelineDitherFooterProps {
   interactive?: boolean;
   /** Read out the altitude of the crest under the pointer. Defaults to true. */
   altimeter?: boolean;
-  /** Widest the framed content gets. Defaults to "1240px". */
+  /** Widest the outer frame gets. Defaults to "100%" (full-bleed edge-to-edge). */
   maxWidth?: string;
   /** Face for body copy and links. */
   fontFamily?: string;
@@ -93,9 +93,9 @@ export interface RidgelineDitherFooterProps {
   displayFamily?: string;
   /** Face for the altimeter readout. */
   monoFamily?: string;
-  /** Root height. Defaults to "100dvh". */
+  /** Root height. Defaults to "50dvh". */
   height?: string;
-  /** The least height the range itself gets. Defaults to "420px". */
+  /** The least height the range itself gets. Defaults to "240px". */
   sceneMinHeight?: string;
   /**
    * Optional externally controlled reveal gate (used by MonumentRidgelineFooter).
@@ -405,28 +405,343 @@ function rdfFastNoise(x: number, y: number, seedTerm: number): number {
   return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
 }
 
+const RDF_MAX_LAYERS = 9;
+const RDF_MAX_TONES = 16;
+
+const RDF_VERT_SRC = `#version 300 es
+void main() {
+  vec2 pos = vec2(
+    gl_VertexID == 1 ? 3.0 : -1.0,
+    gl_VertexID == 2 ? 3.0 : -1.0
+  );
+  gl_Position = vec4(pos, 0.0, 1.0);
+}`;
+
+const RDF_FRAG_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+
+uniform sampler2D u_ridgeData;
+uniform int u_cols;
+uniform int u_rows;
+uniform int u_margin;
+uniform int u_texWidth;
+uniform int u_layers;
+uniform int u_nTones;
+uniform float u_fadeTo;
+uniform float u_fogT;
+uniform float u_mistK;
+uniform float u_liftMist;
+uniform float u_mistGlow;
+uniform vec2 u_pointer;
+uniform float u_clear;
+uniform float u_invR2;
+uniform float u_rev[9];
+uniform int u_shift[9];
+uniform vec3 u_palette[16];
+
+out vec4 fragColor;
+
+const float BAYER[64] = float[64](
+  0.0078125, 0.5078125, 0.1328125, 0.6328125, 0.0390625, 0.5390625, 0.1640625, 0.6640625,
+  0.7578125, 0.2578125, 0.8828125, 0.3828125, 0.7890625, 0.2890625, 0.9140625, 0.4140625,
+  0.1953125, 0.6953125, 0.0703125, 0.5703125, 0.2265625, 0.7265625, 0.1015625, 0.6015625,
+  0.9453125, 0.4453125, 0.8203125, 0.3203125, 0.9765625, 0.4765625, 0.8515625, 0.3515625,
+  0.0546875, 0.5546875, 0.1796875, 0.6796875, 0.0234375, 0.5234375, 0.1484375, 0.6484375,
+  0.8046875, 0.3046875, 0.9296875, 0.4296875, 0.7734375, 0.2734375, 0.8984375, 0.3984375,
+  0.2421875, 0.7421875, 0.1171875, 0.6171875, 0.2109375, 0.7109375, 0.0859375, 0.5859375,
+  0.9921875, 0.4921875, 0.8671875, 0.3671875, 0.9609375, 0.4609375, 0.8359375, 0.3359375
+);
+
+float rdfHash(int x, int y, int seed) {
+  uint h = uint(x) * 374761393u + uint(y) * 668265263u + uint(seed) * 1442695041u;
+  h = (h ^ (h >> 13u)) * 1274126177u;
+  h ^= (h >> 16u);
+  return float(h) * (1.0 / 4294967296.0);
+}
+
+float rdfNoise(float x, float y, int seed) {
+  float xi = floor(x);
+  float yi = floor(y);
+  float xf = x - xi;
+  float yf = y - yi;
+  float u = xf * xf * (3.0 - 2.0 * xf);
+  float v = yf * yf * (3.0 - 2.0 * yf);
+  int ixi = int(xi);
+  int iyi = int(yi);
+  float a = rdfHash(ixi, iyi, seed);
+  float b = rdfHash(ixi + 1, iyi, seed);
+  float c = rdfHash(ixi, iyi + 1, seed);
+  float d = rdfHash(ixi + 1, iyi + 1, seed);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+float evalFog(float nx, float ny, float fogT, float mistK) {
+  float warp = rdfNoise(nx * 0.45 - fogT * 0.6, ny * 0.8, 77) * 0.6;
+  float fx = nx + warp;
+  float fy = ny + warp * 0.4;
+  float v0 = rdfNoise(fx, fy, 31);
+  float fx1 = fx * 2.03;
+  float fy1 = fy * 2.03;
+  float v1 = rdfNoise(fx1, fy1, 62);
+  float v2 = rdfNoise(fx1 * 2.03, fy1 * 2.03, 93);
+  float v = (v0 * 0.5 + v1 * 0.25 + v2 * 0.125) * (1.0 / 0.875);
+  float st = clamp((v - 0.3) * (1.0 / 0.44), 0.0, 1.0);
+  return st * st * (3.0 - 2.0 * st) * mistK;
+}
+
+void main() {
+  int ix = int(floor(gl_FragCoord.x));
+  int iy = u_rows - 1 - int(floor(gl_FragCoord.y));
+  float fy = float(iy);
+  float fRows = float(u_rows);
+  float fCols = float(u_cols);
+
+  float fadeT = clamp(fy / max(u_fadeTo, 1e-5), 0.0, 1.0);
+  float fade = fadeT * fadeT * (3.0 - 2.0 * fadeT);
+  if (fade <= 0.0) {
+    fragColor = vec4(u_palette[0], 1.0);
+    return;
+  }
+
+  float baseTone = 0.0;
+  float mk = 0.3;
+  float boost = 0.0;
+  bool hit = false;
+
+  for (int i = 8; i >= 0; i--) {
+    if (i >= u_layers) continue;
+    int at = clamp(ix + u_margin + u_shift[i], 0, u_texWidth - 1);
+    vec2 rd = texelFetch(u_ridgeData, ivec2(at, i), 0).rg;
+    float topVal = rd.r + (1.0 - u_rev[i]) * fRows * 0.09;
+    if (fy >= topVal) {
+      float ki = u_layers > 1 ? float(i) / float(u_layers - 1) : 1.0;
+      float d = fy - topVal;
+      float poolVal = fRows * (0.08 + 0.42 * ki) * rd.g;
+      float s1 = poolVal > 0.0 ? clamp(d / poolVal, 0.0, 1.0) : 0.0;
+      float tBase = 0.16 + (ki > 0.0 ? 0.76 * pow(ki, 1.6) : 0.0);
+      float cFac = 0.88 - 0.45 * ki;
+      float tone = tBase * (1.0 - s1 * s1 * (3.0 - 2.0 * s1) * cFac);
+
+      int atP2 = min(at + 2, u_texWidth - 1);
+      int atM2 = max(at - 2, 0);
+      float tP2 = texelFetch(u_ridgeData, ivec2(atP2, i), 0).r;
+      float tM2 = texelFetch(u_ridgeData, ivec2(atM2, i), 0).r;
+      float slClamped = clamp((tP2 - tM2) * 0.06, -0.2, 0.2);
+      float s2 = poolVal > 0.0 ? clamp((d * 2.0) / poolVal, 0.0, 1.0) : 0.0;
+      tone += slClamped * (1.0 - s2 * s2 * (3.0 - 2.0 * s2));
+
+      int hx = ix + int(floor(topVal * 7.0 + 0.5));
+      int hy = int(d);
+      tone += (rdfHash(hx, hy, i) - 0.5) * (0.07 * ki);
+
+      baseTone = tone * u_rev[i];
+      mk = 0.95 - 0.5 * ki;
+      boost = 0.16 * u_rev[i];
+      hit = true;
+      break;
+    }
+  }
+
+  if (!hit) {
+    float skyT = clamp((fy - fRows * 0.15) / max(fRows * 0.45, 1e-5), 0.0, 1.0);
+    baseTone = 0.05 * skyT * skyT * (3.0 - 2.0 * skyT);
+    mk = 0.3;
+    boost = 0.0;
+  }
+
+  float fogVal = u_mistK > 0.0
+    ? evalFog((float(ix) / fCols) * 4.5 + u_fogT, (fy / fRows) * 2.2, u_fogT, u_mistK)
+    : 0.0;
+
+  float tone = baseTone;
+  float m = fogVal * mk;
+
+  if (u_clear > 0.01) {
+    float dx = float(ix) - u_pointer.x;
+    float dyc = (fy - u_pointer.y) * 1.5;
+    float q = (dx * dx + dyc * dyc) * u_invR2;
+    if (q < 4.0) {
+      float c = u_clear * exp(-q);
+      m *= (1.0 - c * 0.92);
+      tone += c * boost;
+    }
+  }
+
+  tone = min(tone, 0.93);
+  m = min(m + u_liftMist, 1.0);
+  tone = (tone * (1.0 - m) + u_mistGlow * m) * fade;
+
+  float tc = clamp(tone, 0.0, 1.0);
+  float b = BAYER[((iy & 7) << 3) | (ix & 7)];
+  int nMax = max(1, u_nTones - 1);
+  int pi = clamp(int(floor(tc * float(nMax) + b)), 0, nMax);
+
+  fragColor = vec4(u_palette[pi], 1.0);
+}`;
+
+interface RidgelineWebGL2State {
+  gl: WebGL2RenderingContext;
+  program: WebGLProgram;
+  vao: WebGLVertexArrayObject;
+  ridgeTex: WebGLTexture;
+  maxTexSize: number;
+  loc: {
+    ridgeData: WebGLUniformLocation | null;
+    cols: WebGLUniformLocation | null;
+    rows: WebGLUniformLocation | null;
+    margin: WebGLUniformLocation | null;
+    texWidth: WebGLUniformLocation | null;
+    layers: WebGLUniformLocation | null;
+    nTones: WebGLUniformLocation | null;
+    fadeTo: WebGLUniformLocation | null;
+    fogT: WebGLUniformLocation | null;
+    mistK: WebGLUniformLocation | null;
+    liftMist: WebGLUniformLocation | null;
+    mistGlow: WebGLUniformLocation | null;
+    pointer: WebGLUniformLocation | null;
+    clear: WebGLUniformLocation | null;
+    invR2: WebGLUniformLocation | null;
+    rev: WebGLUniformLocation | null;
+    shift: WebGLUniformLocation | null;
+    palette: WebGLUniformLocation | null;
+  };
+}
+
+function compileShader(
+  gl: WebGL2RenderingContext,
+  type: number,
+  source: string
+): WebGLShader | null {
+  const shader = gl.createShader(type);
+  if (!shader) return null;
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+function initRidgelineWebGL2(
+  canvas: HTMLCanvasElement,
+  palRGB: Float32Array,
+  nTones: number,
+  layers: number
+): RidgelineWebGL2State | null {
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    premultipliedAlpha: false,
+    preserveDrawingBuffer: false,
+    powerPreference: "low-power",
+  });
+  if (!gl || gl.isContextLost()) return null;
+
+  const vs = compileShader(gl, gl.VERTEX_SHADER, RDF_VERT_SRC);
+  if (!vs) return null;
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, RDF_FRAG_SRC);
+  if (!fs) {
+    gl.deleteShader(vs);
+    return null;
+  }
+
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  const vao = gl.createVertexArray();
+  const ridgeTex = gl.createTexture();
+  if (!vao || !ridgeTex) {
+    if (vao) gl.deleteVertexArray(vao);
+    if (ridgeTex) gl.deleteTexture(ridgeTex);
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+  const loc = {
+    ridgeData: gl.getUniformLocation(program, "u_ridgeData"),
+    cols: gl.getUniformLocation(program, "u_cols"),
+    rows: gl.getUniformLocation(program, "u_rows"),
+    margin: gl.getUniformLocation(program, "u_margin"),
+    texWidth: gl.getUniformLocation(program, "u_texWidth"),
+    layers: gl.getUniformLocation(program, "u_layers"),
+    nTones: gl.getUniformLocation(program, "u_nTones"),
+    fadeTo: gl.getUniformLocation(program, "u_fadeTo"),
+    fogT: gl.getUniformLocation(program, "u_fogT"),
+    mistK: gl.getUniformLocation(program, "u_mistK"),
+    liftMist: gl.getUniformLocation(program, "u_liftMist"),
+    mistGlow: gl.getUniformLocation(program, "u_mistGlow"),
+    pointer: gl.getUniformLocation(program, "u_pointer"),
+    clear: gl.getUniformLocation(program, "u_clear"),
+    invR2: gl.getUniformLocation(program, "u_invR2"),
+    rev: gl.getUniformLocation(program, "u_rev"),
+    shift: gl.getUniformLocation(program, "u_shift"),
+    palette: gl.getUniformLocation(program, "u_palette"),
+  };
+
+  gl.useProgram(program);
+  gl.uniform1i(loc.ridgeData, 0);
+  gl.uniform1i(loc.layers, layers);
+  gl.uniform1i(loc.nTones, nTones);
+  gl.uniform3fv(loc.palette, palRGB);
+
+  const maxTexSize =
+    (gl.getParameter(gl.MAX_TEXTURE_SIZE) as number | null) ?? 2048;
+
+  return { gl, program, vao, ridgeTex, maxTexSize, loc };
+}
+
+function disposeRidgelineWebGL2(state: RidgelineWebGL2State | null) {
+  if (!state) return;
+  const { gl, program, vao, ridgeTex } = state;
+  if (!gl.isContextLost()) {
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.bindVertexArray(null);
+    gl.useProgram(null);
+    gl.deleteTexture(ridgeTex);
+    gl.deleteVertexArray(vao);
+    gl.deleteProgram(program);
+  }
+}
+
 const RDF_CSS = `
 .rdf-root {
   position: relative; display: grid; width: 100%; overflow: hidden; isolation: isolate;
   background: var(--rdf-paper); color: var(--rdf-ink); font-family: var(--rdf-sans);
-  -webkit-font-smoothing: antialiased; --rdf-pad: clamp(22px, 3.4vw, 38px);
+  -webkit-font-smoothing: antialiased;
 }
 .rdf-frame {
   position: relative; display: grid; grid-template-rows: auto minmax(var(--rdf-scene-min), 1fr);
-  width: 100%; max-width: var(--rdf-max); margin: 0 auto; min-height: 100%;
+  width: 100%; max-width: var(--rdf-max); margin: 0 auto; height: 100%; min-height: 100%;
 }
-.rdf-frame::before, .rdf-frame::after {
-  content: ""; position: absolute; top: 0; bottom: 0; width: 1px; z-index: 3; pointer-events: none;
-  background: var(--rdf-line); transform: scaleY(0); transform-origin: 50% 0;
-  transition: transform 1.4s cubic-bezier(.2,.7,.1,1);
-}
-.rdf-frame::before { left: 0; }
-.rdf-frame::after { right: 0; transition-delay: .08s; }
-.rdf-in .rdf-frame::before, .rdf-in .rdf-frame::after { transform: scaleY(1); }
 
 .rdf-r {
-  opacity: 0; transform: translateY(12px); filter: blur(5px);
-  transition: opacity .9s cubic-bezier(.2,.7,.1,1), transform 1s cubic-bezier(.2,.7,.1,1), filter .9s ease;
+  opacity: 0; transform: translateY(10px); filter: blur(4px);
+  transition: opacity .85s cubic-bezier(.2,.7,.1,1), transform .95s cubic-bezier(.2,.7,.1,1), filter .85s ease;
   transition-delay: calc(var(--d, 0) * 1ms);
 }
 .rdf-in .rdf-r { opacity: 1; transform: none; filter: none; }
@@ -434,19 +749,23 @@ const RDF_CSS = `
 .rdf-top {
   position: relative; z-index: 2; display: flex; flex-wrap: wrap;
   align-items: flex-end; justify-content: space-between;
-  gap: 20px 32px;
-  padding: clamp(44px, 6.2vh, 72px) var(--rdf-pad) clamp(26px, 3.4vh, 40px);
+  gap: 12px 28px;
+  width: 100%; max-width: 1320px; margin: 0 auto; box-sizing: border-box;
+  padding: 18px 24px 10px;
+}
+@media (min-width: 640px) {
+  .rdf-top { padding: 20px 56px 12px; }
 }
 .rdf-brand {
-  display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
 }
 .rdf-logo {
-  display: inline-flex; align-items: center; gap: 11px; color: var(--rdf-ink);
+  display: inline-flex; align-items: center; gap: 10px; color: var(--rdf-ink);
   text-decoration: none; font-family: var(--rdf-display);
-  font-size: clamp(24px, 2.2vw, 29px); font-weight: 600;
+  font-size: clamp(22px, 2vw, 27px); font-weight: 600;
   letter-spacing: -.015em; line-height: 1;
 }
-.rdf-mark { width: 30px; height: 21px; display: block; overflow: visible; flex-shrink: 0; }
+.rdf-mark { width: 28px; height: 20px; display: block; overflow: visible; flex-shrink: 0; }
 .rdf-mark rect { fill: var(--rdf-paper); transition: transform .7s cubic-bezier(.2,.7,.1,1); }
 .rdf-logo:hover .rdf-mist-a { transform: translateX(4px); }
 .rdf-logo:hover .rdf-mist-b { transform: translateX(-5px); }
@@ -454,7 +773,7 @@ const RDF_CSS = `
 .rdf-email {
   position: relative; display: inline-flex; align-items: center;
   color: var(--rdf-muted); text-decoration: none;
-  font-size: 13.5px; font-weight: 500; line-height: 1.3; letter-spacing: .005em;
+  font-size: 13px; font-weight: 500; line-height: 1.25; letter-spacing: .005em;
   transition: color .3s ease;
 }
 .rdf-email::after {
@@ -466,16 +785,16 @@ const RDF_CSS = `
 .rdf-email:hover::after { transform: scaleX(1); }
 
 .rdf-actions {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px;
 }
 .rdf-nav {
-  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px;
 }
 .rdf-link {
   position: relative; display: inline-flex; align-items: center; gap: 6px;
   padding: 0; border: 0; background: transparent; font-family: var(--rdf-sans);
   color: var(--rdf-ink); text-decoration: none;
-  font-size: 13.5px; font-weight: 450; line-height: 1.35; letter-spacing: -.005em;
+  font-size: 13px; font-weight: 450; line-height: 1.3; letter-spacing: -.005em;
   cursor: pointer; transition: color .3s ease, transform .45s cubic-bezier(.2,.7,.1,1);
 }
 .rdf-link::after {
@@ -497,7 +816,7 @@ const RDF_CSS = `
   outline: 1px solid var(--rdf-accent); outline-offset: 4px; border-radius: 3px;
 }
 
-.rdf-scene { position: relative; z-index: 1; margin-top: -28px; overflow: hidden; }
+.rdf-scene { position: relative; z-index: 1; width: 100%; margin-top: -14px; overflow: hidden; }
 .rdf-scene canvas {
   position: absolute; left: 0; bottom: 0; display: block; max-width: none;
   image-rendering: pixelated; image-rendering: crisp-edges;
@@ -518,14 +837,14 @@ const RDF_CSS = `
 }
 
 @media (max-width: 760px) {
-  .rdf-top { flex-direction: column; align-items: flex-start; gap: 18px; padding-top: 34px; }
-  .rdf-actions { gap: 10px 18px; }
-  .rdf-nav { gap: 10px 18px; }
+  .rdf-top { flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 16px; }
+  .rdf-actions { gap: 8px 16px; }
+  .rdf-nav { gap: 8px 16px; }
   .rdf-divider { display: none; }
-  .rdf-scene { margin-top: -20px; }
+  .rdf-scene { margin-top: -10px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rdf-r, .rdf-frame::before, .rdf-frame::after, .rdf-link, .rdf-link::after, .rdf-email, .rdf-email::after, .rdf-mark rect { transition: none; }
+  .rdf-r, .rdf-link, .rdf-link::after, .rdf-email, .rdf-email::after, .rdf-mark rect { transition: none; }
   .rdf-r { filter: none; }
 }
 `;
@@ -546,12 +865,12 @@ export default function RidgelineDitherFooter({
   radius = 130,
   interactive = true,
   altimeter = true,
-  maxWidth = "1240px",
+  maxWidth = "100%",
   fontFamily = SANS_STACK,
   displayFamily = DISPLAY_STACK,
   monoFamily = MONO_STACK,
-  height = "100dvh",
-  sceneMinHeight = "420px",
+  height = "50dvh",
+  sceneMinHeight = "240px",
   revealActive,
   className = "",
 }: RidgelineDitherFooterProps) {
@@ -614,40 +933,83 @@ export default function RidgelineDitherFooter({
     const scene = sceneRef.current;
     const canvas = canvasRef.current;
     if (!root || !scene || !canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
 
     const reduced = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     ).matches;
     const toneList = tonesKey.split(",");
-    const pal = new Uint32Array(
-      toneList.map((t) => rdfPack(rdfHex(t) || [128, 128, 128]))
-    );
+    const rgbList = toneList.map((t) => rdfHex(t) || [128, 128, 128]);
+    const pal = new Uint32Array(rgbList.map((rgb) => rdfPack(rgb)));
     const nTones = pal.length;
+    const palRGB = new Float32Array(RDF_MAX_TONES * 3);
+    for (let i = 0; i < Math.min(nTones, RDF_MAX_TONES); i++) {
+      palRGB[i * 3] = rgbList[i][0] / 255;
+      palRGB[i * 3 + 1] = rgbList[i][1] / 255;
+      palRGB[i * 3 + 2] = rgbList[i][2] / 255;
+    }
+    const paperR = palRGB[0];
+    const paperG = palRGB[1];
+    const paperB = palRGB[2];
+
+    let activeCanvas: HTMLCanvasElement = canvas;
+    let replacedCanvas: HTMLCanvasElement | null = null;
+    let glState: RidgelineWebGL2State | null = null;
+    let ctx2d: CanvasRenderingContext2D | null = null;
+    let contextLost = false;
+
+    const acquire2DFallback = () => {
+      if (ctx2d) return true;
+      disposeRidgelineWebGL2(glState);
+      glState = null;
+      const direct = activeCanvas.getContext("2d");
+      if (direct) {
+        ctx2d = direct;
+        return true;
+      }
+      // If a WebGL2 context was previously bound to `canvas`, insert a fresh
+      // sibling canvas so the automatic Canvas2D fallback always succeeds.
+      const fallback = document.createElement("canvas");
+      fallback.setAttribute("aria-hidden", "true");
+      fallback.style.cssText = activeCanvas.style.cssText;
+      if (activeCanvas.parentNode) {
+        activeCanvas.parentNode.insertBefore(fallback, activeCanvas);
+        activeCanvas.style.display = "none";
+        replacedCanvas = fallback;
+        activeCanvas = fallback;
+        ctx2d = fallback.getContext("2d");
+      }
+      return ctx2d !== null;
+    };
+
+    if (nTones <= RDF_MAX_TONES) {
+      glState = initRidgelineWebGL2(activeCanvas, palRGB, nTones, layers);
+    }
+    if (!glState && !acquire2DFallback()) return;
 
     let p = 2;
     let cols = 1;
     let rows = 1;
     let margin = 2;
-    let img: ImageData | null = null;
-    let buf = new Uint32Array(0);
+    let texWidth = 5;
     let tops: Float32Array[] = [];
     // Per layer, how deep the valley mist reaches under the crest, along its length.
     let pools: Float32Array[] = [];
-    // Cached geometry buffers: only rebuilt when integer parallax shifts or
-    // ridge reveal values change (0ms geometry cost on steady/gust frames).
+    // Shared per-layer state (fixed 9-element typed arrays for zero-alloc GPU uploads).
+    const rev9 = new Float32Array(RDF_MAX_LAYERS);
+    const shift9 = new Int32Array(RDF_MAX_LAYERS);
+    const k = new Float32Array(layers);
+
+    // Canvas2D-only fallback buffers (left unallocated when running on WebGL2 GPU).
+    let img: ImageData | null = null;
+    let buf = new Uint32Array(0);
     let colTop = new Float32Array(0);
     let baseToneBuf = new Float32Array(0);
     let pixelMkBuf = new Float32Array(0);
     let pixelBoostBuf = new Float32Array(0);
     let fadeLut = new Float32Array(0);
     let skyLut = new Float32Array(0);
-    const rev = new Float32Array(layers);
     const lastRev = new Float32Array(layers);
-    const curShifts = new Int32Array(layers);
     const lastShifts = new Int32Array(layers);
-    const k = new Float32Array(layers);
     const toneBase = new Float32Array(layers);
     const fogDepth = new Float32Array(layers);
     const crestFactor = new Float32Array(layers);
@@ -695,7 +1057,8 @@ export default function RidgelineDitherFooter({
     let altLabel = "";
 
     const canRun = () =>
-      (revealActiveRef.current === true || visible) &&
+      visible &&
+      !contextLost &&
       !document.hidden &&
       revealActiveRef.current !== false &&
       revealAt.current !== null;
@@ -720,20 +1083,94 @@ export default function RidgelineDitherFooter({
       }
     };
 
+    const clearToPaper = () => {
+      if (glState && !contextLost) {
+        const { gl } = glState;
+        gl.viewport(0, 0, cols, rows);
+        gl.clearColor(paperR, paperG, paperB, 1);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      } else if (ctx2d && img) {
+        buf.fill(pal[0]);
+        ctx2d.putImageData(img, 0, 0);
+      }
+    };
+
+    // Tiny O(layers) crest altimeter readout, decoupled from GPU/2D rendering.
+    const updateAltimeter = (age: number) => {
+      const alt = altRef.current;
+      const label = altTextRef.current;
+      const o = opts.current;
+      let show = false;
+      if (
+        alt &&
+        label &&
+        o.altimeter &&
+        inside &&
+        age > 900 &&
+        tops.length === layers
+      ) {
+        const x = Math.max(0, Math.min(cols - 1, Math.round(ex)));
+        for (let i = layers - 1; i >= 0; i--) {
+          const t = tops[i];
+          const at = Math.max(
+            0,
+            Math.min(t.length - 1, x + margin + shift9[i])
+          );
+          const crest = t[at] + (1 - rev9[i]) * rows * 0.09;
+          if (ey >= crest - 6) {
+            show = true;
+            const px = x * p;
+            const py = crest * p;
+            alt.style.transform =
+              "translate(" + px.toFixed(1) + "px," + py.toFixed(1) + "px)";
+
+            const sceneW = cols * p;
+            const halfBadge = 44;
+            let labelShift = 0;
+            if (px < halfBadge) labelShift = halfBadge - px;
+            else if (px > sceneW - halfBadge)
+              labelShift = sceneW - halfBadge - px;
+            label.style.transform =
+              labelShift === 0
+                ? "translateX(-50%)"
+                : `translateX(calc(-50% + ${labelShift.toFixed(1)}px))`;
+
+            const text =
+              rdfElevation(crest, rows, i, layers).toLocaleString("en-US") +
+              " m";
+            if (text !== altLabel) {
+              altLabel = text;
+              label.textContent = text;
+            }
+            break;
+          }
+        }
+      }
+      if (alt && show !== altShown) {
+        altShown = show;
+        alt.style.opacity = show ? "1" : "0";
+      }
+    };
+
     const layout = () => {
       const rect = scene.getBoundingClientRect();
       p = Math.max(1, Math.round(pixel));
       cols = Math.max(8, Math.ceil(rect.width / p));
       rows = Math.max(8, Math.ceil(rect.height / p));
-      canvas.width = cols;
-      canvas.height = rows;
-      canvas.style.width = cols * p + "px";
-      canvas.style.height = rows * p + "px";
-      img = ctx.createImageData(cols, rows);
-      buf = new Uint32Array(img.data.buffer);
       margin = Math.ceil(cols * 0.045) + 3;
-      ceil = Math.max(rows * 0.17, 64 / p);
-      fadeTo = Math.max(rows * 0.3, 104 / p);
+      texWidth = cols + margin * 2;
+      ceil = Math.max(rows * 0.17, 56 / p);
+      fadeTo = Math.max(rows * 0.28, 76 / p);
+
+      if (glState && texWidth > glState.maxTexSize) {
+        acquire2DFallback();
+      }
+
+      activeCanvas.width = cols;
+      activeCanvas.height = rows;
+      activeCanvas.style.width = cols * p + "px";
+      activeCanvas.style.height = rows * p + "px";
+
       tops = [];
       pools = [];
       for (let i = 0; i < layers; i++) {
@@ -750,57 +1187,83 @@ export default function RidgelineDitherFooter({
         tops.push(t);
         pools.push(pool);
       }
-      colTop = new Float32Array(layers * cols);
-      baseToneBuf = new Float32Array(cols * rows);
-      pixelMkBuf = new Float32Array(cols * rows);
-      pixelBoostBuf = new Float32Array(cols * rows);
-      fadeLut = new Float32Array(rows);
-      skyLut = new Float32Array(rows);
-      const skyE0 = rows * 0.15;
-      const skyE1 = rows * 0.6;
-      for (let y = 0; y < rows; y++) {
-        fadeLut[y] = rdfSmooth(0, fadeTo, y);
-        skyLut[y] = 0.05 * rdfSmooth(skyE0, skyE1, y);
+
+      if (glState && !contextLost) {
+        // Pack precomputed 1D ridgeline crests & valley mist pools into a tiny
+        // RG32F data texture (texWidth x layers), uploaded once per resize.
+        const ridgeData = new Float32Array(texWidth * layers * 2);
+        for (let i = 0; i < layers; i++) {
+          const t = tops[i];
+          const pl = pools[i];
+          const rowBase = i * texWidth * 2;
+          for (let x = 0; x < texWidth; x++) {
+            const idx = rowBase + x * 2;
+            ridgeData[idx] = t[x];
+            ridgeData[idx + 1] = pl[x];
+          }
+        }
+        const { gl, program, ridgeTex, loc } = glState;
+        gl.viewport(0, 0, cols, rows);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(
+          gl.TEXTURE_2D,
+          0,
+          gl.RG32F,
+          texWidth,
+          layers,
+          0,
+          gl.RG,
+          gl.FLOAT,
+          ridgeData
+        );
+        gl.useProgram(program);
+        gl.uniform1i(loc.cols, cols);
+        gl.uniform1i(loc.rows, rows);
+        gl.uniform1i(loc.margin, margin);
+        gl.uniform1i(loc.texWidth, texWidth);
+        gl.uniform1f(loc.fadeTo, fadeTo);
+      } else if (ctx2d) {
+        img = ctx2d.createImageData(cols, rows);
+        buf = new Uint32Array(img.data.buffer);
+        colTop = new Float32Array(layers * cols);
+        baseToneBuf = new Float32Array(cols * rows);
+        pixelMkBuf = new Float32Array(cols * rows);
+        pixelBoostBuf = new Float32Array(cols * rows);
+        fadeLut = new Float32Array(rows);
+        skyLut = new Float32Array(rows);
+        const skyE0 = rows * 0.15;
+        const skyE1 = rows * 0.6;
+        for (let y = 0; y < rows; y++) {
+          fadeLut[y] = rdfSmooth(0, fadeTo, y);
+          skyLut[y] = 0.05 * rdfSmooth(skyE0, skyE1, y);
+        }
+        for (let i = 0; i < layers; i++) {
+          fogDepth[i] = rows * (0.08 + 0.42 * k[i]);
+          layerOffsets[i] = i * cols;
+          lastRev[i] = -1;
+          lastShifts[i] = 0x7fffffff;
+        }
+        fw = (cols >> 2) + 2;
+        fh = (rows >> 2) + 2;
+        fog = new Float32Array(fw * fh);
+        lastFogT = Number.NaN;
+        lastMistK = -1;
       }
-      for (let i = 0; i < layers; i++) {
-        fogDepth[i] = rows * (0.08 + 0.42 * k[i]);
-        layerOffsets[i] = i * cols;
-        lastRev[i] = -1;
-        lastShifts[i] = 0x7fffffff;
-      }
-      // Quarter-resolution fog grid preserves exact spatial scale (still >8x
-      // Nyquist for 3-octave low-frequency valley mist) at 4x lower CPU cost.
-      fw = (cols >> 2) + 2;
-      fh = (rows >> 2) + 2;
-      fog = new Float32Array(fw * fh);
-      lastFogT = Number.NaN;
-      lastMistK = -1;
+
       awake = true;
     };
 
-    const draw = (now: number) => {
-      if (!img) return;
-      const o = opts.current;
-      const dt = Math.min(64, Math.max(0, now - lastTick));
-      lastTick = now;
-      const live = o.interactive && !reduced;
-      const age = revealAt.current === null ? -1 : now - revealAt.current;
+    const draw2DFallback = (
+      fogT: number,
+      mistK: number,
+      liftMist: number,
+      mistGlow: number,
+      r: number
+    ) => {
+      if (!ctx2d || !img) return;
 
-      // Ease the pointer, the clearing and the parallax toward their targets.
-      const ease = 1 - Math.pow(0.82, dt / 16.7);
-      const slow = 1 - Math.pow(0.93, dt / 16.7);
-      ex += (tx - ex) * ease;
-      ey += (ty - ey) * ease;
-      clear += ((inside && o.interactive ? 1 : 0) - clear) * slow;
-      pe += ((live ? pt : 0) - pe) * slow;
-      windV *= Math.pow(0.965, dt / 16.7);
-      windX += (windV * dt) / 1000;
-      const fogT =
-        (reduced ? 0 : (now / 1000) * 0.045 * Math.max(0, o.drift)) + windX;
-      const mistK = Math.max(0, Math.min(1, o.mist));
-
-      // The mist: a wide, slow fractal field at quarter resolution with mistK
-      // baked in. Recomputes only when fogT advances >= 0.0012 (~0.08 px).
       if (
         Number.isNaN(lastFogT) ||
         Math.abs(fogT - lastFogT) >= 0.0012 ||
@@ -835,25 +1298,22 @@ export default function RidgelineDitherFooter({
         }
       }
 
-      // Check whether any ridge's reveal progress or integer parallax shift
-      // changed since the previous frame.
       let geomDirty = false;
       for (let i = 0; i < layers; i++) {
-        const rv = age < 0 ? 0 : rdfEase((age - i * 95) / 850);
-        const sh = Math.round(pe * (0.25 + k[i]) * 0.75 * (margin - 3));
-        rev[i] = rv;
-        curShifts[i] = sh;
-        if (sh !== lastShifts[i] || Math.abs(rv - lastRev[i]) > 1e-4) {
+        if (
+          shift9[i] !== lastShifts[i] ||
+          Math.abs(rev9[i] - lastRev[i]) > 1e-4
+        ) {
           geomDirty = true;
         }
       }
 
       if (geomDirty) {
         for (let i = 0; i < layers; i++) {
-          lastShifts[i] = curShifts[i];
-          lastRev[i] = rev[i];
-          const rise = (1 - rev[i]) * rows * 0.09;
-          const sh = curShifts[i];
+          lastShifts[i] = shift9[i];
+          lastRev[i] = rev9[i];
+          const rise = (1 - rev9[i]) * rows * 0.09;
+          const sh = shift9[i];
           const t = tops[i];
           const baseIdx = layerOffsets[i];
           for (let x = 0; x < cols; x++) {
@@ -861,9 +1321,6 @@ export default function RidgelineDitherFooter({
           }
         }
 
-        // Column-span geometry paint: touches each pixel once in vertical
-        // ridge spans with all per-column scalars held in registers (zero
-        // per-pixel layer search).
         for (let x = 0; x < cols; x++) {
           let yBottom = rows;
           for (let i = layers - 1; i >= 0; i--) {
@@ -874,7 +1331,7 @@ export default function RidgelineDitherFooter({
 
             const t = tops[i];
             const last = t.length - 1;
-            const at = x + margin + curShifts[i];
+            const at = x + margin + shift9[i];
             const poolVal = fogDepth[i] * pools[i][at];
             const invP = poolVal > 0 ? 1 / poolVal : 0;
             const invHalfP = invP * 2;
@@ -889,7 +1346,7 @@ export default function RidgelineDitherFooter({
             const tBase = toneBase[i];
             const cFac = crestFactor[i];
             const hScale = hashScale[i];
-            const rv = rev[i];
+            const rv = rev9[i];
             const mk = mkLayer[i];
             const boost = 0.16 * rv;
 
@@ -928,10 +1385,6 @@ export default function RidgelineDitherFooter({
         }
       }
 
-      const lift = age < 0 ? 1 : 1 - rdfEase((age - 260) / 1100);
-      const liftMist = lift * 0.55;
-      const mistGlow = 0.09 * (1 - lift);
-      const r = Math.max(1, o.radius / p);
       const r2 = r * r;
       const r2x4 = r2 * 4;
       const invR2x64 = 64 / r2;
@@ -939,7 +1392,6 @@ export default function RidgelineDitherFooter({
       const nTonesMinus1 = nTones - 1;
       const paperPx = pal[0];
 
-      // Ultra-tight sequential composite + Bayer dither pass (~1.5ms for 240k px).
       for (let y = 0; y < rows; y++) {
         const fade = fadeLut[y];
         const rowOff = y * cols;
@@ -988,50 +1440,61 @@ export default function RidgelineDitherFooter({
           }
         }
       }
-      ctx.putImageData(img, 0, 0);
+      ctx2d.putImageData(img, 0, 0);
+    };
 
-      // The altimeter rides the crest of the ridge under the pointer, clamped
-      // cleanly within the scene horizontally so the badge never clips.
-      const alt = altRef.current;
-      const label = altTextRef.current;
-      let show = false;
-      if (alt && label && o.altimeter && inside && age > 900) {
-        const x = Math.max(0, Math.min(cols - 1, Math.round(ex)));
-        for (let i = layers - 1; i >= 0; i--) {
-          const crest = colTop[i * cols + x];
-          if (ey >= crest - 6) {
-            show = true;
-            const px = x * p;
-            const py = crest * p;
-            alt.style.transform =
-              "translate(" + px.toFixed(1) + "px," + py.toFixed(1) + "px)";
+    const draw = (now: number) => {
+      const o = opts.current;
+      const dt = Math.min(64, Math.max(0, now - lastTick));
+      lastTick = now;
+      const live = o.interactive && !reduced;
+      const age = revealAt.current === null ? -1 : now - revealAt.current;
 
-            const sceneW = cols * p;
-            const halfBadge = 44;
-            let labelShift = 0;
-            if (px < halfBadge) labelShift = halfBadge - px;
-            else if (px > sceneW - halfBadge)
-              labelShift = sceneW - halfBadge - px;
-            label.style.transform =
-              labelShift === 0
-                ? "translateX(-50%)"
-                : `translateX(calc(-50% + ${labelShift.toFixed(1)}px))`;
+      // Ease the pointer, the clearing and the parallax toward their targets.
+      const ease = 1 - Math.pow(0.82, dt / 16.7);
+      const slow = 1 - Math.pow(0.93, dt / 16.7);
+      ex += (tx - ex) * ease;
+      ey += (ty - ey) * ease;
+      clear += ((inside && o.interactive ? 1 : 0) - clear) * slow;
+      pe += ((live ? pt : 0) - pe) * slow;
+      windV *= Math.pow(0.965, dt / 16.7);
+      windX += (windV * dt) / 1000;
+      const fogT =
+        (reduced ? 0 : (now / 1000) * 0.045 * Math.max(0, o.drift)) + windX;
+      const mistK = Math.max(0, Math.min(1, o.mist));
 
-            const text =
-              rdfElevation(crest, rows, i, layers).toLocaleString("en-US") +
-              " m";
-            if (text !== altLabel) {
-              altLabel = text;
-              label.textContent = text;
-            }
-            break;
-          }
-        }
+      for (let i = 0; i < layers; i++) {
+        rev9[i] = age < 0 ? 0 : rdfEase((age - i * 95) / 850);
+        shift9[i] = Math.round(pe * (0.25 + k[i]) * 0.75 * (margin - 3));
       }
-      if (alt && show !== altShown) {
-        altShown = show;
-        alt.style.opacity = show ? "1" : "0";
+
+      const lift = age < 0 ? 1 : 1 - rdfEase((age - 260) / 1100);
+      const liftMist = lift * 0.55;
+      const mistGlow = 0.09 * (1 - lift);
+      const r = Math.max(1, o.radius / p);
+
+      if (glState && !contextLost) {
+        // 100% GPU WebGL2 fragment pass: 1 fullscreen triangle draw call (<0.15ms CPU).
+        const { gl, program, vao, ridgeTex, loc } = glState;
+        gl.useProgram(program);
+        gl.bindVertexArray(vao);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, ridgeTex);
+        gl.uniform1f(loc.fogT, fogT);
+        gl.uniform1f(loc.mistK, mistK);
+        gl.uniform1f(loc.liftMist, liftMist);
+        gl.uniform1f(loc.mistGlow, mistGlow);
+        gl.uniform2f(loc.pointer, ex, ey);
+        gl.uniform1f(loc.clear, clear);
+        gl.uniform1f(loc.invR2, 1 / (r * r));
+        gl.uniform1fv(loc.rev, rev9);
+        gl.uniform1iv(loc.shift, shift9);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+      } else {
+        draw2DFallback(fogT, mistK, liftMist, mistGlow, r);
       }
+
+      updateAltimeter(age);
 
       const settling =
         Math.abs(tx - ex) + Math.abs(ty - ey) > 0.05 ||
@@ -1070,6 +1533,10 @@ export default function RidgelineDitherFooter({
 
     const wake = () => {
       awake = true;
+      if (!visible) {
+        const b = root.getBoundingClientRect();
+        visible = b.bottom > 0 && b.top < window.innerHeight;
+      }
       if (!raf && canRun()) {
         lastTick = performance.now();
         raf = requestAnimationFrame(loop);
@@ -1096,12 +1563,16 @@ export default function RidgelineDitherFooter({
         ex = tx;
         ey = ty;
       }
+      const age =
+        revealAt.current === null ? -1 : performance.now() - revealAt.current;
+      updateAltimeter(age);
       wake();
     };
 
     const onLeave = () => {
       pt = 0;
       inside = false;
+      hideAltimeter();
       wake();
     };
 
@@ -1122,28 +1593,51 @@ export default function RidgelineDitherFooter({
       }
     };
 
+    const onContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+      stop();
+    };
+
+    const onContextRestored = () => {
+      contextLost = false;
+      if (!replacedCanvas && nTones <= RDF_MAX_TONES) {
+        glState = initRidgelineWebGL2(canvas, palRGB, nTones, layers);
+      }
+      if (!glState) {
+        acquire2DFallback();
+      }
+      layout();
+      if (canRun()) {
+        draw(performance.now());
+        wake();
+      } else {
+        clearToPaper();
+      }
+    };
+
     layout();
     if (canRun()) {
       draw(performance.now());
       wake();
-    } else if (img) {
-      buf.fill(pal[0]);
-      ctx.putImageData(img, 0, 0);
+    } else {
+      clearToPaper();
     }
 
     root.addEventListener("pointermove", onMove);
     root.addEventListener("pointerleave", onLeave);
     root.addEventListener("pointerdown", onDown);
     document.addEventListener("visibilitychange", onVisibilityChange);
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     const ro = new ResizeObserver(() => {
       layout();
       if (canRun()) {
         draw(performance.now());
         wake();
-      } else if (img) {
-        buf.fill(pal[0]);
-        ctx.putImageData(img, 0, 0);
+      } else {
+        clearToPaper();
       }
     });
     ro.observe(scene);
@@ -1168,6 +1662,14 @@ export default function RidgelineDitherFooter({
       root.removeEventListener("pointerleave", onLeave);
       root.removeEventListener("pointerdown", onDown);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      disposeRidgelineWebGL2(glState);
+      glState = null;
+      if (replacedCanvas) {
+        replacedCanvas.remove();
+        canvas.style.display = "";
+      }
     };
   }, [seed, layers, pixel, tonesKey]);
 

@@ -1,74 +1,29 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
-import * as THREE from "three";
-import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import React, { useEffect, useRef, useState } from "react";
 import { protoAwards, type ProtoAward } from "./studioData";
+import type {
+  ArenaSurfaceSource,
+  AwardsArenaEngine,
+  AwardsArenaWorkerIn,
+  AwardsArenaWorkerOut,
+  CursorMode,
+  MineralPalette,
+} from "./awardsArenaWorker";
+import type {
+  AwardsMineralWorkerIn,
+  AwardsMineralWorkerOut,
+  MineralWorkerSpec,
+} from "./awardsMineralWorker";
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
-const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
-const FONT_MONO = "var(--font-geist-mono), ui-monospace, monospace";
 
-// Compact circular stone cabochon geometry & physics constants (world units)
-const COIN_RADIUS = 0.88;
-const COIN_DIAMETER = COIN_RADIUS * 2;
-const INLAY_RADIUS = 0.696;
-const INLAY_EDGE_Z = 0.118;
-const INLAY_APEX_Z = 0.14;
-const STONE_SEGMENTS = 128;
-const WALL_PADDING = 0.22;
-const WALL_RESTITUTION = 0.78;
-const COIN_RESTITUTION = 0.86;
-const MAX_THROW_SPEED = 15.5;
-const CLICK_THRESHOLD_PX = 5;
-const VELOCITY_WINDOW_MS = 48;
-const CAMERA_FOV = 22;
-
-const IDENTITY_QUAT = new THREE.Quaternion();
-const FLIP_AXIS = new THREE.Vector3(0.14, 1, 0.06).normalize();
-
-type RGB = [number, number, number];
-type MineralPattern = "jade" | "slate" | "agate" | "travertine";
-
-type MineralPalette = {
-  id: string;
-  pattern: MineralPattern;
-  seed: number;
-  // Marbled river-stone body colors (RGB 0..255)
-  stoneBase: RGB;
-  stoneDeep: RGB;
-  stoneVein: RGB;
-  stoneHighlight: RGB;
-  // Physical stone sheen & dew halo
-  sheenHex: number;
-  emissiveHex: number;
-  dewTintHex: number;
-  clearcoat: number;
-  clearcoatRoughness: number;
-  baseRoughness: number;
-  // Front inlaid alabaster / limestone / travertine face
-  inlayCenter: string;
-  inlayMid: string;
-  inlayEdge: string;
-  inlayWashInner: string;
-  inlayWashOuter: string;
-  inlayRingOuter: string;
-  inlayRingInner: string;
-  // Botanical illustration & crisp high-contrast typography inks
-  inkTitle: string;
-  inkIssuer: string;
-  inkBotanicalDark: string;
-  inkBotanicalMid: string;
-  inkYear: string;
-  // Rear carved stone monogram inks
-  rearInk: string;
-  rearHighlight: string;
-  // Micro-legend UI accent (ZERO gold)
-  legendBarHex: string;
-  legendTextHex: string;
-  legendDotHex: string;
-};
+const MAX_RENDER_DPR = 1.5;
+const PREWARM_MARGIN_PX = 2400;
+const VIEWPORT_MARGIN_PX = 40;
+const PREWARM_ROOT_MARGIN = `${PREWARM_MARGIN_PX}px 0px ${PREWARM_MARGIN_PX}px 0px`;
+const VIEWPORT_ROOT_MARGIN = `${VIEWPORT_MARGIN_PX}px 0px ${VIEWPORT_MARGIN_PX}px 0px`;
 
 const MINERAL_PALETTES: MineralPalette[] = [
   {
@@ -100,9 +55,6 @@ const MINERAL_PALETTES: MineralPalette[] = [
     inkYear: "#244738",
     rearInk: "#11241B",
     rearHighlight: "rgba(218, 238, 228, 0.56)",
-    legendBarHex: "#2B5945",
-    legendTextHex: "#1B4231",
-    legendDotHex: "#628E7B",
   },
   {
     // 1: Grand Prize, Synovate — Glacier Sea-Glass & River Slate (Mountain Cedar & Mist Sprig)
@@ -133,9 +85,6 @@ const MINERAL_PALETTES: MineralPalette[] = [
     inkYear: "#244156",
     rearInk: "#10202C",
     rearHighlight: "rgba(222, 237, 248, 0.58)",
-    legendBarHex: "#2C4E66",
-    legendTextHex: "#1C3A50",
-    legendDotHex: "#6A8AA1",
   },
   {
     // 2: Eagle Scout — Moss Agate & Forest Pine (Pine Bough & Mountain Crest)
@@ -167,9 +116,6 @@ const MINERAL_PALETTES: MineralPalette[] = [
     // Luminous frosted-jade incised hallmark on dark moss agate (museum carved stone contrast!)
     rearInk: "#E6F2E9",
     rearHighlight: "rgba(15, 32, 22, 0.72)",
-    legendBarHex: "#244733",
-    legendTextHex: "#173624",
-    legendDotHex: "#4B6D56",
   },
   {
     // 3: President's Volunteer Service Award — River Travertine & Frosted Sage Quartz (Olive / Laurel Sprig)
@@ -200,11 +146,24 @@ const MINERAL_PALETTES: MineralPalette[] = [
     inkYear: "#324635",
     rearInk: "#172219",
     rearHighlight: "rgba(232, 238, 226, 0.56)",
-    legendBarHex: "#3C5241",
-    legendTextHex: "#283B2C",
-    legendDotHex: "#7A8672",
   },
 ];
+
+const STONE_PALETTES: MineralPalette[] = protoAwards.map(
+  (_, idx) => MINERAL_PALETTES[idx % MINERAL_PALETTES.length]
+);
+
+const STONE_MINERAL_SPECS: MineralWorkerSpec[] = STONE_PALETTES.map(
+  (palette, idx) => ({
+    index: idx,
+    pattern: palette.pattern,
+    seed: palette.seed,
+    stoneBase: palette.stoneBase,
+    stoneDeep: palette.stoneDeep,
+    stoneVein: palette.stoneVein,
+    stoneHighlight: palette.stoneHighlight,
+  })
+);
 
 type ResolvedFonts = {
   harvey: string;
@@ -213,81 +172,21 @@ type ResolvedFonts = {
   mono: string;
 };
 
-type VelocitySample = {
-  x: number;
-  y: number;
-  t: number;
+type ArenaWorkerBridge = {
+  worker: Worker;
+  mineralWorker: Worker | null;
+  terminated: boolean;
+  disposeTimer: ReturnType<typeof setTimeout> | null;
+  sentFrontMask: number;
+  sentRearMask: number;
+  lastW: number;
+  lastH: number;
+  lastDpr: number;
 };
 
-type StoneRig = {
-  index: number;
-  palette: MineralPalette;
-  root: THREE.Group;
-  body: THREE.Group;
-  hitMesh: THREE.Mesh;
-  stoneBodyMat: THREE.MeshPhysicalMaterial;
-  dewHaloMat: THREE.MeshPhysicalMaterial;
-  frontFaceMat: THREE.MeshPhysicalMaterial;
-  rearFaceMat: THREE.MeshPhysicalMaterial;
-  frontCanvas: HTMLCanvasElement;
-  frontTexture: THREE.CanvasTexture;
-  rearCanvas: HTMLCanvasElement;
-  rearTexture: THREE.CanvasTexture;
-  rearBumpCanvas: HTMLCanvasElement;
-  rearBumpTexture: THREE.CanvasTexture;
-  stoneAlbedoTex: THREE.CanvasTexture;
-  stoneNormalTex: THREE.DataTexture;
-  stoneRoughTex: THREE.DataTexture;
-  shadowMesh: THREE.Mesh;
-  shadowMat: THREE.MeshBasicMaterial;
-  // Layout & ambient motion
-  homeX: number;
-  homeY: number;
-  phase: number;
-  // Physics state (arena plane XY + vertical lift Z)
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  // 3D tumble orientation & angular velocity (rad/s)
-  quat: THREE.Quaternion;
-  angVelX: number;
-  angVelY: number;
-  angVelZ: number;
-  // Celebratory click 360deg flip state
-  flipActive: boolean;
-  flipProgress: number;
-  flipDuration: number;
-  flipDir: number;
-  flipBaseQuat: THREE.Quaternion;
-  // Tactile hover & drag polish
-  hoverAmount: number;
-  grabAmount: number;
-  tiltX: number;
-  tiltY: number;
-  scale: number;
-};
-
-type ArenaController = {
-  setCaptionHover: (index: number | null) => void;
-  flipCoin: (index: number) => void;
-  resetLayout: () => void;
-};
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : v;
-}
-
-function lerp(a: number, b: number, t: number): number {
-  return a + (b - a) * t;
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
-  return t * t * (3 - 2 * t);
-}
+// WeakMap keyed by HTMLCanvasElement guarantees React StrictMode double-mount safety
+// since transferControlToOffscreen() can only be invoked once per canvas element.
+const arenaBridges = new WeakMap<HTMLCanvasElement, ArenaWorkerBridge>();
 
 function cubicBezier(
   p0: number,
@@ -303,6 +202,12 @@ function cubicBezier(
     3 * mt * t * t * p2 +
     t * t * t * p3
   );
+}
+
+function nextAnimationFrame(): Promise<void> {
+  return new Promise((resolve) => {
+    window.requestAnimationFrame(() => resolve());
+  });
 }
 
 function resolveLoadedFonts(): ResolvedFonts {
@@ -328,688 +233,6 @@ function resolveLoadedFonts(): ResolvedFonts {
     sans: [geistSans, "system-ui", "sans-serif"].filter(Boolean).join(", "),
     mono: [geistMono, "ui-monospace", "monospace"].filter(Boolean).join(", "),
   };
-}
-
-/**
- * Deterministic seeded permutation table + fast 3D value noise for seamless
- * periodic mineral stone veining (zero UV seam around 360deg cabochon rim).
- */
-function createSeededNoise(seed: number) {
-  const perm = new Uint8Array(512);
-  const vals = new Float32Array(256);
-  let s = seed | 1;
-  const nextRand = () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
-
-  for (let i = 0; i < 256; i++) {
-    perm[i] = i;
-    vals[i] = nextRand();
-  }
-  for (let i = 255; i > 0; i--) {
-    const j = Math.floor(nextRand() * (i + 1));
-    const tmp = perm[i];
-    perm[i] = perm[j];
-    perm[j] = tmp;
-  }
-  for (let i = 0; i < 256; i++) {
-    perm[i + 256] = perm[i];
-  }
-
-  const hash3 = (x: number, y: number, z: number): number => {
-    const xi = x & 255;
-    const yi = y & 255;
-    const zi = z & 255;
-    return vals[perm[perm[perm[xi] + yi] + zi]];
-  };
-
-  const noise3 = (x: number, y: number, z: number): number => {
-    const xi = Math.floor(x);
-    const yi = Math.floor(y);
-    const zi = Math.floor(z);
-    const xf = x - xi;
-    const yf = y - yi;
-    const zf = z - zi;
-    const u = xf * xf * (3 - 2 * xf);
-    const v = yf * yf * (3 - 2 * yf);
-    const w = zf * zf * (3 - 2 * zf);
-
-    const n000 = hash3(xi, yi, zi);
-    const n100 = hash3(xi + 1, yi, zi);
-    const n010 = hash3(xi, yi + 1, zi);
-    const n110 = hash3(xi + 1, yi + 1, zi);
-    const n001 = hash3(xi, yi, zi + 1);
-    const n101 = hash3(xi + 1, yi, zi + 1);
-    const n011 = hash3(xi, yi + 1, zi + 1);
-    const n111 = hash3(xi + 1, yi + 1, zi + 1);
-
-    const nx00 = n000 + (n100 - n000) * u;
-    const nx10 = n010 + (n110 - n010) * u;
-    const nx01 = n001 + (n101 - n001) * u;
-    const nx11 = n011 + (n111 - n011) * u;
-
-    const nxy0 = nx00 + (nx10 - nx00) * v;
-    const nxy1 = nx01 + (nx11 - nx01) * v;
-    return nxy0 + (nxy1 - nxy0) * w;
-  };
-
-  const fbm3 = (x: number, y: number, z: number, octaves = 4): number => {
-    let sum = 0;
-    let amp = 0.5;
-    let norm = 0;
-    let freq = 1;
-    for (let i = 0; i < octaves; i++) {
-      sum += noise3(x * freq, y * freq, z * freq) * amp;
-      norm += amp;
-      amp *= 0.5;
-      freq *= 2.03;
-    }
-    return sum / norm;
-  };
-
-  return { noise3, fbm3 };
-}
-
-/**
- * Evaluates a mineral stone's organic color, micro-height, and surface roughness
- * at any 3D sample point (used identically on both the 3D rim body and rear face).
- */
-function sampleMineralSurface(
-  palette: MineralPalette,
-  noise: ReturnType<typeof createSeededNoise>,
-  nx: number,
-  ny: number,
-  nz: number,
-  bandCoord: number
-): { r: number; g: number; b: number; h: number; rough: number } {
-  const { fbm3, noise3 } = noise;
-  const w1 = fbm3(nx * 1.15 + 3.1, ny * 1.15 - 1.7, nz * 1.15 + 2.4, 3);
-  const w2 = fbm3(nx * 2.2 - 4.5, ny * 2.2 + 2.1, nz * 2.2 - 0.9, 3);
-  const microGrain = noise3(nx * 18.5, ny * 18.5, nz * 18.5);
-  const fineMica = noise3(nx * 36.0 + 7.2, ny * 36.0 - 3.3, nz * 36.0 + 5.1);
-
-  let deepMix = 0;
-  let veinMix = 0;
-  let hiMix = 0;
-  let h = 0.5;
-  let rough = 0.34;
-
-  if (palette.pattern === "jade") {
-    // Silky translucent misty alpine jade clouds + gossamer pale celadon wisps
-    const cloud = fbm3(
-      nx * 1.35 + (w1 - 0.5) * 1.9,
-      ny * 1.35 + (w2 - 0.5) * 1.9,
-      nz * 1.35 + (w1 - 0.5) * 1.4,
-      4
-    );
-    const wisp = Math.pow(
-      1 - Math.abs(Math.sin((bandCoord * 3.8 + cloud * 4.4) * Math.PI)),
-      3.5
-    );
-    deepMix = smoothstep(0.54, 0.84, cloud) * 0.62;
-    veinMix = smoothstep(0.32, 0.62, w2) * 0.46;
-    hiMix = smoothstep(0.18, 0.52, 1 - cloud) * 0.45 + wisp * 0.34;
-    h = 0.5 + (cloud - 0.5) * 0.28 + wisp * 0.14 + (microGrain - 0.5) * 0.1;
-    rough = 0.26 + deepMix * 0.12 - wisp * 0.06 + (microGrain - 0.5) * 0.07;
-  } else if (palette.pattern === "slate") {
-    // River-smoothed glacial slate strata + frosted sea-glass mineral shimmer
-    const strata =
-      0.5 +
-      0.5 * Math.sin(bandCoord * 13.5 + (w1 - 0.5) * 4.6 + (w2 - 0.5) * 1.8);
-    const frost = smoothstep(0.56, 0.82, w1 * 0.65 + w2 * 0.35);
-    const veinLine = Math.pow(
-      1 - Math.abs(Math.sin(bandCoord * 7.2 + w2 * 5.2)),
-      6.0
-    );
-    deepMix = smoothstep(0.58, 0.92, strata) * 0.58;
-    veinMix = smoothstep(0.25, 0.7, strata) * 0.42;
-    hiMix = frost * 0.52 + veinLine * 0.36;
-    h = 0.5 + (strata - 0.5) * 0.34 + veinLine * 0.18 + (microGrain - 0.5) * 0.14;
-    rough = 0.3 + deepMix * 0.14 - veinLine * 0.08 + (microGrain - 0.5) * 0.09;
-  } else if (palette.pattern === "agate") {
-    // Rich alpine moss-agate concentric banding + translucent pine chalcedony veins
-    const agateWave = fbm3(
-      nx * 1.8 + (w1 - 0.5) * 2.4,
-      ny * 1.8 + (w2 - 0.5) * 2.4,
-      nz * 1.8 + (w1 - 0.5) * 1.8,
-      4
-    );
-    const band =
-      0.5 + 0.5 * Math.sin((bandCoord * 6.5 + agateWave * 5.6) * Math.PI);
-    const dendrite = smoothstep(0.62, 0.85, w2 * 0.6 + agateWave * 0.4);
-    const quartzBand = Math.pow(
-      1 - Math.abs(Math.sin((bandCoord * 4.2 + agateWave * 3.8) * Math.PI)),
-      4.5
-    );
-    deepMix = dendrite * 0.72 + smoothstep(0.65, 0.95, band) * 0.35;
-    veinMix = smoothstep(0.3, 0.68, band) * 0.5;
-    hiMix = quartzBand * 0.58 + smoothstep(0.66, 0.88, 1 - agateWave) * 0.35;
-    h =
-      0.5 +
-      (band - 0.5) * 0.24 +
-      quartzBand * 0.16 +
-      (microGrain - 0.5) * 0.09;
-    rough = 0.22 + dendrite * 0.14 - quartzBand * 0.07 + (microGrain - 0.5) * 0.06;
-  } else {
-    // Silky river travertine limestone strata + frosted eucalyptus quartz veins
-    const sed =
-      0.5 +
-      0.5 * Math.sin(bandCoord * 16.0 + (w1 - 0.5) * 3.6 + (w2 - 0.5) * 1.4);
-    const quartz = Math.pow(
-      1 - Math.abs(Math.sin(bandCoord * 5.8 + w1 * 4.4)),
-      4.0
-    );
-    const pore = smoothstep(0.76, 0.92, microGrain * 0.55 + w2 * 0.45);
-    deepMix = smoothstep(0.6, 0.92, sed) * 0.44 + pore * 0.26;
-    veinMix = smoothstep(0.28, 0.72, sed) * 0.42;
-    hiMix = quartz * 0.48 + smoothstep(0.58, 0.84, 1 - w1) * 0.34;
-    h = 0.5 + (sed - 0.5) * 0.3 - pore * 0.26 + (microGrain - 0.5) * 0.15;
-    rough = 0.33 + pore * 0.24 - quartz * 0.09 + (microGrain - 0.5) * 0.09;
-  }
-
-  let r = palette.stoneBase[0];
-  let g = palette.stoneBase[1];
-  let b = palette.stoneBase[2];
-
-  r = lerp(r, palette.stoneVein[0], clamp(veinMix, 0, 1));
-  g = lerp(g, palette.stoneVein[1], clamp(veinMix, 0, 1));
-  b = lerp(b, palette.stoneVein[2], clamp(veinMix, 0, 1));
-
-  r = lerp(r, palette.stoneDeep[0], clamp(deepMix, 0, 1));
-  g = lerp(g, palette.stoneDeep[1], clamp(deepMix, 0, 1));
-  b = lerp(b, palette.stoneDeep[2], clamp(deepMix, 0, 1));
-
-  r = lerp(r, palette.stoneHighlight[0], clamp(hiMix, 0, 0.85));
-  g = lerp(g, palette.stoneHighlight[1], clamp(hiMix, 0, 0.85));
-  b = lerp(b, palette.stoneHighlight[2], clamp(hiMix, 0, 0.85));
-
-  // Subtle crystalline mica micro-sparkle (natural mineral authenticity)
-  if (fineMica > 0.87) {
-    const glint = (fineMica - 0.87) * 2.4;
-    r = Math.min(255, r + glint * 24);
-    g = Math.min(255, g + glint * 25);
-    b = Math.min(255, b + glint * 24);
-    rough = Math.max(0.16, rough - glint * 0.09);
-  }
-
-  return {
-    r: clamp(r, 0, 255),
-    g: clamp(g, 0, 255),
-    b: clamp(b, 0, 255),
-    h: clamp(h, 0, 1),
-    rough: clamp(rough, 0.16, 0.68),
-  };
-}
-
-/**
- * Generates seamless 360deg periodic PBR maps (Albedo + Tangent-Space NormalMap +
- * RoughnessMap) for each river-tumbled mineral cabochon stone body.
- */
-function createMineralStoneMaps(
-  palette: MineralPalette,
-  maxAnisotropy: number
-): {
-  albedoTex: THREE.CanvasTexture;
-  normalTex: THREE.DataTexture;
-  roughTex: THREE.DataTexture;
-} {
-  const width = 1024;
-  const height = 384;
-  const noise = createSeededNoise(palette.seed);
-
-  const albedoCanvas = document.createElement("canvas");
-  albedoCanvas.width = width;
-  albedoCanvas.height = height;
-  const ctx = albedoCanvas.getContext("2d");
-
-  const imgData = ctx
-    ? ctx.createImageData(width, height)
-    : new ImageData(width, height);
-  const albedoPixels = imgData.data;
-
-  const heightBuf = new Float32Array(width * height);
-  const roughData = new Uint8Array(width * height * 4);
-
-  const ringR = 1.65;
-
-  for (let y = 0; y < height; y++) {
-    const v = y / (height - 1);
-    const nz = (v - 0.5) * 2.15;
-    for (let x = 0; x < width; x++) {
-      const u = x / width;
-      const theta = u * Math.PI * 2;
-      // 3D circular embedding guarantees exact mathematical periodicity at u=0 and u=1
-      const nx = Math.cos(theta) * ringR;
-      const ny = Math.sin(theta) * ringR;
-      const bandCoord = v * 0.72 + Math.sin(theta * 2 + 0.6) * 0.14;
-
-      const sample = sampleMineralSurface(
-        palette,
-        noise,
-        nx,
-        ny,
-        nz,
-        bandCoord
-      );
-      const idx = y * width + x;
-      const p4 = idx * 4;
-
-      albedoPixels[p4] = sample.r;
-      albedoPixels[p4 + 1] = sample.g;
-      albedoPixels[p4 + 2] = sample.b;
-      albedoPixels[p4 + 3] = 255;
-
-      heightBuf[idx] = sample.h;
-
-      const rByte = Math.round(sample.rough * 255);
-      roughData[p4] = rByte;
-      roughData[p4 + 1] = rByte;
-      roughData[p4 + 2] = rByte;
-      roughData[p4 + 3] = 255;
-    }
-  }
-
-  if (ctx) {
-    ctx.putImageData(imgData, 0, 0);
-  }
-
-  // Derive smooth tangent-space NormalMap from mineral heightfield (periodic in X)
-  const normalData = new Uint8Array(width * height * 4);
-  const normalStrength = 2.6;
-
-  for (let y = 0; y < height; y++) {
-    const yUp = y > 0 ? y - 1 : 0;
-    const yDn = y < height - 1 ? y + 1 : height - 1;
-    for (let x = 0; x < width; x++) {
-      const xL = (x - 1 + width) % width;
-      const xR = (x + 1) % width;
-
-      const hL = heightBuf[y * width + xL];
-      const hR = heightBuf[y * width + xR];
-      const hU = heightBuf[yUp * width + x];
-      const hD = heightBuf[yDn * width + x];
-
-      const dx = (hR - hL) * normalStrength;
-      const dy = (hD - hU) * normalStrength;
-      const invLen = 1 / Math.hypot(-dx, -dy, 1);
-
-      const p4 = (y * width + x) * 4;
-      normalData[p4] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
-      normalData[p4 + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
-      normalData[p4 + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
-      normalData[p4 + 3] = 255;
-    }
-  }
-
-  const albedoTex = new THREE.CanvasTexture(albedoCanvas);
-  albedoTex.colorSpace = THREE.SRGBColorSpace;
-  albedoTex.wrapS = THREE.RepeatWrapping;
-  albedoTex.wrapT = THREE.ClampToEdgeWrapping;
-  albedoTex.anisotropy = maxAnisotropy;
-
-  const normalTex = new THREE.DataTexture(
-    normalData,
-    width,
-    height,
-    THREE.RGBAFormat
-  );
-  normalTex.wrapS = THREE.RepeatWrapping;
-  normalTex.wrapT = THREE.ClampToEdgeWrapping;
-  normalTex.anisotropy = maxAnisotropy;
-  normalTex.minFilter = THREE.LinearMipmapLinearFilter;
-  normalTex.magFilter = THREE.LinearFilter;
-  normalTex.generateMipmaps = true;
-  normalTex.needsUpdate = true;
-
-  const roughTex = new THREE.DataTexture(
-    roughData,
-    width,
-    height,
-    THREE.RGBAFormat
-  );
-  roughTex.wrapS = THREE.RepeatWrapping;
-  roughTex.wrapT = THREE.ClampToEdgeWrapping;
-  roughTex.anisotropy = maxAnisotropy;
-  roughTex.minFilter = THREE.LinearMipmapLinearFilter;
-  roughTex.magFilter = THREE.LinearFilter;
-  roughTex.generateMipmaps = true;
-  roughTex.needsUpdate = true;
-
-  return { albedoTex, normalTex, roughTex };
-}
-
-/**
- * Shared silky honed-limestone micro-grain bump map for the matte botanical inlays.
- */
-function createHonedLimestoneGrainTexture(): THREE.CanvasTexture {
-  const size = 512;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-
-  if (ctx) {
-    const img = ctx.createImageData(size, size);
-    const data = img.data;
-    const noise = createSeededNoise(9041);
-
-    for (let y = 0; y < size; y++) {
-      const ny = (y / size) * 24;
-      for (let x = 0; x < size; x++) {
-        const nx = (x / size) * 24;
-        const g1 = noise.fbm3(nx * 0.45, ny * 0.45, 0.7, 3);
-        const g2 = noise.noise3(nx * 2.1, ny * 2.1, 1.9);
-        const v = Math.round(clamp(128 + (g1 - 0.5) * 46 + (g2 - 0.5) * 28, 60, 196));
-        const p = (y * size + x) * 4;
-        data[p] = v;
-        data[p + 1] = v;
-        data[p + 2] = v;
-        data[p + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  return tex;
-}
-
-/**
- * Smooth vertical cosine alpha ramp so the frosted sea-glass / dew-crystal halo
- * feathers invisibly onto the curved stone shoulders with zero seam edge.
- */
-function createDewAlphaTexture(): THREE.CanvasTexture {
-  const w = 16;
-  const h = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext("2d");
-
-  if (ctx) {
-    const img = ctx.createImageData(w, h);
-    const data = img.data;
-    for (let y = 0; y < h; y++) {
-      const v = y / (h - 1);
-      // Soft feather from 0 at outer shoulder seam to 1 at curved stone perimeter
-      const a = Math.pow(Math.sin(Math.PI * v), 1.35);
-      const byte = Math.round(clamp(a * 255, 0, 255));
-      for (let x = 0; x < w; x++) {
-        const p = (y * w + x) * 4;
-        data[p] = byte;
-        data[p + 1] = byte;
-        data[p + 2] = byte;
-        data[p + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
-}
-
-/**
- * Ultra-smooth 128-segment pillowed river-stone cabochon body built from
- * C2-continuous cubic Bezier curves (48 smooth profile samples, zero hard chamfers).
- */
-function createCabochonStoneGeometry(): THREE.LatheGeometry {
-  const halfProfile: [number, number][] = [];
-
-  // Segment 1 (front outer belly -> glossy pillowed shoulder crest), 16 smooth samples
-  const bellySteps = 16;
-  for (let i = 0; i <= bellySteps; i++) {
-    const t = i / bellySteps;
-    const r = cubicBezier(0.866, 0.866, 0.822, 0.752, t);
-    const y = cubicBezier(0.0, 0.099, 0.148, 0.148, t);
-    halfProfile.push([r, y]);
-  }
-
-  // Segment 2 (shoulder crest -> softly carved stone cradle nesting the domed inlay), 8 samples
-  const cradleSteps = 8;
-  for (let i = 1; i <= cradleSteps; i++) {
-    const t = i / cradleSteps;
-    const r = cubicBezier(0.752, 0.718, 0.704, 0.674, t);
-    const y = cubicBezier(0.148, 0.148, 0.123, 0.111, t);
-    halfProfile.push([r, y]);
-  }
-
-  // Mirror full continuous profile: back cradle -> back shoulder -> equator -> front shoulder -> front cradle
-  const fullProfile: THREE.Vector2[] = [];
-  for (let i = halfProfile.length - 1; i >= 1; i--) {
-    fullProfile.push(new THREE.Vector2(halfProfile[i][0], -halfProfile[i][1]));
-  }
-  for (let i = 0; i < halfProfile.length; i++) {
-    fullProfile.push(new THREE.Vector2(halfProfile[i][0], halfProfile[i][1]));
-  }
-
-  const geo = new THREE.LatheGeometry(fullProfile, STONE_SEGMENTS);
-  geo.rotateX(Math.PI / 2);
-
-  // Remap V cleanly by true cumulative arc length so stone veins never stretch on tight curves
-  const arcLengths: number[] = [0];
-  let totalArc = 0;
-  for (let i = 1; i < fullProfile.length; i++) {
-    totalArc += fullProfile[i].distanceTo(fullProfile[i - 1]);
-    arcLengths.push(totalArc);
-  }
-  const uv = geo.attributes.uv;
-  const profileLen = fullProfile.length;
-  for (let seg = 0; seg <= STONE_SEGMENTS; seg++) {
-    const u = seg / STONE_SEGMENTS;
-    for (let j = 0; j < profileLen; j++) {
-      const vertIdx = seg * profileLen + j;
-      if (vertIdx < uv.count) {
-        uv.setXY(vertIdx, u, arcLengths[j] / totalArc);
-      }
-    }
-  }
-  uv.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Ultra-smooth 128-segment frosted sea-glass / morning-dew glaze sleeve hugging
- * tightly around the outer curved perimeter of the pillowed river stone (24 C2 steps).
- */
-function createDewHaloGeometry(): THREE.LatheGeometry {
-  const halfPts: [number, number][] = [];
-  const steps = 12;
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    // Hugs tightly outside the river stone (equator r = 0.875 vs stone 0.866) — crisp dew glaze, zero detached ghost rim
-    const r = cubicBezier(0.875, 0.875, 0.834, 0.78, t);
-    const y = cubicBezier(0.0, 0.098, 0.148, 0.15, t);
-    halfPts.push([r, y]);
-  }
-
-  const fullPts: THREE.Vector2[] = [];
-  for (let i = halfPts.length - 1; i >= 1; i--) {
-    fullPts.push(new THREE.Vector2(halfPts[i][0], -halfPts[i][1]));
-  }
-  for (let i = 0; i < halfPts.length; i++) {
-    fullPts.push(new THREE.Vector2(halfPts[i][0], halfPts[i][1]));
-  }
-
-  const geo = new THREE.LatheGeometry(fullPts, STONE_SEGMENTS);
-  geo.rotateX(Math.PI / 2);
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Gently pillowed 128-segment circular inlay cap facing +Z with exact planar
- * circular UVs and analytic smooth vertex normals (zero polar pinch or distortion).
- */
-function createDomedInlayGeometry(
-  radius: number,
-  edgeZ: number,
-  apexZ: number,
-  radialRings = 18
-): THREE.LatheGeometry {
-  const pts: THREE.Vector2[] = [];
-  const rise = apexZ - edgeZ;
-  // Traverse outer rim -> center apex so normals face +Z after rotateX(PI/2)
-  for (let i = radialRings; i >= 0; i--) {
-    const t = i / radialRings;
-    const r = t * radius;
-    const y = edgeZ + rise * (1 - t * t);
-    pts.push(new THREE.Vector2(r, y));
-  }
-
-  const geo = new THREE.LatheGeometry(pts, STONE_SEGMENTS);
-  geo.rotateX(Math.PI / 2);
-
-  const pos = geo.attributes.position;
-  const uv = geo.attributes.uv;
-  const norm = geo.attributes.normal;
-  const invR2 = 1 / (radius * radius);
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    uv.setXY(i, 0.5 + x / (2 * radius), 0.5 + y / (2 * radius));
-
-    // Analytic normal for z(x, y) = apexZ - rise * (x^2 + y^2) / R^2
-    const nx = 2 * rise * x * invR2;
-    const ny = 2 * rise * y * invR2;
-    const invLen = 1 / Math.hypot(nx, ny, 1);
-    norm.setXYZ(i, nx * invLen, ny * invLen, invLen);
-  }
-  uv.needsUpdate = true;
-  norm.needsUpdate = true;
-  return geo;
-}
-
-/**
- * Soft studio floating contact shadow disc placed behind each stone.
- */
-function createSoftStoneShadowTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext("2d");
-
-  if (ctx) {
-    ctx.clearRect(0, 0, size, size);
-    const half = size / 2;
-    const grad = ctx.createRadialGradient(
-      half,
-      half,
-      14,
-      half,
-      half,
-      half * 0.94
-    );
-    grad.addColorStop(0, "rgba(18, 28, 24, 0.24)");
-    grad.addColorStop(0.46, "rgba(22, 32, 27, 0.14)");
-    grad.addColorStop(0.76, "rgba(25, 34, 29, 0.045)");
-    grad.addColorStop(1, "rgba(25, 34, 29, 0)");
-    ctx.fillStyle = grad;
-    ctx.beginPath();
-    ctx.arc(half, half, half * 0.94, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/**
- * Natural overcast alpine morning daylight PMREM environment with soft sky
- * diffusers, cool mountain fill, subtle moss-meadow ground bounce, and dark
- * architectural flags so river-polished stones show rich organic curvature.
- */
-function createAlpineDaylightEnvironment(
-  renderer: THREE.WebGLRenderer
-): THREE.WebGLRenderTarget {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-
-  const envScene = new RoomEnvironment();
-  const softboxGeo = new THREE.PlaneGeometry(1, 1);
-
-  // Soft neutral morning-sun key window (crisp overcast alpine light, zero yellow gold tint)
-  const morningKeyMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.05, 2.08, 2.04),
-    side: THREE.DoubleSide,
-  });
-  const morningKey = new THREE.Mesh(softboxGeo, morningKeyMat);
-  morningKey.position.set(8.5, 10.5, 8.2);
-  morningKey.scale.set(10.0, 7.0, 1);
-  morningKey.lookAt(0, 0, 0);
-  envScene.add(morningKey);
-
-  // Cool alpine sky fill softbox
-  const coolSkyMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(1.68, 1.9, 2.15),
-    side: THREE.DoubleSide,
-  });
-  const coolSky = new THREE.Mesh(softboxGeo, coolSkyMat);
-  coolSky.position.set(-10.2, 8.2, 6.0);
-  coolSky.scale.set(9.5, 8.0, 1);
-  coolSky.lookAt(0, 0, 0);
-  envScene.add(coolSky);
-
-  // Overhead misty zenith diffuser strip
-  const zenithMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(2.15, 2.22, 2.2),
-    side: THREE.DoubleSide,
-  });
-  const zenith = new THREE.Mesh(softboxGeo, zenithMat);
-  zenith.position.set(0, 14.0, 3.0);
-  zenith.scale.set(17, 4.4, 1);
-  zenith.lookAt(0, 0, 0);
-  envScene.add(zenith);
-
-  // Subtle moss-meadow lower bounce card
-  const mossBounceMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.62, 0.74, 0.68),
-    side: THREE.DoubleSide,
-  });
-  const mossBounce = new THREE.Mesh(softboxGeo, mossBounceMat);
-  mossBounce.position.set(0, -8.5, 5.2);
-  mossBounce.scale.set(16, 6.0, 1);
-  mossBounce.lookAt(0, 0, 0);
-  envScene.add(mossBounce);
-
-  // Dark slate studio flags to sculpt silky Fresnel edge contrast on rounded stone curves
-  const darkFlagMat = new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.09, 0.12, 0.11),
-    side: THREE.DoubleSide,
-  });
-  const flagLeft = new THREE.Mesh(softboxGeo, darkFlagMat);
-  flagLeft.position.set(-9.6, 1.8, 4.4);
-  flagLeft.scale.set(3.6, 11, 1);
-  flagLeft.lookAt(0, 0, 0);
-  envScene.add(flagLeft);
-
-  const flagRight = new THREE.Mesh(softboxGeo, darkFlagMat);
-  flagRight.position.set(9.6, 0.6, 3.8);
-  flagRight.scale.set(3.6, 11, 1);
-  flagRight.lookAt(0, 0, 0);
-  envScene.add(flagRight);
-
-  const envRT = pmrem.fromScene(envScene, 0.032);
-
-  softboxGeo.dispose();
-  morningKeyMat.dispose();
-  coolSkyMat.dispose();
-  zenithMat.dispose();
-  mossBounceMat.dispose();
-  darkFlagMat.dispose();
-  envScene.dispose();
-  pmrem.dispose();
-
-  return envRT;
 }
 
 /**
@@ -1050,7 +273,6 @@ function drawBotanicalEmblem(
 
   if (index === 0) {
     // Celadon Alpine Jade — Pressed Botanical Alpine Fern Frond & Broad Ginkgo Fan
-    // Sweeping botanical alpine fern frond curving gracefully from lower-left to upper-right
     ctx.strokeStyle = inkDark;
     ctx.lineWidth = 4.2;
     ctx.beginPath();
@@ -1065,7 +287,7 @@ function drawBotanicalEmblem(
     );
     ctx.stroke();
 
-    // Tapering paired fern pinnae (authentic botanical herbarium frond silhouette)
+    // Tapering paired fern pinnae
     for (let i = 1; i <= 10; i++) {
       const t = i / 11;
       const sx = cubicBezier(
@@ -1122,7 +344,12 @@ function drawBotanicalEmblem(
     ctx.lineWidth = 3.2;
     ctx.beginPath();
     ctx.moveTo(-radius * 0.34, radius * 0.32);
-    ctx.quadraticCurveTo(-radius * 0.58, -radius * 0.08, -radius * 0.46, -radius * 0.44);
+    ctx.quadraticCurveTo(
+      -radius * 0.58,
+      -radius * 0.08,
+      -radius * 0.46,
+      -radius * 0.44
+    );
     ctx.stroke();
 
     for (let i = 1; i <= 5; i++) {
@@ -1159,7 +386,6 @@ function drawBotanicalEmblem(
     }
   } else if (index === 1) {
     // Glacier Sea-Glass & River Slate — Mountain Cedar / Alpine Mist Sprig
-    // Graceful arching central cedar branch
     ctx.strokeStyle = inkDark;
     ctx.lineWidth = 4.2;
     ctx.beginPath();
@@ -1174,7 +400,6 @@ function drawBotanicalEmblem(
     );
     ctx.stroke();
 
-    // Secondary delicate side twigs & feathery cedar scale-leaf sprays
     const sprays: {
       t: number;
       side: number;
@@ -1211,10 +436,12 @@ function drawBotanicalEmblem(
       ctx.lineWidth = 2.8;
       ctx.beginPath();
       ctx.moveTo(bx, by);
-      ctx.lineTo(bx + Math.cos(baseAng) * twigLen, by + Math.sin(baseAng) * twigLen);
+      ctx.lineTo(
+        bx + Math.cos(baseAng) * twigLen,
+        by + Math.sin(baseAng) * twigLen
+      );
       ctx.stroke();
 
-      // Layered fine feathery cedar leaflets along each spray
       for (let k = 1; k <= 5; k++) {
         const f = k / 5.5;
         const lx = bx + Math.cos(baseAng) * twigLen * f;
@@ -1226,7 +453,10 @@ function drawBotanicalEmblem(
           ctx.lineWidth = 2.6;
           ctx.beginPath();
           ctx.moveTo(lx, ly);
-          ctx.lineTo(lx + Math.cos(na) * needleLen, ly + Math.sin(na) * needleLen);
+          ctx.lineTo(
+            lx + Math.cos(na) * needleLen,
+            ly + Math.sin(na) * needleLen
+          );
           ctx.stroke();
         }
       }
@@ -1246,7 +476,6 @@ function drawBotanicalEmblem(
       ctx.strokeStyle = inkDark;
       ctx.lineWidth = 2.2;
       ctx.stroke();
-      // Tiny glacier dew highlight dot
       ctx.fillStyle = "rgba(245, 250, 255, 0.85)";
       ctx.beginPath();
       ctx.arc(bx - br * 0.28, by - br * 0.28, br * 0.26, 0, Math.PI * 2);
@@ -1254,7 +483,6 @@ function drawBotanicalEmblem(
     }
   } else if (index === 2) {
     // Moss Agate & Forest Pine — Crisp Alpine Pine Bough & Twin Mountain Crest
-    // Minimal twin-peak alpine mountain ridge echoing B3 pine ridges
     ctx.strokeStyle = inkMid;
     ctx.lineWidth = 3.2;
     ctx.beginPath();
@@ -1265,7 +493,6 @@ function drawBotanicalEmblem(
     ctx.lineTo(radius * 0.86, radius * 0.18);
     ctx.stroke();
 
-    // Subtle sunlit ridge facet hatching on primary peak
     ctx.strokeStyle = "rgba(62, 96, 75, 0.35)";
     ctx.lineWidth = 2.2;
     ctx.beginPath();
@@ -1275,7 +502,6 @@ function drawBotanicalEmblem(
     ctx.lineTo(-radius * 0.42, -radius * 0.06);
     ctx.stroke();
 
-    // Curved woody pine bough sweeping across base of crest
     ctx.strokeStyle = inkDark;
     ctx.lineWidth = 4.4;
     ctx.beginPath();
@@ -1283,12 +509,31 @@ function drawBotanicalEmblem(
     ctx.quadraticCurveTo(0, radius * 0.26, radius * 0.74, radius * 0.44);
     ctx.stroke();
 
-    // Radiating 5-needle eastern white pine fascicles (tufts)
     const tufts: { x: number; y: number; baseAng: number; len: number }[] = [
-      { x: -radius * 0.42, y: radius * 0.39, baseAng: -Math.PI * 0.64, len: 0.48 },
-      { x: -radius * 0.12, y: radius * 0.34, baseAng: -Math.PI * 0.52, len: 0.56 },
-      { x: radius * 0.18, y: radius * 0.35, baseAng: -Math.PI * 0.4, len: 0.52 },
-      { x: radius * 0.46, y: radius * 0.4, baseAng: -Math.PI * 0.28, len: 0.44 },
+      {
+        x: -radius * 0.42,
+        y: radius * 0.39,
+        baseAng: -Math.PI * 0.64,
+        len: 0.48,
+      },
+      {
+        x: -radius * 0.12,
+        y: radius * 0.34,
+        baseAng: -Math.PI * 0.52,
+        len: 0.56,
+      },
+      {
+        x: radius * 0.18,
+        y: radius * 0.35,
+        baseAng: -Math.PI * 0.4,
+        len: 0.52,
+      },
+      {
+        x: radius * 0.46,
+        y: radius * 0.4,
+        baseAng: -Math.PI * 0.28,
+        len: 0.44,
+      },
     ];
     for (const tuft of tufts) {
       for (let n = -2; n <= 2; n++) {
@@ -1328,7 +573,6 @@ function drawBotanicalEmblem(
     ctx.restore();
   } else {
     // River Travertine & Frosted Sage Quartz — Pressed Olive / Botanical Laurel Sprig
-    // Graceful twin arching laurel/olive stems crossing at base
     ctx.strokeStyle = inkDark;
     ctx.lineWidth = 3.8;
     for (const dir of [-1, 1]) {
@@ -1346,7 +590,6 @@ function drawBotanicalEmblem(
       );
       ctx.stroke();
 
-      // Delicate paired olive/laurel leaves with fine central midribs
       const leafSpecs = [
         { t: 0.28, side: 1, len: 0.34, w: 0.11 },
         { t: 0.42, side: -1, len: 0.34, w: 0.11 },
@@ -1403,7 +646,6 @@ function drawBotanicalEmblem(
         ctx.closePath();
         ctx.fill();
 
-        // Crisp etched botanical midrib vein
         ctx.strokeStyle = "rgba(250, 249, 244, 0.68)";
         ctx.lineWidth = 1.4;
         ctx.beginPath();
@@ -1415,7 +657,6 @@ function drawBotanicalEmblem(
       ctx.restore();
     }
 
-    // Center botanical olive bud cluster tucked cleanly at crown
     const buds: [number, number, number][] = [
       [0, -radius * 0.12, 9.5],
       [-14, radius * 0.08, 7.6],
@@ -1485,6 +726,9 @@ function drawStoneFrontFace(
   const cy = size / 2;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
+
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
 
   // 1. Warm natural mineral-paper / honed travertine disc base
   const baseGrad = ctx.createRadialGradient(
@@ -1578,7 +822,7 @@ function drawStoneFrontFace(
     ctx.fill();
   }
 
-  // 3. Hand-inked pressed botanical specimen emblem at top crown (generously scaled for rest clarity)
+  // 3. Hand-inked pressed botanical specimen emblem at top crown
   drawBotanicalEmblem(ctx, index, palette, cx, 188, 86);
 
   // 4. Razor-sharp upright Cormorant Serif award title fitted to circular chords
@@ -1619,7 +863,6 @@ function drawStoneFrontFace(
   ctx.font = `700 ${fontSize}px ${fonts.cormorant}`;
   ctx.lineJoin = "round";
   ctx.miterLimit = 2;
-  // Crisp deep mineral-ink reinforcement so engraved serifs stay razor-sharp under mipmapping
   ctx.strokeStyle = palette.inkTitle;
   ctx.lineWidth = 4.2;
   ctx.fillStyle = palette.inkTitle;
@@ -1640,7 +883,6 @@ function drawStoneFrontFace(
   ctx.lineTo(cx + 128, ruleY);
   ctx.stroke();
 
-  // Crisp centered botanical seed/leaf silhouette
   ctx.fillStyle = palette.inkBotanicalMid;
   ctx.beginPath();
   ctx.moveTo(cx - 18, ruleY);
@@ -1674,11 +916,12 @@ function drawStoneFrontFace(
   ctx.fillStyle = palette.inkYear;
   ctx.strokeText(`\u00B7 ${award.year} \u00B7`, cx, yearY);
   ctx.fillText(`\u00B7 ${award.year} \u00B7`, cx, yearY);
+  ctx.restore();
 }
 
 /**
  * Draws the shared debossed botanical wreath ring used on both the rear stone
- * albedo texture and the rear stone carved relief bump map.
+ * albedo overlay and the rear stone carved relief bump overlay.
  */
 function drawRearBotanicalWreath(
   ctx: CanvasRenderingContext2D,
@@ -1695,7 +938,6 @@ function drawRearBotanicalWreath(
   ctx.lineWidth = lineWidth;
 
   for (const side of [-1, 1]) {
-    // Graceful curving botanical wreath arc
     ctx.beginPath();
     if (side === -1) {
       ctx.arc(cx, cy, radius, Math.PI * 0.66, Math.PI * 1.34);
@@ -1704,11 +946,9 @@ function drawRearBotanicalWreath(
     }
     ctx.stroke();
 
-    // Paired botanical leaves fanning symmetrically upward along both left & right wreath arcs
     const leafCount = 9;
     for (let i = 0; i < leafCount; i++) {
       const t = i / (leafCount - 1);
-      // Both sides sweep smoothly upward from bottom (~7 o'clock / 5 o'clock) to top (~11 o'clock / 1 o'clock)
       const a =
         side === -1
           ? Math.PI * (0.7 + t * 0.6)
@@ -1739,12 +979,11 @@ function drawRearBotanicalWreath(
 }
 
 /**
- * Supersampled 1024x1024 marbled mineral reverse + matching 512x512 carved relief
- * bump map featuring a debossed botanical wreath and upright Cormorant `D · O` hallmark.
+ * Renders the transparent 1024x1024 carved seal rings, botanical wreath, `D · O`
+ * hallmark, and collector stamps for off-thread compositing over marbled mineral stone.
  */
-function drawStoneRearFace(
+function drawStoneRearAlbedoOverlay(
   canvas: HTMLCanvasElement,
-  bumpCanvas: HTMLCanvasElement,
   award: ProtoAward,
   index: number,
   palette: MineralPalette,
@@ -1756,79 +995,10 @@ function drawStoneRearFace(
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  // 1. Render organic marbled mineral stone base matching the 3D outer cabochon body
-  const patSize = 512;
-  const patCanvas = document.createElement("canvas");
-  patCanvas.width = patSize;
-  patCanvas.height = patSize;
-  const patCtx = patCanvas.getContext("2d");
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
 
-  const bumpSize = bumpCanvas.width;
-  const bCtx = bumpCanvas.getContext("2d");
-
-  if (patCtx) {
-    const img = patCtx.createImageData(patSize, patSize);
-    const pixels = img.data;
-    const bImg = bCtx ? bCtx.createImageData(bumpSize, bumpSize) : null;
-    const bPixels = bImg ? bImg.data : null;
-
-    const noise = createSeededNoise(palette.seed + 331);
-
-    for (let y = 0; y < patSize; y++) {
-      const ny = (y / patSize - 0.5) * 3.1;
-      for (let x = 0; x < patSize; x++) {
-        const nx = (x / patSize - 0.5) * 3.1;
-        const radial = Math.hypot(nx, ny);
-        const bandCoord = (y / patSize) * 0.8 + (x / patSize) * 0.32 + radial * 0.14;
-        const sample = sampleMineralSurface(
-          palette,
-          noise,
-          nx,
-          ny,
-          0.42,
-          bandCoord
-        );
-        const p4 = (y * patSize + x) * 4;
-        // Gently brighten the center stone face slightly so the carved `D · O` stays effortlessly legible
-        const lift = 1.07 - smoothstep(0.55, 1.55, radial) * 0.14;
-        pixels[p4] = clamp(sample.r * lift, 0, 255);
-        pixels[p4 + 1] = clamp(sample.g * lift, 0, 255);
-        pixels[p4 + 2] = clamp(sample.b * lift, 0, 255);
-        pixels[p4 + 3] = 255;
-
-        if (bPixels && patSize === bumpSize) {
-          const bh = Math.round(clamp(128 + (sample.h - 0.5) * 44, 96, 162));
-          bPixels[p4] = bh;
-          bPixels[p4 + 1] = bh;
-          bPixels[p4 + 2] = bh;
-          bPixels[p4 + 3] = 255;
-        }
-      }
-    }
-    patCtx.putImageData(img, 0, 0);
-    ctx.drawImage(patCanvas, 0, 0, size, size);
-
-    if (bCtx && bImg) {
-      bCtx.putImageData(bImg, 0, 0);
-    }
-  }
-
-  // Soft radial satin pillow sheen & subtle perimeter stone recess shadow
-  const radial = ctx.createRadialGradient(
-    cx * 0.85,
-    cy * 0.78,
-    24,
-    cx,
-    cy,
-    size * 0.53
-  );
-  radial.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-  radial.addColorStop(0.62, "rgba(255, 255, 255, 0.02)");
-  radial.addColorStop(1, "rgba(14, 24, 19, 0.28)");
-  ctx.fillStyle = radial;
-  ctx.fillRect(0, 0, size, size);
-
-  // 2. Debossed carved mineral seal rings
+  // Debossed carved mineral seal rings
   ctx.strokeStyle = palette.rearHighlight;
   ctx.lineWidth = 3.4;
   ctx.beginPath();
@@ -1847,11 +1017,18 @@ function drawStoneRearFace(
   ctx.arc(cx + 1.5, cy + 1.5, 424, 0, Math.PI * 2);
   ctx.stroke();
 
-  // 3. Carved botanical wreath framing the `D · O` hallmark
-  drawRearBotanicalWreath(ctx, cx + 2.5, cy + 2.5, 366, palette.rearHighlight, 3.6);
+  // Carved botanical wreath framing the `D · O` hallmark
+  drawRearBotanicalWreath(
+    ctx,
+    cx + 2.5,
+    cy + 2.5,
+    366,
+    palette.rearHighlight,
+    3.6
+  );
   drawRearBotanicalWreath(ctx, cx, cy, 366, palette.rearInk, 3.8);
 
-  // 4. Engraved central upright Cormorant `D · O` collector stone hallmark
+  // Engraved central upright Cormorant `D · O` collector stone hallmark
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.font = `600 176px ${fonts.cormorant}`;
@@ -1877,7 +1054,7 @@ function drawStoneRearFace(
     ctx.fill();
   }
 
-  // 5. Edition & collector hallmark stamps
+  // Edition & collector hallmark stamps
   ctx.font = `700 38px ${fonts.mono}`;
   ctx.fillStyle = palette.rearHighlight;
   ctx.fillText(`NO. 0${index + 1} / 0${protoAwards.length}`, cx + 1.5, 240);
@@ -1889,1325 +1066,1052 @@ function drawStoneRearFace(
   ctx.fillText(`${award.year} \u00B7 DAVID ORDONEZ`, cx + 1.5, 782);
   ctx.fillStyle = palette.rearInk;
   ctx.fillText(`${award.year} \u00B7 DAVID ORDONEZ`, cx, 780);
+  ctx.restore();
+}
 
-  // 6. Paint matching debossed relief grooves onto the rear carved bump map
-  if (bCtx) {
-    const scale = bumpSize / size;
-    bCtx.save();
-    bCtx.scale(scale, scale);
-    bCtx.filter = "blur(2.5px)";
+/**
+ * Renders the transparent 512x512 blurred debossed groove overlay for the rear
+ * stone relief bump map (composited over the marbled heightfield in the worker).
+ */
+function drawStoneRearBumpOverlay(
+  bumpCanvas: HTMLCanvasElement,
+  award: ProtoAward,
+  index: number,
+  fonts: ResolvedFonts
+): void {
+  const bumpSize = bumpCanvas.width;
+  const bCtx = bumpCanvas.getContext("2d");
+  if (!bCtx) return;
 
-    bCtx.strokeStyle = "#3A3A3A";
-    bCtx.lineWidth = 6.5;
-    bCtx.beginPath();
-    bCtx.arc(cx, cy, 446, 0, Math.PI * 2);
-    bCtx.stroke();
+  const refSize = 1024;
+  const cx = refSize / 2;
+  const cy = refSize / 2;
+  const scale = bumpSize / refSize;
 
-    drawRearBotanicalWreath(bCtx, cx, cy, 366, "#343434", 5.2);
+  bCtx.clearRect(0, 0, bumpSize, bumpSize);
+  bCtx.save();
+  bCtx.scale(scale, scale);
+  bCtx.filter = "blur(2.5px)";
 
-    bCtx.textAlign = "center";
-    bCtx.textBaseline = "middle";
-    bCtx.fillStyle = "#2C2C2C";
-    bCtx.font = `600 176px ${fonts.cormorant}`;
-    bCtx.fillText("D \u00B7 O", cx, cy);
+  bCtx.strokeStyle = "#3A3A3A";
+  bCtx.lineWidth = 6.5;
+  bCtx.beginPath();
+  bCtx.arc(cx, cy, 446, 0, Math.PI * 2);
+  bCtx.stroke();
 
-    bCtx.font = `700 38px ${fonts.mono}`;
-    bCtx.fillText(`NO. 0${index + 1} / 0${protoAwards.length}`, cx, 238);
+  drawRearBotanicalWreath(bCtx, cx, cy, 366, "#343434", 5.2);
 
-    bCtx.font = `700 35px ${fonts.mono}`;
-    bCtx.fillText(`${award.year} \u00B7 DAVID ORDONEZ`, cx, 780);
+  bCtx.textAlign = "center";
+  bCtx.textBaseline = "middle";
+  bCtx.fillStyle = "#2C2C2C";
+  bCtx.font = `600 176px ${fonts.cormorant}`;
+  bCtx.fillText("D \u00B7 O", cx, cy);
 
-    bCtx.restore();
+  bCtx.font = `700 38px ${fonts.mono}`;
+  bCtx.fillText(`NO. 0${index + 1} / 0${protoAwards.length}`, cx, 238);
+
+  bCtx.font = `700 35px ${fonts.mono}`;
+  bCtx.fillText(`${award.year} \u00B7 DAVID ORDONEZ`, cx, 780);
+
+  bCtx.restore();
+}
+
+function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  const copy = document.createElement("canvas");
+  copy.width = src.width;
+  copy.height = src.height;
+  const ctx = copy.getContext("2d");
+  ctx?.drawImage(src, 0, 0);
+  return copy;
+}
+
+function terminateArenaBridge(
+  canvas: HTMLCanvasElement,
+  bridge: ArenaWorkerBridge,
+  sendDispose: boolean
+): void {
+  if (bridge.terminated) return;
+  bridge.terminated = true;
+  if (bridge.disposeTimer !== null) {
+    clearTimeout(bridge.disposeTimer);
+    bridge.disposeTimer = null;
+  }
+  if (bridge.mineralWorker) {
+    bridge.mineralWorker.onmessage = null;
+    bridge.mineralWorker.onerror = null;
+    bridge.mineralWorker.terminate();
+    bridge.mineralWorker = null;
+  }
+  bridge.worker.onmessage = null;
+  bridge.worker.onerror = null;
+  if (sendDispose) {
+    try {
+      bridge.worker.postMessage({
+        type: "dispose",
+      } satisfies AwardsArenaWorkerIn);
+    } catch {
+      // Worker may already be terminating
+    }
+  }
+  bridge.worker.terminate();
+  if (arenaBridges.get(canvas) === bridge) {
+    arenaBridges.delete(canvas);
+  }
+}
+
+function getOrCreateArenaWorker(
+  canvas: HTMLCanvasElement,
+  width: number,
+  height: number,
+  dpr: number,
+  reducedMotion: boolean,
+  visible: boolean
+): { bridge: ArenaWorkerBridge; reused: boolean } | null {
+  const existing = arenaBridges.get(canvas);
+  if (existing && !existing.terminated) {
+    if (existing.disposeTimer !== null) {
+      clearTimeout(existing.disposeTimer);
+      existing.disposeTimer = null;
+    }
+    return { bridge: existing, reused: true };
+  }
+
+  if (
+    typeof Worker === "undefined" ||
+    typeof canvas.transferControlToOffscreen !== "function" ||
+    typeof createImageBitmap !== "function"
+  ) {
+    return null;
+  }
+
+  try {
+    const offscreen = canvas.transferControlToOffscreen();
+    const worker = new Worker(
+      new URL("./awardsArenaWorker.ts", import.meta.url),
+      { type: "module" }
+    );
+
+    // Spawn dedicated zero-dependency mineral PBR synthesis worker in parallel so
+    // awardsArenaWorker stays 100% free for instant raycasting, physics, and 120Hz WebGL.
+    let mineralWorker: Worker | null = null;
+    try {
+      mineralWorker = new Worker(
+        new URL("./awardsMineralWorker.ts", import.meta.url),
+        { type: "module" }
+      );
+    } catch {
+      mineralWorker = null;
+    }
+
+    const bridge: ArenaWorkerBridge = {
+      worker,
+      mineralWorker,
+      terminated: false,
+      disposeTimer: null,
+      sentFrontMask: 0,
+      sentRearMask: 0,
+      lastW: width,
+      lastH: height,
+      lastDpr: dpr,
+    };
+
+    const initMsg: AwardsArenaWorkerIn = {
+      type: "init",
+      canvas: offscreen,
+      width,
+      height,
+      dpr,
+      reducedMotion,
+      visible,
+      palettes: STONE_PALETTES,
+      useExternalMineralWorker: mineralWorker !== null,
+    };
+    worker.postMessage(initMsg, [offscreen]);
+
+    if (mineralWorker) {
+      mineralWorker.onmessage = (
+        event: MessageEvent<AwardsMineralWorkerOut>
+      ) => {
+        if (bridge.terminated) return;
+        const msg = event.data;
+        if (!msg) return;
+        if (msg.type === "limestoneGrain") {
+          const out: AwardsArenaWorkerIn = {
+            type: "limestoneGrain",
+            width: msg.width,
+            height: msg.height,
+            data: msg.data,
+          };
+          bridge.worker.postMessage(out, [msg.data]);
+        } else if (msg.type === "stone") {
+          const out: AwardsArenaWorkerIn = {
+            type: "stoneMineral",
+            index: msg.index,
+            stoneWidth: msg.stoneWidth,
+            stoneHeight: msg.stoneHeight,
+            albedo: msg.albedo,
+            normal: msg.normal,
+            roughness: msg.roughness,
+            rearSize: msg.rearSize,
+            rearBase: msg.rearBase,
+            rearBumpBase: msg.rearBumpBase,
+          };
+          bridge.worker.postMessage(out, [
+            msg.albedo,
+            msg.normal,
+            msg.roughness,
+            msg.rearBase,
+            msg.rearBumpBase,
+          ]);
+        } else if (msg.type === "done") {
+          bridge.worker.postMessage({
+            type: "mineralDone",
+          } satisfies AwardsArenaWorkerIn);
+          if (bridge.mineralWorker) {
+            bridge.mineralWorker.onmessage = null;
+            bridge.mineralWorker.onerror = null;
+            bridge.mineralWorker.terminate();
+            bridge.mineralWorker = null;
+          }
+        }
+      };
+
+      mineralWorker.onerror = () => {
+        if (bridge.mineralWorker) {
+          bridge.mineralWorker.onmessage = null;
+          bridge.mineralWorker.onerror = null;
+          bridge.mineralWorker.terminate();
+          bridge.mineralWorker = null;
+        }
+        if (!bridge.terminated) {
+          bridge.worker.postMessage({
+            type: "fallbackMineralSynthesis",
+          } satisfies AwardsArenaWorkerIn);
+        }
+      };
+
+      const synthMsg: AwardsMineralWorkerIn = {
+        type: "synthesize",
+        specs: STONE_MINERAL_SPECS,
+        stoneWidth: 1024,
+        stoneHeight: 384,
+        rearSize: 512,
+        grainSize: 512,
+      };
+      mineralWorker.postMessage(synthMsg);
+    }
+
+    arenaBridges.set(canvas, bridge);
+    return { bridge, reused: false };
+  } catch {
+    return null;
   }
 }
 
 export default function AwardsThrowableMedallions() {
   const sectionRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const controllerRef = useRef<ArenaController | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
-  const [grabbedIndex, setGrabbedIndex] = useState<number | null>(null);
-  const [cursorMode, setCursorMode] = useState<"default" | "grab" | "grabbing">(
-    "default"
-  );
-
-  const activeIndex = grabbedIndex ?? hoveredIndex;
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+  const [cursorMode, setCursorMode] = useState<CursorMode>("default");
 
   useEffect(() => {
     const sectionEl = sectionRef.current;
     const stageEl = stageRef.current;
-    if (!sectionEl || !stageEl) return;
+    const initialCanvas = canvasRef.current;
+    if (!sectionEl || !stageEl || !initialCanvas) return;
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        antialias: true,
-        alpha: true,
-        powerPreference: "high-performance",
-      });
-    } catch {
-      return;
-    }
+    let disposed = false;
+    let initialized = false;
+    let isInViewport = false;
+    let isTabVisible = !document.hidden;
+    let lastVisibleSent: boolean | null = null;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    renderer.setPixelRatio(dpr);
-    renderer.setClearColor(0x000000, 0);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.02;
+    let activeBridge: ArenaWorkerBridge | null = null;
+    let fallbackEngine: AwardsArenaEngine | null = null;
+    let fallbackCanvas: HTMLCanvasElement | null = null;
+    let fallbackFrontMask = 0;
+    let fallbackRearMask = 0;
 
-    const canvas = renderer.domElement;
-    canvas.style.display = "block";
-    canvas.style.width = "100%";
-    canvas.style.height = "100%";
-    canvas.setAttribute("aria-hidden", "true");
-    stageEl.appendChild(canvas);
+    let currentCursor: CursorMode = "default";
+    let lastReportedActive: number | null = null;
+    let isGrabbing = false;
+    let downPointerId: number | null = null;
+    let activePointerId: number | null = null;
+    let lastNdcX = Number.NaN;
+    let lastNdcY = Number.NaN;
+    let fallbackStarted = false;
 
-    // Scene & crisp telephoto perspective camera (minimal edge distortion)
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 3, 0.1, 60);
-    camera.position.set(0, 0, 11);
-    camera.lookAt(0, 0, 0);
+    const measureSectionInRange = (marginPx: number): boolean => {
+      const rect = sectionEl.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return false;
+      const vh = window.innerHeight || 900;
+      return rect.bottom >= -marginPx && rect.top <= vh + marginPx;
+    };
 
-    // Overcast alpine morning daylight PMREM environment
-    const envRT = createAlpineDaylightEnvironment(renderer);
-    scene.environment = envRT.texture;
-    scene.environmentIntensity = 0.96;
-
-    // Natural alpine daylight lighting rig (overcast sky, gentle morning sun, cool mist fill, moss bounce)
-    const hemiLight = new THREE.HemisphereLight(0xf6fafc, 0xc9d7ce, 0.92);
-    scene.add(hemiLight);
-
-    const keyLight = new THREE.DirectionalLight(0xfffef8, 1.3);
-    keyLight.position.set(5.4, 7.2, 6.8);
-    scene.add(keyLight);
-
-    const fillLight = new THREE.DirectionalLight(0xdbeaf7, 0.72);
-    fillLight.position.set(-6.2, 4.2, 4.4);
-    scene.add(fillLight);
-
-    const rimLight = new THREE.DirectionalLight(0xeef7f3, 1.38);
-    rimLight.position.set(-2.2, 5.4, -6.4);
-    scene.add(rimLight);
-
-    const hoverSpot = new THREE.PointLight(0xe8f5ee, 0.0, 8.5, 1.8);
-    hoverSpot.position.set(0, 1.6, 2.4);
-    scene.add(hoverSpot);
-
-    // Shared high-subdivision sculpted river-stone geometries & auxiliary textures
-    const inlayGrainMap = createHonedLimestoneGrainTexture();
-    const dewAlphaMap = createDewAlphaTexture();
-    const shadowTex = createSoftStoneShadowTexture();
-    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-
-    // 1. Ultra-smooth 128-segment C2-continuous pillowed river-stone cabochon body
-    const stoneBodyGeo = createCabochonStoneGeometry();
-
-    // 2. Ultra-smooth 128-segment frosted sea-glass / morning-dew halo sleeve
-    const dewHaloGeo = createDewHaloGeometry();
-
-    // 3. Gently pillowed 128-segment circular front & rear stone faces
-    const domedInlayGeo = createDomedInlayGeometry(
-      INLAY_RADIUS,
-      INLAY_EDGE_Z,
-      INLAY_APEX_Z,
-      10
-    );
-
-    // 4. Forgiving circular raycast collider
-    const hitDiscGeo = new THREE.CylinderGeometry(
-      COIN_RADIUS * 1.07,
-      COIN_RADIUS * 1.07,
-      0.38,
-      48
-    );
-    hitDiscGeo.rotateX(Math.PI / 2);
-    const hitMat = new THREE.MeshBasicMaterial({ visible: false });
-
-    // 5. Floating contact shadow plane behind each stone
-    const shadowGeo = new THREE.PlaneGeometry(2.14, 2.14);
-
-    const initialFonts = resolveLoadedFonts();
-    const stones: StoneRig[] = [];
-    const hitMeshes: THREE.Mesh[] = [];
-    const disposableMaterials: THREE.Material[] = [hitMat];
-
-    protoAwards.forEach((award, idx) => {
-      const palette = MINERAL_PALETTES[idx % MINERAL_PALETTES.length];
-      const root = new THREE.Group();
-      const body = new THREE.Group();
-      root.add(body);
-
-      // Seamless 360deg procedural mineral PBR maps (Albedo + Tangent-Space Normal + Roughness)
-      const {
-        albedoTex: stoneAlbedoTex,
-        normalTex: stoneNormalTex,
-        roughTex: stoneRoughTex,
-      } = createMineralStoneMaps(palette, maxAnisotropy);
-
-      // River-polished mineral cabochon outer body (silky translucent jade/slate/agate/travertine)
-      const stoneBodyMat = new THREE.MeshPhysicalMaterial({
-        map: stoneAlbedoTex,
-        normalMap: stoneNormalTex,
-        normalScale: new THREE.Vector2(0.42, 0.42),
-        roughnessMap: stoneRoughTex,
-        roughness: palette.baseRoughness,
-        metalness: 0.03,
-        ior: 1.62,
-        reflectivity: 0.65,
-        clearcoat: palette.clearcoat,
-        clearcoatRoughness: palette.clearcoatRoughness,
-        sheen: 0.34,
-        sheenRoughness: 0.44,
-        sheenColor: new THREE.Color(palette.sheenHex),
-        envMapIntensity: 1.32,
-        emissive: new THREE.Color(palette.emissiveHex),
-        emissiveIntensity: 0,
-      });
-
-      // Frosted sea-glass / dew-crystal glaze hugging the curved stone perimeter
-      const dewHaloMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(palette.dewTintHex),
-        alphaMap: dewAlphaMap,
-        transparent: true,
-        opacity: 0.22,
-        roughness: 0.06,
-        metalness: 0.04,
-        ior: 1.54,
-        reflectivity: 0.94,
-        clearcoat: 1.0,
-        clearcoatRoughness: 0.035,
-        specularIntensity: 0.95,
-        specularColor: new THREE.Color(0xf6fbf9),
-        iridescence: 0.22,
-        iridescenceIOR: 1.38,
-        envMapIntensity: 1.85,
-        depthWrite: false,
-      });
-
-      // Supersampled 1024x1024 honed alabaster/limestone front botanical inlay
-      const frontCanvas = document.createElement("canvas");
-      frontCanvas.width = 1024;
-      frontCanvas.height = 1024;
-      drawStoneFrontFace(frontCanvas, award, idx, palette, initialFonts);
-
-      const frontTexture = new THREE.CanvasTexture(frontCanvas);
-      frontTexture.colorSpace = THREE.SRGBColorSpace;
-      frontTexture.anisotropy = maxAnisotropy;
-      frontTexture.minFilter = THREE.LinearMipmapLinearFilter;
-      frontTexture.magFilter = THREE.LinearFilter;
-
-      // Calibrated honed-travertine matte reflectance (effortless typography legibility, zero glare blowout)
-      const frontFaceMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(0xc2c2bd),
-        map: frontTexture,
-        bumpMap: inlayGrainMap,
-        bumpScale: 0.0022,
-        roughness: 0.86,
-        metalness: 0.0,
-        clearcoat: 0.05,
-        clearcoatRoughness: 0.45,
-        specularIntensity: 0.07,
-        envMapIntensity: 0.12,
-        emissive: new THREE.Color(0xf8faf8),
-        emissiveMap: frontTexture,
-        emissiveIntensity: 0.0,
-      });
-
-      // Supersampled 1024x1024 carved mineral stone `D · O` botanical reverse + relief bump map
-      const rearCanvas = document.createElement("canvas");
-      rearCanvas.width = 1024;
-      rearCanvas.height = 1024;
-      const rearBumpCanvas = document.createElement("canvas");
-      rearBumpCanvas.width = 512;
-      rearBumpCanvas.height = 512;
-      drawStoneRearFace(
-        rearCanvas,
-        rearBumpCanvas,
-        award,
-        idx,
-        palette,
-        initialFonts
-      );
-
-      const rearTexture = new THREE.CanvasTexture(rearCanvas);
-      rearTexture.colorSpace = THREE.SRGBColorSpace;
-      rearTexture.anisotropy = maxAnisotropy;
-      rearTexture.minFilter = THREE.LinearMipmapLinearFilter;
-      rearTexture.magFilter = THREE.LinearFilter;
-
-      const rearBumpTexture = new THREE.CanvasTexture(rearBumpCanvas);
-      rearBumpTexture.anisotropy = maxAnisotropy;
-
-      const rearFaceMat = new THREE.MeshPhysicalMaterial({
-        map: rearTexture,
-        bumpMap: rearBumpTexture,
-        bumpScale: 0.014,
-        roughness: palette.baseRoughness + 0.08,
-        metalness: 0.03,
-        ior: 1.6,
-        clearcoat: palette.clearcoat * 0.72,
-        clearcoatRoughness: palette.clearcoatRoughness + 0.08,
-        sheen: 0.24,
-        sheenRoughness: 0.5,
-        sheenColor: new THREE.Color(palette.sheenHex),
-        envMapIntensity: 1.08,
-        emissive: new THREE.Color(palette.sheenHex),
-        emissiveMap: rearTexture,
-        emissiveIntensity: 0.04,
-      });
-
-      const shadowMat = new THREE.MeshBasicMaterial({
-        map: shadowTex,
-        transparent: true,
-        opacity: 0.72,
-        depthWrite: false,
-      });
-
-      disposableMaterials.push(
-        stoneBodyMat,
-        dewHaloMat,
-        frontFaceMat,
-        rearFaceMat,
-        shadowMat
-      );
-
-      // Assemble continuous high-poly river-stone cabochon layers
-      body.add(new THREE.Mesh(stoneBodyGeo, stoneBodyMat));
-
-      // Gently pillowed front botanical inlay
-      const frontFaceMesh = new THREE.Mesh(domedInlayGeo, frontFaceMat);
-      body.add(frontFaceMesh);
-
-      // Gently pillowed rear carved `D · O` botanical mineral seal
-      const rearFaceMesh = new THREE.Mesh(domedInlayGeo, rearFaceMat);
-      rearFaceMesh.rotation.y = Math.PI;
-      body.add(rearFaceMesh);
-
-      // Smooth 128-segment frosted sea-glass / dew-crystal perimeter halo sleeve
-      const dewHaloMesh = new THREE.Mesh(dewHaloGeo, dewHaloMat);
-      dewHaloMesh.renderOrder = 3;
-      body.add(dewHaloMesh);
-
-      // Raycast hit proxy
-      const hitMesh = new THREE.Mesh(hitDiscGeo, hitMat);
-      hitMesh.userData.coinIndex = idx;
-      body.add(hitMesh);
-      hitMeshes.push(hitMesh);
-
-      // Floating soft contact shadow tracking live (x, y)
-      const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-      shadowMesh.position.set(0, -0.13, -0.34);
-      scene.add(shadowMesh);
-
-      scene.add(root);
-
-      stones.push({
-        index: idx,
-        palette,
-        root,
-        body,
-        hitMesh,
-        stoneBodyMat,
-        dewHaloMat,
-        frontFaceMat,
-        rearFaceMat,
-        frontCanvas,
-        frontTexture,
-        rearCanvas,
-        rearTexture,
-        rearBumpCanvas,
-        rearBumpTexture,
-        stoneAlbedoTex,
-        stoneNormalTex,
-        stoneRoughTex,
-        shadowMesh,
-        shadowMat,
-        homeX: 0,
-        homeY: 0,
-        phase: idx * 1.52,
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: 0,
-        vy: 0,
-        vz: 0,
-        quat: new THREE.Quaternion(),
-        angVelX: 0,
-        angVelY: 0,
-        angVelZ: 0,
-        flipActive: false,
-        flipProgress: 0,
-        flipDuration: 0.78,
-        flipDir: 1,
-        flipBaseQuat: new THREE.Quaternion(),
-        hoverAmount: 0,
-        grabAmount: 0,
-        tiltX: 0,
-        tiltY: 0,
-        scale: 1,
-      });
-    });
-
-    // Reusable scratch vectors & quaternions (zero per-frame heap allocations)
-    const raycaster = new THREE.Raycaster();
-    const pointerNdc = new THREE.Vector2(99, 99);
-    const arenaPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
-    const pointerWorld = new THREE.Vector3();
-    const tmpAxis = new THREE.Vector3();
-    const tmpDeltaQuat = new THREE.Quaternion();
-    const tmpTiltEuler = new THREE.Euler(0, 0, 0, "YXZ");
-    const tmpTiltQuat = new THREE.Quaternion();
-    const tmpFlipQuat = new THREE.Quaternion();
-    const tmpNormal = new THREE.Vector3();
-
-    // Arena world bounds (computed dynamically in resize)
-    let worldW = 12.6;
-    let worldH = 4.2;
-    let wallX = 5.2;
-    let wallY = 1.05;
-    let hasInitializedPositions = false;
-    let hasUserDisplaced = false;
-
-    // Interaction state
-    let raycastHoverIndex: number | null = null;
-    let captionHoverIndex: number | null = null;
-    let activeGrabIndex: number | null = null;
-    let lastReportedHover: number | null = null;
-    let lastReportedGrab: number | null = null;
-    let lastCursor: "default" | "grab" | "grabbing" = "default";
-
-    let pointerInside = false;
-    let prevPointerWorldX = 0;
-    let prevPointerWorldY = 0;
-    let prevPointerTime = 0;
-
-    let grabOffsetX = 0;
-    let grabOffsetY = 0;
-    let grabTargetX = 0;
-    let grabTargetY = 0;
-    let grabVelX = 0;
-    let grabVelY = 0;
-    let pointerDownClientX = 0;
-    let pointerDownClientY = 0;
-    let maxDragTravelPx = 0;
-    let velocitySamples: VelocitySample[] = [];
-    let flipPolarity = 1;
+    isInViewport = measureSectionInRange(VIEWPORT_MARGIN_PX);
 
     const reducedMotionQuery = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
     );
-    let prefersReducedMotion = reducedMotionQuery.matches;
-    let isInViewport = true;
-    let isTabVisible = !document.hidden;
-    let disposed = false;
-    let rafId = 0;
-    let lastFrameTime = performance.now();
-    let elapsed = 0;
 
-    const syncInteractiveState = () => {
-      const effectiveHover =
-        activeGrabIndex !== null
-          ? activeGrabIndex
-          : (captionHoverIndex ?? raycastHoverIndex);
-      if (effectiveHover !== lastReportedHover) {
-        lastReportedHover = effectiveHover;
-        setHoveredIndex(effectiveHover);
+    const postToWorker = (
+      msg: AwardsArenaWorkerIn,
+      transfer?: Transferable[]
+    ) => {
+      if (!activeBridge) return;
+      if (transfer) {
+        activeBridge.worker.postMessage(msg, transfer);
+      } else {
+        activeBridge.worker.postMessage(msg);
       }
-      if (activeGrabIndex !== lastReportedGrab) {
-        lastReportedGrab = activeGrabIndex;
-        setGrabbedIndex(activeGrabIndex);
+    };
+
+    const applyInteractiveState = (
+      nextActive: number | null,
+      nextCursor: CursorMode
+    ) => {
+      if (disposed) return;
+      if (nextActive !== lastReportedActive) {
+        lastReportedActive = nextActive;
+        setActiveIndex(nextActive);
       }
-      const nextCursor: "default" | "grab" | "grabbing" =
-        activeGrabIndex !== null
-          ? "grabbing"
-          : raycastHoverIndex !== null
-            ? "grab"
-            : "default";
-      if (nextCursor !== lastCursor) {
-        lastCursor = nextCursor;
+      if (nextCursor !== currentCursor) {
+        currentCursor = nextCursor;
         setCursorMode(nextCursor);
       }
     };
 
-    const clientToArenaWorld = (
+    const applyGrabState = (grabbing: boolean, pointerId: number) => {
+      if (disposed) return;
+      if (grabbing) {
+        if (downPointerId !== pointerId) return;
+        isGrabbing = true;
+        activePointerId = pointerId;
+        try {
+          if (!stageEl.hasPointerCapture(pointerId)) {
+            stageEl.setPointerCapture(pointerId);
+          }
+        } catch {
+          // Pointer may already have ended before worker round-trip completed
+        }
+      } else {
+        isGrabbing = false;
+        if (activePointerId === pointerId) {
+          try {
+            if (stageEl.hasPointerCapture(pointerId)) {
+              stageEl.releasePointerCapture(pointerId);
+            }
+          } catch {
+            // Ignore already-released capture
+          }
+          activePointerId = null;
+        }
+      }
+    };
+
+    const getStageDimensions = () => {
+      const rect = stageEl.getBoundingClientRect();
+      const width = Math.max(1, Math.floor(rect.width || 960));
+      const height = Math.max(1, Math.floor(rect.height || 340));
+      const dpr = Math.min(window.devicePixelRatio || 1, MAX_RENDER_DPR);
+      return { width, height, dpr };
+    };
+
+    const clientToNdc = (
       clientX: number,
-      clientY: number,
-      out: THREE.Vector3
-    ): boolean => {
+      clientY: number
+    ): { nx: number; ny: number } | null => {
       const rect = stageEl.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return false;
-      const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
-      const ny = -((clientY - rect.top) / rect.height) * 2 + 1;
-      pointerNdc.set(nx, ny);
-      raycaster.setFromCamera(pointerNdc, camera);
-      return raycaster.ray.intersectPlane(arenaPlane, out) !== null;
+      if (rect.width <= 0 || rect.height <= 0) return null;
+      return {
+        nx: ((clientX - rect.left) / rect.width) * 2 - 1,
+        ny: -((clientY - rect.top) / rect.height) * 2 + 1,
+      };
     };
 
-    const raycastStones = (): number | null => {
-      raycaster.setFromCamera(pointerNdc, camera);
-      const hits = raycaster.intersectObjects(hitMeshes, false);
-      if (hits.length > 0) {
-        const idx = hits[0].object.userData.coinIndex;
-        return typeof idx === "number" ? idx : null;
-      }
-      return null;
-    };
-
-    const pushVelocitySample = (x: number, y: number, now: number) => {
-      velocitySamples.push({ x, y, t: now });
-      const cutoff = now - (VELOCITY_WINDOW_MS + 24);
-      while (velocitySamples.length > 2 && velocitySamples[0].t < cutoff) {
-        velocitySamples.shift();
+    const syncVisibility = () => {
+      const nextVisible = isInViewport && isTabVisible;
+      if (nextVisible === lastVisibleSent) return;
+      lastVisibleSent = nextVisible;
+      if (activeBridge) {
+        postToWorker({ type: "setVisible", visible: nextVisible });
+      } else if (fallbackEngine) {
+        fallbackEngine.setVisible(nextVisible);
       }
     };
 
-    const computeRollingVelocity = (now: number): { vx: number; vy: number } => {
-      if (velocitySamples.length < 2) return { vx: 0, vy: 0 };
-      const latest = velocitySamples[velocitySamples.length - 1];
-      if (now - latest.t > 75) return { vx: 0, vy: 0 };
-
-      let anchor = velocitySamples[0];
-      for (let i = velocitySamples.length - 2; i >= 0; i--) {
-        anchor = velocitySamples[i];
-        if (latest.t - anchor.t >= VELOCITY_WINDOW_MS) break;
-      }
-
-      const dtSec = Math.max(0.01, (latest.t - anchor.t) / 1000);
-      let vx = (latest.x - anchor.x) / dtSec;
-      let vy = (latest.y - anchor.y) / dtSec;
-
-      const speed = Math.hypot(vx, vy);
-      if (speed > MAX_THROW_SPEED) {
-        const ratio = MAX_THROW_SPEED / speed;
-        vx *= ratio;
-        vy *= ratio;
-      }
-      return { vx, vy };
-    };
-
-    const startStoneFlip = (idx: number) => {
-      const m = stones[idx];
-      if (!m) return;
-      if (prefersReducedMotion) return;
-      m.flipActive = true;
-      m.flipProgress = 0;
-      m.flipDuration = 0.78;
-      m.flipDir = flipPolarity;
-      flipPolarity *= -1;
-      m.flipBaseQuat.copy(m.quat);
-      m.angVelX = 0;
-      m.angVelY = 0;
-      m.angVelZ = 0;
-      m.vx *= 0.25;
-      m.vy *= 0.25;
-    };
-
-    const resetStonesToHome = () => {
-      hasUserDisplaced = false;
-      for (let i = 0; i < stones.length; i++) {
-        const m = stones[i];
-        m.x = m.homeX;
-        m.y = m.homeY;
-        m.z = 0;
-        m.vx = 0;
-        m.vy = 0;
-        m.vz = 0;
-        m.angVelX = 0;
-        m.angVelY = 0;
-        m.angVelZ = 0;
-        m.quat.copy(IDENTITY_QUAT);
-        m.flipActive = false;
-      }
-      if (prefersReducedMotion) renderOnce();
-    };
-
-    const resize = () => {
-      const rect = stageEl.getBoundingClientRect();
-      const width = Math.max(1, Math.floor(rect.width));
-      const height = Math.max(1, Math.floor(rect.height));
-      renderer.setSize(width, height, false);
-      const aspect = width / height;
-      camera.aspect = aspect;
-
-      const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
-      const isCompactGrid = width < 580;
-
-      if (!isCompactGrid) {
-        // Target jewel-like ~150-162px apparent stone diameter on desktop
-        const targetDiaPx = clamp(height * 0.415, 148, 162);
-        const worldHFromDia = (COIN_DIAMETER * height) / targetDiaPx;
-        const minWorldW = 4 * COIN_DIAMETER + 1.85;
-        const worldHFromMinW = minWorldW / aspect;
-        worldH = Math.max(worldHFromDia, worldHFromMinW);
-        worldW = worldH * aspect;
-      } else {
-        // Balanced 2x2 rest layout on narrow mobile screens
-        const minWorldW = 2 * COIN_DIAMETER + 1.05;
-        const minWorldH = 2 * COIN_DIAMETER + 0.95;
-        worldH = Math.max(minWorldH, minWorldW / aspect);
-        worldW = worldH * aspect;
-      }
-
-      camera.position.z = worldH / 2 / tanHalfFov;
-      camera.updateProjectionMatrix();
-
-      wallX = Math.max(0.25, worldW / 2 - COIN_RADIUS - WALL_PADDING);
-      wallY = Math.max(0.25, worldH / 2 - COIN_RADIUS - WALL_PADDING);
-
-      if (!isCompactGrid) {
-        const usableW = Math.max(COIN_DIAMETER * 3.3, wallX * 2);
-        const spacing = clamp(usableW / 3.35, COIN_DIAMETER + 0.16, 2.52);
-        const offset = ((stones.length - 1) * spacing) / 2;
-        for (let i = 0; i < stones.length; i++) {
-          stones[i].homeX = clamp(i * spacing - offset, -wallX, wallX);
-          stones[i].homeY = 0;
+    const syncResize = () => {
+      const { width, height, dpr } = getStageDimensions();
+      if (activeBridge) {
+        if (
+          width !== activeBridge.lastW ||
+          height !== activeBridge.lastH ||
+          dpr !== activeBridge.lastDpr
+        ) {
+          activeBridge.lastW = width;
+          activeBridge.lastH = height;
+          activeBridge.lastDpr = dpr;
+          postToWorker({ type: "resize", width, height, dpr });
         }
-      } else {
-        const colX = Math.min(wallX * 0.56, COIN_RADIUS + 0.24);
-        const rowY = Math.min(wallY * 0.56, COIN_RADIUS + 0.2);
-        const grid: [number, number][] = [
-          [-colX, rowY],
-          [colX, rowY],
-          [-colX, -rowY],
-          [colX, -rowY],
-        ];
-        for (let i = 0; i < stones.length; i++) {
-          stones[i].homeX = grid[i]?.[0] ?? 0;
-          stones[i].homeY = grid[i]?.[1] ?? 0;
+      } else if (fallbackEngine) {
+        fallbackEngine.resize(width, height, dpr);
+      }
+    };
+
+    /**
+     * Chunked 1-canvas-per-RAF typography & botanical engraving pipeline (~2-3ms/frame).
+     * Runs after `document.fonts.ready` so Cormorant Garamond & Geist render razor-sharp
+     * and transfers zero-copy ImageBitmaps to the OffscreenCanvas 3D worker (0ms scroll hitch).
+     */
+    const streamEngravedInlays = async (mode: "worker" | "fallback") => {
+      if (document.fonts?.ready) {
+        try {
+          await document.fonts.ready;
+        } catch {
+          // Proceed with fallback fonts if FontFaceSet rejects
         }
       }
+      if (disposed) return;
 
-      if (!hasInitializedPositions || !hasUserDisplaced) {
-        hasInitializedPositions = true;
-        for (let i = 0; i < stones.length; i++) {
-          stones[i].x = stones[i].homeX;
-          stones[i].y = stones[i].homeY;
-        }
-      } else {
-        for (let i = 0; i < stones.length; i++) {
-          stones[i].x = clamp(stones[i].x, -wallX, wallX);
-          stones[i].y = clamp(stones[i].y, -wallY, wallY);
-        }
-      }
-    };
+      const fonts = resolveLoadedFonts();
+      const faceCanvas = document.createElement("canvas");
+      faceCanvas.width = 1024;
+      faceCanvas.height = 1024;
 
-    const stepPhysics = (dt: number) => {
-      const subSteps = 2;
-      const subDt = dt / subSteps;
-      const minStoneDist = COIN_DIAMETER + 0.03;
+      const bumpCanvas = document.createElement("canvas");
+      bumpCanvas.width = 512;
+      bumpCanvas.height = 512;
 
-      for (let s = 0; s < subSteps; s++) {
-        // 1. Integrate linear motion, Z spring, and 3D quaternion tumble
-        for (let i = 0; i < stones.length; i++) {
-          const m = stones[i];
+      const canBitmap = typeof createImageBitmap === "function";
+      const isModeAlive = () =>
+        !disposed &&
+        (mode === "worker" ? activeBridge !== null : fallbackEngine !== null);
 
-          if (activeGrabIndex === i) {
-            const follow = 1 - Math.exp(-30 * subDt);
-            const nextX = clamp(grabTargetX, -wallX, wallX);
-            const nextY = clamp(grabTargetY, -wallY, wallY);
-            m.x += (nextX - m.x) * follow;
-            m.y += (nextY - m.y) * follow;
-            m.z += (0.42 - m.z) * (1 - Math.exp(-18 * subDt));
-            m.vx = 0;
-            m.vy = 0;
-            m.vz = 0;
+      try {
+        // Phase 1: Front faces (1 canvas per RAF frame — immediately crisp & visible)
+        for (let i = 0; i < protoAwards.length; i++) {
+          const bit = 1 << i;
+          const alreadySent =
+            mode === "worker"
+              ? Boolean(activeBridge && (activeBridge.sentFrontMask & bit))
+              : Boolean(fallbackFrontMask & bit);
+          if (alreadySent) continue;
 
-            m.quat.slerp(IDENTITY_QUAT, 1 - Math.exp(-10 * subDt));
-            m.angVelX *= Math.exp(-12 * subDt);
-            m.angVelY *= Math.exp(-12 * subDt);
-            m.angVelZ *= Math.exp(-12 * subDt);
-            continue;
-          }
+          await nextAnimationFrame();
+          if (!isModeAlive()) return;
 
-          m.x += m.vx * subDt;
-          m.y += m.vy * subDt;
+          drawStoneFrontFace(
+            faceCanvas,
+            protoAwards[i],
+            i,
+            STONE_PALETTES[i],
+            fonts
+          );
 
-          const speed = Math.hypot(m.vx, m.vy);
-          const dragRate = speed > 0.9 ? 1.48 : 3.2;
-          const linDamp = Math.exp(-dragRate * subDt);
-          m.vx *= linDamp;
-          m.vy *= linDamp;
-          if (speed < 0.012) {
-            m.vx = 0;
-            m.vy = 0;
-          }
-
-          // Elastic 4-wall collisions + realistic 3D tumble/spin impulse
-          if (m.x < -wallX) {
-            m.x = -wallX;
-            if (m.vx < 0) {
-              m.vx = -m.vx * WALL_RESTITUTION;
-              m.angVelY += Math.min(8.5, Math.abs(m.vx) * 0.72);
-              m.angVelZ += -m.vy * 0.32;
+          if (mode === "worker") {
+            const bitmap = await createImageBitmap(faceCanvas, {
+              imageOrientation: "flipY",
+            });
+            if (!isModeAlive() || !activeBridge) {
+              bitmap.close();
+              return;
             }
-          } else if (m.x > wallX) {
-            m.x = wallX;
-            if (m.vx > 0) {
-              m.vx = -m.vx * WALL_RESTITUTION;
-              m.angVelY -= Math.min(8.5, Math.abs(m.vx) * 0.72);
-              m.angVelZ += m.vy * 0.32;
-            }
-          }
-
-          if (m.y < -wallY) {
-            m.y = -wallY;
-            if (m.vy < 0) {
-              m.vy = -m.vy * WALL_RESTITUTION;
-              m.angVelX -= Math.min(8.5, Math.abs(m.vy) * 0.72);
-              m.angVelZ += -m.vx * 0.32;
-            }
-          } else if (m.y > wallY) {
-            m.y = wallY;
-            if (m.vy > 0) {
-              m.vy = -m.vy * WALL_RESTITUTION;
-              m.angVelX += Math.min(8.5, Math.abs(m.vy) * 0.72);
-              m.angVelZ += m.vx * 0.32;
-            }
-          }
-
-          // Vertical Z loft spring settling back to arena plane
-          const zAccel = -40 * m.z - 9.2 * m.vz;
-          m.vz += zAccel * subDt;
-          m.z += m.vz * subDt;
-          if (Math.abs(m.z) < 0.001 && Math.abs(m.vz) < 0.005) {
-            m.z = 0;
-            m.vz = 0;
-          }
-
-          // Celebratory click 360deg flip or free 3D quaternion tumble + self-righting
-          if (m.flipActive) {
-            m.flipProgress += subDt / m.flipDuration;
-            if (m.flipProgress >= 1) {
-              m.flipActive = false;
-              m.flipProgress = 0;
-              m.quat.copy(IDENTITY_QUAT);
-            } else {
-              const p = m.flipProgress;
-              const eased = 0.5 - 0.5 * Math.cos(Math.PI * Math.pow(p, 0.82));
-              const angle = eased * Math.PI * 2 * m.flipDir;
-              tmpFlipQuat.setFromAxisAngle(FLIP_AXIS, angle);
-              m.quat
-                .copy(m.flipBaseQuat)
-                .slerp(IDENTITY_QUAT, Math.min(1, p * 2.2));
-              m.quat.premultiply(tmpFlipQuat).normalize();
-            }
-          } else {
-            const angSpeed = Math.hypot(m.angVelX, m.angVelY, m.angVelZ);
-            if (angSpeed > 0.001) {
-              tmpAxis.set(
-                m.angVelX / angSpeed,
-                m.angVelY / angSpeed,
-                m.angVelZ / angSpeed
-              );
-              tmpDeltaQuat.setFromAxisAngle(tmpAxis, angSpeed * subDt);
-              m.quat.premultiply(tmpDeltaQuat).normalize();
-            }
-
-            const slowFactor = clamp(1 - speed / 2.4, 0, 1);
-            const angDrag = 2.1 + slowFactor * 3.4;
-            const angDamp = Math.exp(-angDrag * subDt);
-            m.angVelX *= angDamp;
-            m.angVelY *= angDamp;
-            m.angVelZ *= angDamp;
-
-            if (speed < 2.6 && angSpeed < 5.2) {
-              const rightRate = 2.1 + slowFactor * 4.4;
-              m.quat.slerp(IDENTITY_QUAT, 1 - Math.exp(-rightRate * subDt));
-            }
-          }
-        }
-
-        // 2. Elastic stone-to-stone collisions (with held-stone batting support)
-        for (let i = 0; i < stones.length; i++) {
-          for (let j = i + 1; j < stones.length; j++) {
-            const a = stones[i];
-            const b = stones[j];
-            let dx = b.x - a.x;
-            let dy = b.y - a.y;
-            let dist = Math.hypot(dx, dy);
-
-            if (dist >= minStoneDist) continue;
-
-            if (dist < 0.0001) {
-              dx = 1;
-              dy = 0;
-              dist = 1;
-            }
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const overlap = minStoneDist - dist;
-
-            const aGrabbed = activeGrabIndex === i;
-            const bGrabbed = activeGrabIndex === j;
-
-            if (aGrabbed && !bGrabbed) {
-              b.x = clamp(b.x + nx * overlap, -wallX, wallX);
-              b.y = clamp(b.y + ny * overlap, -wallY, wallY);
-              const proj = Math.max(0, grabVelX * nx + grabVelY * ny);
-              const kick = Math.min(11.5, Math.max(2.2, proj * 1.05));
-              b.vx = clamp(b.vx + nx * kick, -MAX_THROW_SPEED, MAX_THROW_SPEED);
-              b.vy = clamp(b.vy + ny * kick, -MAX_THROW_SPEED, MAX_THROW_SPEED);
-              b.angVelY += nx * kick * 0.72;
-              b.angVelX -= ny * kick * 0.72;
-              b.angVelZ += (grabVelX * ny - grabVelY * nx) * 0.32;
-              hasUserDisplaced = true;
-              continue;
-            }
-
-            if (bGrabbed && !aGrabbed) {
-              a.x = clamp(a.x - nx * overlap, -wallX, wallX);
-              a.y = clamp(a.y - ny * overlap, -wallY, wallY);
-              const proj = Math.max(0, -(grabVelX * nx + grabVelY * ny));
-              const kick = Math.min(11.5, Math.max(2.2, proj * 1.05));
-              a.vx = clamp(a.vx - nx * kick, -MAX_THROW_SPEED, MAX_THROW_SPEED);
-              a.vy = clamp(a.vy - ny * kick, -MAX_THROW_SPEED, MAX_THROW_SPEED);
-              a.angVelY -= nx * kick * 0.72;
-              a.angVelX += ny * kick * 0.72;
-              a.angVelZ -= (grabVelX * ny - grabVelY * nx) * 0.32;
-              hasUserDisplaced = true;
-              continue;
-            }
-
-            const halfSep = overlap * 0.505;
-            a.x = clamp(a.x - nx * halfSep, -wallX, wallX);
-            a.y = clamp(a.y - ny * halfSep, -wallY, wallY);
-            b.x = clamp(b.x + nx * halfSep, -wallX, wallX);
-            b.y = clamp(b.y + ny * halfSep, -wallY, wallY);
-
-            const rvx = b.vx - a.vx;
-            const rvy = b.vy - a.vy;
-            const velAlongNormal = rvx * nx + rvy * ny;
-
-            if (velAlongNormal < 0) {
-              const impulse = -(1 + COIN_RESTITUTION) * velAlongNormal * 0.5;
-              a.vx -= impulse * nx;
-              a.vy -= impulse * ny;
-              b.vx += impulse * nx;
-              b.vy += impulse * ny;
-
-              const tangentVel = rvx * -ny + rvy * nx;
-              const impact = Math.min(10, Math.abs(impulse));
-
-              a.angVelY -= nx * impact * 0.85;
-              a.angVelX += ny * impact * 0.85;
-              b.angVelY += nx * impact * 0.85;
-              b.angVelX -= ny * impact * 0.85;
-
-              a.angVelZ += tangentVel * 0.4;
-              b.angVelZ -= tangentVel * 0.4;
-
-              if (impact > 1.6) {
-                const zPop = Math.min(1.4, impact * 0.12);
-                a.vz += zPop;
-                b.vz += zPop;
+            activeBridge.sentFrontMask |= bit;
+            postToWorker({ type: "frontInlay", index: i, bitmap }, [bitmap]);
+          } else if (fallbackEngine) {
+            const source: ArenaSurfaceSource = canBitmap
+              ? await createImageBitmap(faceCanvas, {
+                  imageOrientation: "flipY",
+                })
+              : cloneCanvas(faceCanvas);
+            if (!isModeAlive() || !fallbackEngine) {
+              if (typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap) {
+                source.close();
               }
+              return;
             }
-          }
-        }
-      }
-    };
-
-    const updateFrame = (dt: number, staticPose: boolean) => {
-      if (!staticPose) {
-        elapsed += dt;
-        stepPhysics(dt);
-      }
-
-      const effectiveHover =
-        activeGrabIndex !== null
-          ? activeGrabIndex
-          : (captionHoverIndex ?? raycastHoverIndex);
-      const dampFast = staticPose ? 1 : 1 - Math.exp(-11.0 * dt);
-      const dampMed = staticPose ? 1 : 1 - Math.exp(-7.0 * dt);
-
-      // Soft morning-dew raking accent light tracking hovered or held stone
-      if (effectiveHover !== null) {
-        const target = stones[effectiveHover];
-        hoverSpot.position.x +=
-          (target.x + 1.15 - hoverSpot.position.x) * dampFast;
-        hoverSpot.position.y +=
-          (target.y + 1.35 - hoverSpot.position.y) * dampFast;
-        hoverSpot.position.z +=
-          (target.z + 2.35 - hoverSpot.position.z) * dampFast;
-        hoverSpot.intensity += (1.15 - hoverSpot.intensity) * dampFast;
-      } else {
-        hoverSpot.intensity += (0.0 - hoverSpot.intensity) * dampMed;
-      }
-
-      for (let i = 0; i < stones.length; i++) {
-        const m = stones[i];
-        const isGrabbed = activeGrabIndex === i;
-        const isHovered = effectiveHover === i;
-
-        m.hoverAmount += ((isHovered ? 1 : 0) - m.hoverAmount) * dampFast;
-        m.grabAmount += ((isGrabbed ? 1 : 0) - m.grabAmount) * dampFast;
-
-        const speed = Math.hypot(m.vx, m.vy);
-        const calmWeight = staticPose
-          ? 0
-          : clamp(1 - speed * 0.7, 0, 1) *
-            (1 - m.grabAmount) *
-            (m.flipActive ? 0 : 1);
-
-        // Subtle organic micro-bobbing at rest
-        const bobY = Math.sin(elapsed * 1.15 + m.phase) * 0.032 * calmWeight;
-        const bobTiltY = Math.sin(elapsed * 0.72 + m.phase) * 0.035 * calmWeight;
-        const bobTiltX =
-          Math.cos(elapsed * 0.85 + m.phase * 1.2) * 0.024 * calmWeight;
-
-        const flipArc = m.flipActive ? Math.sin(m.flipProgress * Math.PI) : 0;
-        const flipPopZ = flipArc * 0.56;
-        const flipPopY = flipArc * 0.08;
-
-        const hoverLiftZ =
-          !isGrabbed && isHovered ? 0.14 * m.hoverAmount : 0;
-        const targetScale = isGrabbed ? 1.045 : isHovered ? 1.025 : 1.0;
-        m.scale += (targetScale - m.scale) * dampFast;
-
-        let desiredTiltX = bobTiltX;
-        let desiredTiltY = bobTiltY;
-
-        if (isGrabbed) {
-          desiredTiltY = clamp(grabVelX * 0.048, -0.42, 0.42);
-          desiredTiltX = clamp(-grabVelY * 0.048, -0.42, 0.42);
-        } else if (isHovered && !m.flipActive && !staticPose) {
-          if (raycastHoverIndex === i && pointerInside) {
-            const dx = clamp((pointerWorld.x - m.x) / COIN_RADIUS, -1, 1);
-            const dy = clamp((pointerWorld.y - m.y) / COIN_RADIUS, -1, 1);
-            desiredTiltY = dx * 0.28;
-            desiredTiltX = -dy * 0.24;
-          } else {
-            desiredTiltY = i < 2 ? 0.12 : -0.12;
-            desiredTiltX = -0.07;
+            fallbackFrontMask |= bit;
+            fallbackEngine.applyFrontInlay(i, source);
           }
         }
 
-        m.tiltX += (desiredTiltX - m.tiltX) * dampFast;
-        m.tiltY += (desiredTiltY - m.tiltY) * dampFast;
+        // Phase 2: Rear carved `D · O` botanical overlays + relief bump overlays (1 canvas per RAF frame)
+        for (let i = 0; i < protoAwards.length; i++) {
+          const bit = 1 << i;
+          const alreadySent =
+            mode === "worker"
+              ? Boolean(activeBridge && (activeBridge.sentRearMask & bit))
+              : Boolean(fallbackRearMask & bit);
+          if (alreadySent) continue;
 
-        const visualX = m.x;
-        const visualY = m.y + bobY + flipPopY;
-        const visualZ = m.z + hoverLiftZ + flipPopZ;
+          await nextAnimationFrame();
+          if (!isModeAlive()) return;
 
-        m.root.position.set(visualX, visualY, visualZ);
-        m.root.scale.setScalar(m.scale);
+          drawStoneRearAlbedoOverlay(
+            faceCanvas,
+            protoAwards[i],
+            i,
+            STONE_PALETTES[i],
+            fonts
+          );
 
-        tmpTiltEuler.set(m.tiltX, m.tiltY, -m.tiltY * 0.06);
-        tmpTiltQuat.setFromEuler(tmpTiltEuler);
-        m.body.quaternion.copy(tmpTiltQuat).multiply(m.quat);
+          const albedoSource: ArenaSurfaceSource =
+            mode === "worker" || canBitmap
+              ? await createImageBitmap(faceCanvas)
+              : cloneCanvas(faceCanvas);
 
-        // Modulate mineral luster & morning-dew halo brilliance on hover/grab
-        const energy = Math.max(m.hoverAmount * 0.85, m.grabAmount);
-        m.stoneBodyMat.envMapIntensity = 1.32 + energy * 0.68;
-        m.stoneBodyMat.roughness = m.palette.baseRoughness - energy * 0.06;
-        m.stoneBodyMat.emissiveIntensity = energy * 0.16;
+          if (!isModeAlive()) {
+            if (
+              typeof ImageBitmap !== "undefined" &&
+              albedoSource instanceof ImageBitmap
+            ) {
+              albedoSource.close();
+            }
+            return;
+          }
 
-        m.dewHaloMat.envMapIntensity = 1.85 + energy * 0.9;
-        m.dewHaloMat.opacity = 0.22 + energy * 0.14;
-        m.frontFaceMat.emissiveIntensity = energy * 0.03;
+          await nextAnimationFrame();
+          if (!isModeAlive()) {
+            if (
+              typeof ImageBitmap !== "undefined" &&
+              albedoSource instanceof ImageBitmap
+            ) {
+              albedoSource.close();
+            }
+            return;
+          }
 
-        // Floating soft contact shadow tracking (x, y), Z lift, and 3D tumble angle
-        tmpNormal.set(0, 0, 1).applyQuaternion(m.body.quaternion);
-        const faceCos = clamp(Math.abs(tmpNormal.z), 0.26, 1.0);
-        const shadowLift = clamp(visualZ, 0, 1.2);
+          drawStoneRearBumpOverlay(bumpCanvas, protoAwards[i], i, fonts);
 
-        m.shadowMesh.position.set(
-          visualX + 0.055 + shadowLift * 0.07,
-          visualY - 0.125 - shadowLift * 0.13,
-          -0.34
-        );
-        const baseScale = (0.94 + shadowLift * 0.14) * m.scale;
-        m.shadowMesh.scale.set(
-          baseScale * (0.48 + faceCos * 0.52),
-          baseScale * (0.68 + faceCos * 0.32),
-          1
-        );
-        m.shadowMat.opacity = clamp(0.72 - shadowLift * 0.24, 0.24, 0.74);
-      }
-    };
+          const bumpSource: ArenaSurfaceSource =
+            mode === "worker" || canBitmap
+              ? await createImageBitmap(bumpCanvas)
+              : cloneCanvas(bumpCanvas);
 
-    const renderOnce = () => {
-      updateFrame(0.016, prefersReducedMotion);
-      renderer.render(scene, camera);
-    };
+          if (!isModeAlive()) {
+            if (
+              typeof ImageBitmap !== "undefined" &&
+              albedoSource instanceof ImageBitmap
+            ) {
+              albedoSource.close();
+            }
+            if (
+              typeof ImageBitmap !== "undefined" &&
+              bumpSource instanceof ImageBitmap
+            ) {
+              bumpSource.close();
+            }
+            return;
+          }
 
-    const tick = (now: number) => {
-      rafId = 0;
-      if (disposed || !isInViewport || !isTabVisible || prefersReducedMotion) {
-        return;
-      }
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
-      lastFrameTime = now;
-
-      updateFrame(dt, false);
-      renderer.render(scene, camera);
-      rafId = requestAnimationFrame(tick);
-    };
-
-    const startLoop = () => {
-      if (disposed || !isInViewport || !isTabVisible) return;
-      if (prefersReducedMotion) {
-        renderOnce();
-        return;
-      }
-      if (!rafId) {
-        lastFrameTime = performance.now();
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-
-    const stopLoop = () => {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = 0;
-      }
-    };
-
-    // Re-engrave botanical CanvasTextures once web fonts finish loading
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready
-        .then(() => {
-          if (disposed) return;
-          const loadedFonts = resolveLoadedFonts();
-          stones.forEach((m, idx) => {
-            drawStoneFrontFace(
-              m.frontCanvas,
-              protoAwards[idx],
-              idx,
-              m.palette,
-              loadedFonts
+          if (mode === "worker" && activeBridge) {
+            const albedoBmp = albedoSource as ImageBitmap;
+            const bumpBmp = bumpSource as ImageBitmap;
+            activeBridge.sentRearMask |= bit;
+            postToWorker(
+              {
+                type: "rearOverlay",
+                index: i,
+                albedoOverlay: albedoBmp,
+                bumpOverlay: bumpBmp,
+              },
+              [albedoBmp, bumpBmp]
             );
-            m.frontTexture.needsUpdate = true;
-            drawStoneRearFace(
-              m.rearCanvas,
-              m.rearBumpCanvas,
-              protoAwards[idx],
-              idx,
-              m.palette,
-              loadedFonts
-            );
-            m.rearTexture.needsUpdate = true;
-            m.rearBumpTexture.needsUpdate = true;
-          });
-          renderOnce();
-        })
-        .catch(() => {
-          // Fallback fonts already rendered
+          } else if (fallbackEngine) {
+            fallbackRearMask |= bit;
+            fallbackEngine.applyRearOverlay(i, albedoSource, bumpSource);
+          }
+        }
+      } finally {
+        // Release temporary 2D canvas backing stores promptly
+        faceCanvas.width = 0;
+        faceCanvas.height = 0;
+        bumpCanvas.width = 0;
+        bumpCanvas.height = 0;
+      }
+    };
+
+    const startFallbackArena = async (needsReplacementCanvas: boolean) => {
+      if (disposed || fallbackStarted) return;
+      fallbackStarted = true;
+
+      let targetCanvas: HTMLCanvasElement = initialCanvas;
+      if (needsReplacementCanvas) {
+        initialCanvas.style.display = "none";
+        const replacement = document.createElement("canvas");
+        replacement.setAttribute("aria-hidden", "true");
+        replacement.className = "block h-full w-full";
+        stageEl.appendChild(replacement);
+        fallbackCanvas = replacement;
+        targetCanvas = replacement;
+      }
+
+      try {
+        const { createAwardsArenaEngine } = await import("./awardsArenaWorker");
+        if (disposed) return;
+
+        const { width, height, dpr } = getStageDimensions();
+        const visible = isInViewport && isTabVisible;
+        const engine = await createAwardsArenaEngine({
+          mode: "main",
+          canvas: targetCanvas,
+          width,
+          height,
+          dpr,
+          reducedMotion: reducedMotionQuery.matches,
+          visible,
+          palettes: STONE_PALETTES,
+          onInteractiveState: applyInteractiveState,
+          onGrabState: applyGrabState,
+          isCancelled: () => disposed,
         });
-    }
 
-    controllerRef.current = {
-      setCaptionHover: (index) => {
-        captionHoverIndex = index;
-        syncInteractiveState();
-        if (prefersReducedMotion) renderOnce();
-      },
-      flipCoin: (index) => {
-        startStoneFlip(index);
-        if (prefersReducedMotion) renderOnce();
-      },
-      resetLayout: resetStonesToHome,
+        if (!engine || disposed) {
+          engine?.dispose();
+          return;
+        }
+
+        fallbackEngine = engine;
+        lastVisibleSent = visible;
+        syncResize();
+        syncVisibility();
+        void streamEngravedInlays("fallback");
+      } catch {
+        // Gracefully leave screen-reader recognition list accessible if WebGL is unavailable
+      }
     };
 
-    // Pointer Events: hover nudge, raycast grab, rolling-velocity throw, click flip
-    const onPointerMove = (e: PointerEvent) => {
-      const now = performance.now();
-      const valid = clientToArenaWorld(e.clientX, e.clientY, pointerWorld);
-      if (!valid) return;
-      pointerInside = true;
+    const ro = new ResizeObserver(() => {
+      if (initialized) {
+        syncResize();
+      }
+    });
 
-      if (activeGrabIndex !== null) {
-        const travel = Math.hypot(
-          e.clientX - pointerDownClientX,
-          e.clientY - pointerDownClientY
-        );
-        if (travel > maxDragTravelPx) maxDragTravelPx = travel;
+    const initArena = () => {
+      if (disposed || initialized) return;
+      initialized = true;
 
-        grabTargetX = clamp(pointerWorld.x - grabOffsetX, -wallX, wallX);
-        grabTargetY = clamp(pointerWorld.y - grabOffsetY, -wallY, wallY);
+      if (!isInViewport) {
+        isInViewport = measureSectionInRange(VIEWPORT_MARGIN_PX);
+      }
+      const { width, height, dpr } = getStageDimensions();
+      const visible = isInViewport && isTabVisible;
+      const workerResult = getOrCreateArenaWorker(
+        initialCanvas,
+        width,
+        height,
+        dpr,
+        reducedMotionQuery.matches,
+        visible
+      );
 
-        pushVelocitySample(grabTargetX, grabTargetY, now);
-        const vel = computeRollingVelocity(now);
-        grabVelX = vel.vx;
-        grabVelY = vel.vy;
+      if (workerResult) {
+        const { bridge, reused } = workerResult;
+        activeBridge = bridge;
+        lastVisibleSent = visible;
 
-        if (maxDragTravelPx >= CLICK_THRESHOLD_PX) {
-          hasUserDisplaced = true;
+        bridge.worker.onmessage = (
+          event: MessageEvent<AwardsArenaWorkerOut>
+        ) => {
+          if (disposed) return;
+          const msg = event.data;
+          if (!msg) return;
+          if (msg.type === "interactiveState") {
+            applyInteractiveState(msg.activeIndex, msg.cursorMode);
+          } else if (msg.type === "grabState") {
+            applyGrabState(msg.grabbing, msg.pointerId);
+          } else if (msg.type === "initError") {
+            terminateArenaBridge(initialCanvas, bridge, false);
+            activeBridge = null;
+            void startFallbackArena(true);
+          }
+        };
+
+        bridge.worker.onerror = () => {
+          if (disposed || !activeBridge) return;
+          terminateArenaBridge(initialCanvas, bridge, false);
+          activeBridge = null;
+          void startFallbackArena(true);
+        };
+
+        if (reused) {
+          syncResize();
+          postToWorker({
+            type: "setReducedMotion",
+            reducedMotion: reducedMotionQuery.matches,
+          });
+          postToWorker({ type: "setVisible", visible });
         }
-        if (prefersReducedMotion) renderOnce();
+
+        void streamEngravedInlays("worker");
+      } else {
+        void startFallbackArena(false);
+      }
+
+      ro.observe(stageEl);
+    };
+
+    let prewarmObserver: IntersectionObserver | null = null;
+
+    const ensureInteractiveVisibility = () => {
+      if (disposed) return;
+      if (!initialized) {
+        isInViewport = true;
+        prewarmObserver?.disconnect();
+        initArena();
+      }
+      if (!isInViewport && !document.hidden) {
+        isInViewport = true;
+      }
+      syncVisibility();
+    };
+
+    // Lightweight DOM pointer & lifecycle forwarding (0ms 3D work on main thread)
+    const onPointerEnter = (e: PointerEvent) => {
+      ensureInteractiveVisibility();
+      const ndc = clientToNdc(e.clientX, e.clientY);
+      if (!ndc) return;
+      lastNdcX = ndc.nx;
+      lastNdcY = ndc.ny;
+      const timeMs = performance.now();
+      if (activeBridge) {
+        postToWorker({
+          type: "pointerenter",
+          nx: ndc.nx,
+          ny: ndc.ny,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          timeMs,
+        });
+      } else {
+        fallbackEngine?.onPointerEnter(
+          ndc.nx,
+          ndc.ny,
+          e.clientX,
+          e.clientY,
+          timeMs
+        );
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      ensureInteractiveVisibility();
+      const ndc = clientToNdc(e.clientX, e.clientY);
+      if (!ndc) return;
+      if (
+        !isGrabbing &&
+        downPointerId === null &&
+        Math.abs(ndc.nx - lastNdcX) < 1e-5 &&
+        Math.abs(ndc.ny - lastNdcY) < 1e-5
+      ) {
         return;
       }
+      lastNdcX = ndc.nx;
+      lastNdcY = ndc.ny;
 
-      raycastHoverIndex = raycastStones();
-      syncInteractiveState();
+      const timeMs = performance.now();
 
-      // Gentle hover nudge when sweeping briskly past a stone
-      if (!prefersReducedMotion && prevPointerTime > 0) {
-        const dtSec = (now - prevPointerTime) / 1000;
-        if (dtSec > 0.002 && dtSec < 0.12) {
-          const pvx = (pointerWorld.x - prevPointerWorldX) / dtSec;
-          const pvy = (pointerWorld.y - prevPointerWorldY) / dtSec;
-          const pSpeed = Math.hypot(pvx, pvy);
-
-          if (pSpeed > 2.2) {
-            const nudgeRange = COIN_RADIUS * 1.65;
-            for (let i = 0; i < stones.length; i++) {
-              const m = stones[i];
-              if (m.flipActive) continue;
-              const dx = m.x - pointerWorld.x;
-              const dy = m.y - pointerWorld.y;
-              const dist = Math.hypot(dx, dy);
-              if (dist < nudgeRange && dist > 0.001) {
-                const falloff = 1 - dist / nudgeRange;
-                const pushStrength = clamp(
-                  falloff * falloff * Math.min(pSpeed, 14) * 0.11,
-                  0,
-                  1.35
-                );
-                const nx = dx / dist;
-                const ny = dy / dist;
-                const dirX = pvx / pSpeed;
-                const dirY = pvy / pSpeed;
-
-                const impX = (nx * 0.72 + dirX * 0.28) * pushStrength;
-                const impY = (ny * 0.72 + dirY * 0.28) * pushStrength;
-                m.vx = clamp(m.vx + impX, -MAX_THROW_SPEED, MAX_THROW_SPEED);
-                m.vy = clamp(m.vy + impY, -MAX_THROW_SPEED, MAX_THROW_SPEED);
-                m.angVelY += impX * 0.75;
-                m.angVelX -= impY * 0.75;
-                hasUserDisplaced = true;
-              }
-            }
-          }
-        }
+      if (activeBridge) {
+        postToWorker({
+          type: "pointermove",
+          nx: ndc.nx,
+          ny: ndc.ny,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          timeMs,
+        });
+      } else {
+        fallbackEngine?.onPointerMove(
+          ndc.nx,
+          ndc.ny,
+          e.clientX,
+          e.clientY,
+          timeMs
+        );
       }
-
-      prevPointerWorldX = pointerWorld.x;
-      prevPointerWorldY = pointerWorld.y;
-      prevPointerTime = now;
-
-      if (prefersReducedMotion) renderOnce();
     };
 
     const onPointerDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
-      const now = performance.now();
-      const valid = clientToArenaWorld(e.clientX, e.clientY, pointerWorld);
-      if (!valid) return;
-      pointerInside = true;
+      ensureInteractiveVisibility();
+      downPointerId = e.pointerId;
+      const ndc = clientToNdc(e.clientX, e.clientY);
+      if (!ndc) return;
+      lastNdcX = ndc.nx;
+      lastNdcY = ndc.ny;
 
-      raycastHoverIndex = raycastStones();
-      if (raycastHoverIndex === null) {
-        syncInteractiveState();
+      // Capture synchronously when hovering a stone for zero-latency dragging beyond stage edges
+      if (currentCursor === "grab") {
+        try {
+          stageEl.setPointerCapture(e.pointerId);
+          activePointerId = e.pointerId;
+        } catch {
+          // Ignore if capture is rejected
+        }
+      }
+
+      const timeMs = performance.now();
+      if (activeBridge) {
+        postToWorker({
+          type: "pointerdown",
+          nx: ndc.nx,
+          ny: ndc.ny,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          pointerId: e.pointerId,
+          timeMs,
+        });
+      } else {
+        fallbackEngine?.onPointerDown(
+          ndc.nx,
+          ndc.ny,
+          e.clientX,
+          e.clientY,
+          e.pointerId,
+          timeMs
+        );
+      }
+    };
+
+    const finishPointer = (e: PointerEvent, allowClick: boolean) => {
+      if (
+        downPointerId !== e.pointerId &&
+        activePointerId !== e.pointerId &&
+        !isGrabbing
+      ) {
         return;
       }
-
-      const idx = raycastHoverIndex;
-      const m = stones[idx];
-      activeGrabIndex = idx;
-      m.flipActive = false;
-
-      grabOffsetX = pointerWorld.x - m.x;
-      grabOffsetY = pointerWorld.y - m.y;
-      grabTargetX = m.x;
-      grabTargetY = m.y;
-      grabVelX = 0;
-      grabVelY = 0;
-
-      pointerDownClientX = e.clientX;
-      pointerDownClientY = e.clientY;
-      maxDragTravelPx = 0;
-      prevPointerTime = 0;
-      velocitySamples = [{ x: m.x, y: m.y, t: now }];
-
-      stageEl.setPointerCapture(e.pointerId);
-      syncInteractiveState();
-    };
-
-    const finishGrab = (e: PointerEvent, allowClick: boolean) => {
-      if (activeGrabIndex === null) return;
-      const now = performance.now();
-      const idx = activeGrabIndex;
-      const m = stones[idx];
-      const finalTravel = Math.max(
-        maxDragTravelPx,
-        Math.hypot(
-          e.clientX - pointerDownClientX,
-          e.clientY - pointerDownClientY
-        )
-      );
-
-      activeGrabIndex = null;
-      if (stageEl.hasPointerCapture(e.pointerId)) {
-        stageEl.releasePointerCapture(e.pointerId);
+      if (downPointerId === e.pointerId) {
+        downPointerId = null;
+      }
+      isGrabbing = false;
+      try {
+        if (stageEl.hasPointerCapture(e.pointerId)) {
+          stageEl.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore already-released capture
+      }
+      if (activePointerId === e.pointerId) {
+        activePointerId = null;
       }
 
-      if (allowClick && finalTravel < CLICK_THRESHOLD_PX) {
-        startStoneFlip(idx);
-      } else if (!prefersReducedMotion) {
-        const { vx, vy } = computeRollingVelocity(now);
-        const speed = Math.hypot(vx, vy);
-        m.vx = vx;
-        m.vy = vy;
-        m.vz = Math.min(1.65, speed * 0.12);
+      const ndc = clientToNdc(e.clientX, e.clientY) ?? { nx: 99, ny: 99 };
+      lastNdcX = ndc.nx;
+      lastNdcY = ndc.ny;
+      const timeMs = performance.now();
 
-        const torque = grabOffsetX * vy - grabOffsetY * vx;
-        m.angVelY = clamp(vx * 0.92, -13, 13);
-        m.angVelX = clamp(-vy * 0.92, -13, 13);
-        m.angVelZ = clamp((vx - vy) * 0.2 + torque * 1.25, -9, 9);
-        if (speed > 0.35) hasUserDisplaced = true;
-      }
-
-      velocitySamples = [];
-      grabVelX = 0;
-      grabVelY = 0;
-      prevPointerTime = 0;
-
-      if (clientToArenaWorld(e.clientX, e.clientY, pointerWorld)) {
-        raycastHoverIndex = raycastStones();
+      if (activeBridge) {
+        postToWorker({
+          type: "pointerup",
+          nx: ndc.nx,
+          ny: ndc.ny,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          allowClick,
+          timeMs,
+        });
       } else {
-        raycastHoverIndex = null;
+        fallbackEngine?.onPointerUp(
+          ndc.nx,
+          ndc.ny,
+          e.clientX,
+          e.clientY,
+          allowClick,
+          timeMs
+        );
       }
-      syncInteractiveState();
-      if (prefersReducedMotion) renderOnce();
     };
 
-    const onPointerUp = (e: PointerEvent) => finishGrab(e, true);
-    const onPointerCancel = (e: PointerEvent) => finishGrab(e, false);
+    const onWindowPointerUp = (e: PointerEvent) => finishPointer(e, true);
+    const onWindowPointerCancel = (e: PointerEvent) => finishPointer(e, false);
+    const onLostPointerCapture = (e: PointerEvent) => {
+      if (activePointerId === e.pointerId || isGrabbing) {
+        finishPointer(e, false);
+      }
+    };
+    const onWindowBlur = () => {
+      if (downPointerId === null && activePointerId === null && !isGrabbing) {
+        return;
+      }
+      const captureId = activePointerId ?? downPointerId;
+      downPointerId = null;
+      activePointerId = null;
+      isGrabbing = false;
+      if (captureId !== null) {
+        try {
+          if (stageEl.hasPointerCapture(captureId)) {
+            stageEl.releasePointerCapture(captureId);
+          }
+        } catch {
+          // Ignore already-released capture
+        }
+      }
+      const timeMs = performance.now();
+      if (activeBridge) {
+        postToWorker({
+          type: "pointerup",
+          nx: 99,
+          ny: 99,
+          clientX: 0,
+          clientY: 0,
+          allowClick: false,
+          timeMs,
+        });
+      } else {
+        fallbackEngine?.onPointerUp(99, 99, 0, 0, false, timeMs);
+      }
+    };
 
     const onPointerLeave = () => {
-      pointerInside = false;
-      prevPointerTime = 0;
-      if (activeGrabIndex === null) {
-        raycastHoverIndex = null;
-        pointerNdc.set(99, 99);
-        syncInteractiveState();
-        if (prefersReducedMotion) renderOnce();
+      lastNdcX = Number.NaN;
+      lastNdcY = Number.NaN;
+      if (activeBridge) {
+        postToWorker({ type: "pointerleave" });
+      } else {
+        fallbackEngine?.onPointerLeave();
       }
     };
 
     const onDoubleClick = (e: MouseEvent) => {
-      if (!clientToArenaWorld(e.clientX, e.clientY, pointerWorld)) return;
-      if (raycastStones() === null) {
-        resetStonesToHome();
+      ensureInteractiveVisibility();
+      const ndc = clientToNdc(e.clientX, e.clientY);
+      if (!ndc) return;
+      if (activeBridge) {
+        postToWorker({ type: "dblclick", nx: ndc.nx, ny: ndc.ny });
+      } else {
+        fallbackEngine?.onDoubleClick(ndc.nx, ndc.ny);
       }
     };
-
-    stageEl.addEventListener("pointermove", onPointerMove);
-    stageEl.addEventListener("pointerdown", onPointerDown);
-    stageEl.addEventListener("pointerup", onPointerUp);
-    stageEl.addEventListener("pointercancel", onPointerCancel);
-    stageEl.addEventListener("pointerleave", onPointerLeave);
-    stageEl.addEventListener("dblclick", onDoubleClick);
-
-    const ro = new ResizeObserver(() => {
-      resize();
-      if (prefersReducedMotion || !rafId) {
-        renderOnce();
-      }
-    });
-    ro.observe(stageEl);
-
-    // Pause RAF completely (0% GPU) when offscreen or tab hidden
-    const io = new IntersectionObserver(
-      (entries) => {
-        const nextInView = Boolean(entries[0]?.isIntersecting);
-        isInViewport = nextInView;
-        if (nextInView) {
-          startLoop();
-        } else {
-          stopLoop();
-        }
-      },
-      { threshold: 0.01 }
-    );
-    io.observe(sectionEl);
 
     const onVisibilityChange = () => {
       isTabVisible = !document.hidden;
-      if (isTabVisible && isInViewport) {
-        startLoop();
-      } else {
-        stopLoop();
+      if (isTabVisible) {
+        isInViewport = measureSectionInRange(VIEWPORT_MARGIN_PX);
+      }
+      syncVisibility();
+    };
+
+    const onWindowResize = () => {
+      if (initialized) {
+        syncResize();
       }
     };
-    document.addEventListener("visibilitychange", onVisibilityChange);
 
     const onReducedMotionChange = (e: MediaQueryListEvent) => {
-      prefersReducedMotion = e.matches;
-      if (prefersReducedMotion) {
-        stopLoop();
-        resetStonesToHome();
-        renderOnce();
-      } else if (isInViewport && isTabVisible) {
-        startLoop();
+      if (activeBridge) {
+        postToWorker({ type: "setReducedMotion", reducedMotion: e.matches });
+      } else {
+        fallbackEngine?.setReducedMotion(e.matches);
       }
     };
+
+    // Always bind lightweight pointer & lifecycle listeners on mount so even
+    // instant jumps or clicks before IntersectionObserver delivers are never missed.
+    stageEl.addEventListener("pointerenter", onPointerEnter);
+    stageEl.addEventListener("pointermove", onPointerMove);
+    stageEl.addEventListener("pointerdown", onPointerDown);
+    stageEl.addEventListener("pointerleave", onPointerLeave);
+    stageEl.addEventListener("lostpointercapture", onLostPointerCapture);
+    stageEl.addEventListener("dblclick", onDoubleClick);
+    window.addEventListener("pointerup", onWindowPointerUp);
+    window.addEventListener("pointercancel", onWindowPointerCancel);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("resize", onWindowResize, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
     reducedMotionQuery.addEventListener("change", onReducedMotionChange);
 
-    // Initial sizing & paint
-    resize();
-    renderOnce();
-    startLoop();
+    // Reuse an already-transferred worker canvas immediately on StrictMode remount,
+    // or initialize immediately if already within the prewarm/viewport range on mount.
+    if (
+      arenaBridges.has(initialCanvas) ||
+      isInViewport ||
+      measureSectionInRange(PREWARM_MARGIN_PX)
+    ) {
+      initArena();
+    }
 
-    // Exhaustive Three.js & listener cleanup on unmount
+    // 1. Pre-warm OffscreenCanvas WebGL worker ~2400px before scrolling into Recognition (0ms main-thread hitch)
+    prewarmObserver = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          prewarmObserver?.disconnect();
+          initArena();
+        }
+      },
+      { rootMargin: PREWARM_ROOT_MARGIN, threshold: 0 }
+    );
+    if (!initialized) {
+      prewarmObserver.observe(sectionEl);
+    }
+
+    // 2. Hard offscreen RAF pause (0% GPU/CPU whenever outside viewport or tab hidden).
+    // Always read the LATEST entry (`entries[entries.length - 1]`) so batched scroll
+    // transitions like `[false, true]` never leave `isInViewport` stuck at stale `false`.
+    const visibilityObserver = new IntersectionObserver(
+      (entries) => {
+        const latest = entries[entries.length - 1];
+        if (!latest) return;
+        const nextInView = latest.isIntersecting;
+        isInViewport = nextInView;
+        if (nextInView) {
+          prewarmObserver?.disconnect();
+          initArena();
+        }
+        syncVisibility();
+      },
+      { rootMargin: VIEWPORT_ROOT_MARGIN, threshold: 0.01 }
+    );
+    visibilityObserver.observe(sectionEl);
+
     return () => {
       disposed = true;
-      controllerRef.current = null;
-      stopLoop();
+      prewarmObserver?.disconnect();
+      visibilityObserver.disconnect();
+      ro.disconnect();
 
+      stageEl.removeEventListener("pointerenter", onPointerEnter);
       stageEl.removeEventListener("pointermove", onPointerMove);
       stageEl.removeEventListener("pointerdown", onPointerDown);
-      stageEl.removeEventListener("pointerup", onPointerUp);
-      stageEl.removeEventListener("pointercancel", onPointerCancel);
       stageEl.removeEventListener("pointerleave", onPointerLeave);
+      stageEl.removeEventListener("lostpointercapture", onLostPointerCapture);
       stageEl.removeEventListener("dblclick", onDoubleClick);
+      window.removeEventListener("pointerup", onWindowPointerUp);
+      window.removeEventListener("pointercancel", onWindowPointerCancel);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("resize", onWindowResize);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
-      ro.disconnect();
-      io.disconnect();
 
-      stones.forEach((m) => {
-        m.frontTexture.dispose();
-        m.rearTexture.dispose();
-        m.rearBumpTexture.dispose();
-        m.stoneAlbedoTex.dispose();
-        m.stoneNormalTex.dispose();
-        m.stoneRoughTex.dispose();
-      });
+      if (activeBridge) {
+        const bridge = activeBridge;
+        activeBridge = null;
+        bridge.worker.onmessage = null;
+        bridge.worker.onerror = null;
+        bridge.worker.postMessage({
+          type: "setVisible",
+          visible: false,
+        } satisfies AwardsArenaWorkerIn);
 
-      stoneBodyGeo.dispose();
-      dewHaloGeo.dispose();
-      domedInlayGeo.dispose();
-      hitDiscGeo.dispose();
-      shadowGeo.dispose();
+        bridge.disposeTimer = setTimeout(() => {
+          if (!initialCanvas.isConnected) {
+            terminateArenaBridge(initialCanvas, bridge, true);
+          }
+        }, 60);
+      }
 
-      disposableMaterials.forEach((mat) => mat.dispose());
-
-      inlayGrainMap.dispose();
-      dewAlphaMap.dispose();
-      shadowTex.dispose();
-      envRT.dispose();
-
-      renderer.dispose();
-      if (canvas.parentElement === stageEl) {
-        stageEl.removeChild(canvas);
+      if (fallbackEngine) {
+        fallbackEngine.dispose();
+        fallbackEngine = null;
+      }
+      if (fallbackCanvas && fallbackCanvas.parentElement === stageEl) {
+        stageEl.removeChild(fallbackCanvas);
+        fallbackCanvas = null;
+        initialCanvas.style.display = "";
       }
     };
-  }, []);
-
-  const handleCaptionEnter = useCallback((idx: number) => {
-    controllerRef.current?.setCaptionHover(idx);
-  }, []);
-
-  const handleCaptionLeave = useCallback(() => {
-    controllerRef.current?.setCaptionHover(null);
-  }, []);
-
-  const handleCaptionClick = useCallback((idx: number) => {
-    controllerRef.current?.flipCoin(idx);
   }, []);
 
   const activeAward = activeIndex !== null ? protoAwards[activeIndex] : null;
@@ -3218,70 +2122,23 @@ export default function AwardsThrowableMedallions() {
       aria-label="Recognition — Alpine Mineral & Botanical Stone Talismans"
       className="pointer-events-auto relative w-full bg-transparent text-[#111215]"
     >
-      <div className="mx-auto w-full max-w-[1260px] px-6 pt-16 pb-24 md:px-14">
-        {/* Clean editorial header row */}
-        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+      <div className="w-full pt-6 pb-10 md:pt-8 md:pb-12">
+        {/* Clean upright Harvey serif heading aligned with Experience above */}
+        <div className="mx-auto mb-2 w-full max-w-[1280px] px-6 sm:px-10 md:px-14">
           <h2
             className="text-[clamp(2.2rem,3.9vw,3.35rem)] leading-[0.98] tracking-[-0.025em] text-[#111215]"
             style={{ fontFamily: FONT_HARVEY, fontWeight: 400 }}
           >
             Recognition
           </h2>
-
-          <span
-            className="pb-1 text-[10.5px] tracking-[0.2em] text-[#5B5D65] uppercase"
-            style={{ fontFamily: FONT_MONO }}
-          >
-            GRAB · THROW · CLICK TO FLIP
-          </span>
         </div>
 
-        {/* Compact transparent Three.js throwable arena with subtle hairline glass vault */}
-        <div className="relative h-[340px] w-full overflow-hidden rounded-[6px] border border-black/10 bg-white/30 md:h-[380px]">
-          {/* Subtle overhead daylight sheen & crosshair playground centerlines */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              background:
-                "radial-gradient(64% 85% at 50% 0%, rgba(255, 255, 255, 0.45) 0%, rgba(255, 255, 255, 0) 76%)",
-            }}
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-black/[0.055]"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-black/[0.055]"
-          />
-          {/* Subtle center reticle & corner registration hairlines */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-1/2 left-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 border border-black/10"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-2.5 left-2.5 h-2.5 w-2.5 border-t border-l border-black/15"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute top-2.5 right-2.5 h-2.5 w-2.5 border-t border-r border-black/15"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-2.5 left-2.5 h-2.5 w-2.5 border-b border-l border-black/15"
-          />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute right-2.5 bottom-2.5 h-2.5 w-2.5 border-r border-b border-black/15"
-          />
-
-          {/* Interactive transparent WebGL canvas stage */}
+        {/* 100% open & borderless transparent OffscreenCanvas Three.js arena floating over misty alpine pines */}
+        <div className="relative mx-auto h-[310px] w-full max-w-[1320px] md:h-[340px]">
           <div
             ref={stageRef}
             role="region"
-            aria-label="Interactive 3D alpine mineral recognition stones. Grab and throw to bounce off walls and collide, or click to flip."
+            aria-label="Interactive 3D alpine mineral recognition stones. Grab and throw to bounce and collide, or click to flip."
             className={`absolute inset-0 select-none touch-none ${
               cursorMode === "grabbing"
                 ? "cursor-grabbing"
@@ -3289,94 +2146,23 @@ export default function AwardsThrowableMedallions() {
                   ? "cursor-grab"
                   : "cursor-default"
             }`}
-          />
+          >
+            <canvas
+              ref={canvasRef}
+              aria-hidden="true"
+              className="block h-full w-full"
+            />
+          </div>
         </div>
 
-        {/* Quiet 4-column accessible micro-legend synced with hover & grab */}
-        <div
-          className="mt-4 grid grid-cols-1 border-t border-black/10 sm:grid-cols-2 lg:grid-cols-4"
-          role="list"
-          aria-label="Recognition index"
-        >
-          {protoAwards.map((award, idx) => {
-            const palette = MINERAL_PALETTES[idx % MINERAL_PALETTES.length];
-            const isHighlighted = activeIndex === idx;
-            const isGrabbed = grabbedIndex === idx;
-            return (
-              <div key={award.title} role="listitem">
-                <button
-                  type="button"
-                  onMouseEnter={() => handleCaptionEnter(idx)}
-                  onMouseLeave={handleCaptionLeave}
-                  onFocus={() => handleCaptionEnter(idx)}
-                  onBlur={handleCaptionLeave}
-                  onClick={() => handleCaptionClick(idx)}
-                  className="group relative flex w-full cursor-pointer flex-col items-start gap-0.5 px-2 py-3 text-left transition-colors duration-200 focus-visible:outline-none sm:px-3"
-                >
-                  {/* Mineral-moss / glacier-slate active top rule (ZERO gold) */}
-                  <span
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute inset-x-0 -top-px h-[2px] transition-opacity duration-200 ${
-                      isHighlighted ? "opacity-100" : "opacity-0"
-                    }`}
-                    style={{ backgroundColor: palette.legendBarHex }}
-                  />
-
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <span className="flex items-center gap-1.5">
-                      <span
-                        aria-hidden="true"
-                        className="inline-block h-1.5 w-1.5 rounded-full transition-transform duration-200"
-                        style={{
-                          backgroundColor: palette.legendDotHex,
-                          transform: isHighlighted ? "scale(1.25)" : "scale(1)",
-                        }}
-                      />
-                      <span
-                        className="text-[10.5px] tracking-[0.18em] uppercase tabular-nums transition-colors duration-200"
-                        style={{
-                          fontFamily: FONT_MONO,
-                          color: isHighlighted ? palette.legendTextHex : "#6E7078",
-                        }}
-                      >
-                        {award.year}
-                      </span>
-                    </span>
-                    <span
-                      className={`text-[9.5px] tracking-[0.16em] uppercase transition-opacity duration-200 ${
-                        isGrabbed || isHighlighted ? "opacity-100" : "opacity-0"
-                      }`}
-                      style={{
-                        fontFamily: FONT_MONO,
-                        color: isGrabbed ? palette.legendTextHex : "#6E7078",
-                      }}
-                    >
-                      {isGrabbed ? "Held" : "Flip"}
-                    </span>
-                  </div>
-
-                  <p
-                    className={`text-[13.5px] leading-snug tracking-[-0.01em] transition-colors duration-200 ${
-                      isHighlighted ? "text-[#111215]" : "text-[#2A2C32]"
-                    }`}
-                    style={{ fontFamily: FONT_SANS, fontWeight: 500 }}
-                  >
-                    {award.title}
-                  </p>
-
-                  <p
-                    className={`text-[11.5px] leading-snug transition-colors duration-200 ${
-                      isHighlighted ? "text-[#494B53]" : "text-[#6E7078]"
-                    }`}
-                    style={{ fontFamily: FONT_SANS }}
-                  >
-                    {award.issuer}
-                  </p>
-                </button>
-              </div>
-            );
-          })}
-        </div>
+        {/* Invisible screen-reader-only recognition list (zero visible text below the stones) */}
+        <ul className="sr-only" aria-label="Recognition index">
+          {protoAwards.map((award) => (
+            <li key={award.title}>
+              {award.year} · {award.title} · {award.issuer}
+            </li>
+          ))}
+        </ul>
 
         {/* Live polite caption readout for screen readers */}
         <p className="sr-only" aria-live="polite">

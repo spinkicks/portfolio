@@ -14,7 +14,7 @@ const AwardsThrowableMedallions = dynamic(
     loading: () => (
       <div
         aria-hidden="true"
-        className="h-[640px] w-full bg-transparent md:h-[700px]"
+        className="h-[440px] w-full bg-transparent md:h-[481px]"
       />
     ),
   },
