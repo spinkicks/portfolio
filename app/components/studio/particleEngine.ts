@@ -405,13 +405,9 @@ uniform float uPointSizeBase;
 uniform float uTime;
 uniform float uMorphTime;
 uniform float uVortex;
-uniform vec2 uLightPos;
-uniform float uLightMix;
 
-out vec3 vCursorDir;
-out vec3 vCursorHalf;
 out vec3 vMidCol;
-out vec4 vParams; // x=baseTone*beadVar, y=specGain, z=cursorDiffWeight, w=cursorSpecWeight
+out vec2 vParams; // x=baseTone*beadVar, y=specGain
 out float vFade;
 
 void main() {
@@ -428,17 +424,7 @@ void main() {
   float morph = mix(q, 1.0 - invQ * invQ, 0.42);
 
   float entryFade = smoothstep(0.0, 0.12, uMorphTime);
-
-  // Hoist cursor point-light direction, half-vector & attenuation once per particle
-  vec3 toLight = vec3(uLightPos - aPos, 0.62);
-  float lightDist2 = dot(toLight, toLight);
-  vec3 cursorDir = toLight * inversesqrt(max(lightDist2, 1e-6));
-  vec3 cursorHalf = normalize(cursorDir + vec3(0.0, 0.0, 1.0));
-  float atten = 1.0 / (1.0 + lightDist2 * 1.15);
-
   float beadVar = mix(0.92, 1.08, fract(aSeed * 19.37));
-  float cursorDiffW = 0.78 * uLightMix * (0.35 + 0.85 * atten);
-  float cursorSpecW = 0.48 * uLightMix * atten;
 
   if (isWisp) {
     float speed = 0.14 + aSeed * 0.11;
@@ -460,10 +446,8 @@ void main() {
     gl_PointSize = clamp(uPointSizeBase * mix(0.95, 0.48, age) * (0.7 + 0.5 * aSeed), 1.6, 8.5);
 
     float baseTone = mix(mix(0.14, 0.48, shade), 0.10, energy * 0.55);
-    vCursorDir = cursorDir;
-    vCursorHalf = cursorHalf;
     vMidCol = vec3(0.24, 0.27, 0.33);
-    vParams = vec4(baseTone * beadVar, 0.25 + 0.45 * (1.0 - baseTone) + 0.35 * energy, cursorDiffW, cursorSpecW);
+    vParams = vec2(baseTone * beadVar, 0.25 + 0.45 * (1.0 - baseTone) + 0.35 * energy);
     vFade = wispFade;
     return;
   }
@@ -486,12 +470,10 @@ void main() {
   float hiTone = mix(0.04, 0.14, aSeed);
   float vShade = mix(hiTone, shade, morph);
   float baseTone = mix(vShade, vShade * 0.68, energy * 0.65);
-  baseTone = mix(baseTone, baseTone * 0.78, uVortex * 0.55 * atten);
+  baseTone = mix(baseTone, baseTone * 0.78, uVortex * 0.55 * energy);
 
-  vCursorDir = cursorDir;
-  vCursorHalf = cursorHalf;
   vMidCol = vec3(0.22, 0.25, 0.31);
-  vParams = vec4(baseTone * beadVar, 0.22 + 0.48 * (1.0 - baseTone) + 0.35 * energy, cursorDiffW, cursorSpecW);
+  vParams = vec2(baseTone * beadVar, 0.22 + 0.48 * (1.0 - baseTone) + 0.35 * energy);
   vFade = entryFade;
 }
 `;
@@ -500,12 +482,8 @@ void main() {
 const RENDER_FS = `#version 300 es
 precision highp float;
 
-uniform float uKeyFactor; // mix(1.0, 0.45, uLightMix) precomputed on CPU
-
-in vec3 vCursorDir;
-in vec3 vCursorHalf;
 in vec3 vMidCol;
-in vec4 vParams; // x=baseTone*beadVar, y=specGain, z=cursorDiffWeight, w=cursorSpecWeight
+in vec2 vParams; // x=baseTone*beadVar, y=specGain
 in float vFade;
 
 out vec4 outColor;
@@ -521,20 +499,11 @@ void main() {
   float nz = sqrt(max(0.0, 1.0 - r2));
   vec3 normal = vec3(uv.x, -uv.y, nz);
 
-  // Base studio key + Blinn-Phong specular (4 muls, zero pow/normalize)
-  float baseWrap = clamp((dot(normal, vec3(0.422, 0.603, 0.683)) + 0.30) * 0.769, 0.0, 1.0);
+  // Fixed studio key + Blinn-Phong specular (4 muls, zero pow/normalize)
+  float wrapDiff = clamp((dot(normal, vec3(0.422, 0.603, 0.683)) + 0.30) * 0.769, 0.0, 1.0);
   float bh = max(dot(normal, vec3(0.229, 0.328, 0.916)), 0.0);
   float bh2 = bh * bh; float bh4 = bh2 * bh2; float bh8 = bh4 * bh4;
-  float baseSpec = bh8 * bh8;
-
-  // Cursor-tracked 3D point light (direction & half-vector precomputed in vertex shader)
-  float cursorWrap = clamp((dot(normal, vCursorDir) + 0.24) * 0.806, 0.0, 1.0);
-  float ch = max(dot(normal, vCursorHalf), 0.0);
-  float ch2 = ch * ch; float ch4 = ch2 * ch2; float ch8 = ch4 * ch4;
-  float cursorSpec = ch8 * ch8;
-
-  float wrapDiff = baseWrap * uKeyFactor + cursorWrap * vParams.z;
-  float spec = baseSpec * (0.14 * uKeyFactor) + cursorSpec * vParams.w;
+  float spec = bh8 * bh8 * 0.14;
 
   float invNz = 1.0 - nz;
   float rim = invNz * invNz * max(dot(normal, vec3(-0.80, 0.36, 0.45)) + 0.4, 0.0);
@@ -641,9 +610,6 @@ export class FaceParticleEngine {
     time: WebGLUniformLocation | null;
     morphTime: WebGLUniformLocation | null;
     vortex: WebGLUniformLocation | null;
-    lightPos: WebGLUniformLocation | null;
-    lightMix: WebGLUniformLocation | null;
-    keyFactor: WebGLUniformLocation | null;
   };
 
   private width = 1;
@@ -673,10 +639,6 @@ export class FaceParticleEngine {
   private trail = new Float32Array(TRAIL_LEN * 4);
   private trailBounds: [number, number, number, number] = [99, 99, -99, -99];
   private trailTimer = 0;
-
-  private lightX = 0.35;
-  private lightY = 0.45;
-  private lightMix = 0;
 
   private pointerHeld = false;
   private vortex = 0;
@@ -730,9 +692,6 @@ export class FaceParticleEngine {
       time: gl.getUniformLocation(this.renderProg, "uTime"),
       morphTime: gl.getUniformLocation(this.renderProg, "uMorphTime"),
       vortex: gl.getUniformLocation(this.renderProg, "uVortex"),
-      lightPos: gl.getUniformLocation(this.renderProg, "uLightPos"),
-      lightMix: gl.getUniformLocation(this.renderProg, "uLightMix"),
-      keyFactor: gl.getUniformLocation(this.renderProg, "uKeyFactor"),
     };
 
     for (let i = 0; i < TRAIL_LEN; i++) {
@@ -1052,9 +1011,6 @@ export class FaceParticleEngine {
     gl.uniform1f(this.uRender.time, time);
     gl.uniform1f(this.uRender.morphTime, morphTime);
     gl.uniform1f(this.uRender.vortex, this.vortex);
-    gl.uniform2f(this.uRender.lightPos, this.lightX, this.lightY);
-    gl.uniform1f(this.uRender.lightMix, this.lightMix);
-    gl.uniform1f(this.uRender.keyFactor, 1.0 - 0.55 * this.lightMix);
 
     gl.bindVertexArray(this.vaos[this.readIdx]);
     gl.drawArrays(gl.POINTS, 0, this.totalCount);
@@ -1109,13 +1065,6 @@ export class FaceParticleEngine {
     const effActive = this.pointerOver ? 1.0 : 0.0;
 
     this.radiusScale = 1.0;
-
-    const lightFollow = 1.0 - Math.exp(-dt * 8.5);
-    this.lightX += (effX - this.lightX) * lightFollow;
-    this.lightY += (effY - this.lightY) * lightFollow;
-    const targetLightMix = this.pointerOver ? 1.0 : 0.0;
-    this.lightMix +=
-      (targetLightMix - this.lightMix) * (1.0 - Math.exp(-dt * 5.0));
 
     this.pointerActive +=
       (effActive - this.pointerActive) * (1.0 - Math.exp(-dt * 10.0));

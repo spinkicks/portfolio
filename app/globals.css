@@ -655,3 +655,9 @@
     animation: none;
   }
 }
+
+/* Native cursor suppression when Studio custom wind cursor is active */
+html.studio-custom-cursor,
+html.studio-custom-cursor * {
+  cursor: none !important;
+}

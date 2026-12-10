@@ -153,7 +153,6 @@ let chassis: VitrineChassisHandle | null = null;
 let dioramas: DioramasHandle | null = null;
 let shadowMesh: THREE.Mesh | null = null;
 
-let keyLight: THREE.DirectionalLight | null = null;
 let galleryEnvTex: THREE.DataTexture | null = null;
 let shadowTex: THREE.DataTexture | null = null;
 let shadowGeo: THREE.BufferGeometry | null = null;
@@ -194,8 +193,7 @@ function tick(now: number) {
     !renderer ||
     !scene ||
     !camera ||
-    !monolithGroup ||
-    !keyLight
+    !monolithGroup
   ) {
     rafId = 0;
     return;
@@ -238,12 +236,6 @@ function tick(now: number) {
     const shadowScale = 1 - bob * 0.5;
     shadowMesh.scale.set(shadowScale, shadowScale, 1);
   }
-
-  keyLight.position.set(
-    -4.0 + smoothPtrX * 2.2,
-    5.4 - smoothPtrY * 1.4,
-    6.4
-  );
 
   chassis?.update(tSec, viewAngleY);
   dioramas?.update(tSec, dt);
@@ -301,7 +293,7 @@ function initScene(
   const ambientLight = new THREE.HemisphereLight(0xfffaf0, 0x48523e, 0.88);
   scene.add(ambientLight);
 
-  keyLight = new THREE.DirectionalLight(0xfff0d0, 2.75);
+  const keyLight = new THREE.DirectionalLight(0xfff0d0, 2.75);
   keyLight.position.set(-4.2, 5.4, 6.2);
   scene.add(keyLight);
 

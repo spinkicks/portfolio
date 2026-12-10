@@ -3,6 +3,7 @@
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useRef, useState } from "react";
 import ConwestEditorialSection from "./ConwestEditorialSection";
+import CustomWindCursor from "./CustomWindCursor";
 import DavidBackdrop from "./DavidBackdrop";
 import FaceParticleStage from "./FaceParticleStage";
 import SmoothScrollDamper from "./SmoothScrollDamper";
@@ -76,6 +77,7 @@ export default function StudioSite({
   return (
     <div className="relative min-h-screen w-full overflow-x-clip bg-white text-[#0A0B0F]">
       <SmoothScrollDamper />
+      <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
       <div className="relative z-0 h-[200dvh] w-full bg-white">
         {/* 98dvh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}
