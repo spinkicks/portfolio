@@ -705,7 +705,8 @@ test.describe("test hooks: seeds and worker messages", () => {
    */
   const E9A3AF3_INIT_KEYS = [
     "canvas,cssHeight,cssWidth,dpr,gpuTier,maxCount,origin,reduceMotion,type",
-    "active,canvas,cssHeight,cssWidth,dpr,gpuTier,origin,type",
+    // Koi: `revealPx` was added with the revealed-rows scissor (Zone 2); the rest is as at e9a3af3.
+    "active,canvas,cssHeight,cssWidth,dpr,gpuTier,origin,revealPx,type",
     "canvas,dpr,gpuTier,height,type,width",
     "canvas,gpuTier,height,type,width",
     "canvas,dpr,gpuTier,height,palettes,reducedMotion,type,useExternalMineralWorker,visible,width",
