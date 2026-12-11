@@ -13,9 +13,9 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | P0-02 lock hardening | Round 3 (redesign, ruling O12) in progress on `perf/lane-0-lock`. Not merged | `c59b12c`, `31972eb` | Round 1 FAILED (two kill-safety defects under PID reuse). Round 2 FAILED (a kill during the tree walk can hit a reused PID; a suspended waiter blocks everyone; waiting started 62 PowerShell processes a minute) |
 | P0-03 frame registry | Done, pushed | `2df8ec2`, `351322e`, `a628a86` (merge `57691c1`) | Pass with follow-ups (twice) |
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
-| P0-05 follow-up 2 | In progress on `perf/lane-0-hooks` | | |
+| P0-05 follow-up 2 | Committed on `perf/lane-0-hooks`, not merged. Two size budgets missed (worker files 4,318 B over, first download +156 B); ruling waits for the verifier's per-visitor figures | `5be422f` | In progress |
 | P0-04 diagnostics overlay | Done, pushed | `d996929` (merge `1df1db2`) | Pass with follow-ups |
-| P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | In progress on `perf/lane-0-registry-2` | | |
+| P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | Committed on `perf/lane-0-registry-2`, not merged | `6297495`, `ba6d913` | In progress |
 | P0-06 benchmark harness | In progress on `perf/lane-0-harness` | | |
 | P0-09 static guards | Done, pushed | `39d45d4` (merge `f35ce0d`) | Pass with follow-ups |
 | P0-09 follow-up (ruling O11) | In progress on `perf/lane-0-guards` | | |
@@ -31,7 +31,7 @@ These must close before Phase 0 ends.
 1. **Registry, worker start-up.** Under `?perf` each worker loads its registry chunk with a blocking `importScripts` (`core/perfWorker.ts`, the `import("./perfWorkerApi")` call), so worker start-up time includes the chunk fetch, and a request that never answers stalls the worker. Fix: load it only after the worker's own start-up has finished and its ready message is out. In progress, stacked on the P0-04 commit because both touch `core/perf*.ts`.
 2. **Registry, hung request.** If the main-thread registry chunk request hangs instead of failing, `__perf.ready` never settles and the event queue fills to its cap (`core/perfProbe.ts`). Add a timeout. Same task as item 1.
 3. **Registry, minor.** A tick that straddles `reset()` keeps one tick and its cost. Same task.
-4. **Unexplained start-up interval.** In one cold run `hero-particles:tick@face` recorded a 1,659 ms interval during start-up. P0-10 investigates.
+4. **Cold start-up gap (first performance finding).** On a cold load the particle worker shows 2.1 to 2.4 s with no frames (48 to 66 ms when warm). The implementer's trace shows the GPU process in one long flush while the koi worker links its first shader and the terrarium and main thread create contexts. Not caused by the registry. Being confirmed by a verifier; P0-10 measures it properly and the loader tasks (P3-01 to P3-06) and Phase 1 own the fix.
 5. **Guards.** Ruling O11: budget headroom drops from 5% to the larger of 1,024 B or 0.5%; raises need a recorded reason; the hot-path rule must follow calls (it misses 14 real hot-path reads in 8 files and its 2 current findings are false); the CSS patterns must cover Tailwind and shorthand forms. In progress.
 6. **After the hardened lock merges.** Remove landed scripts from `tests/perf/pending-scripts.json` (`test:unit`, `perf:budget`, the `perf:*` scripts), and regenerate the lint and CSS baselines after each lane merge with `node eslint-rules/collect-baseline.mjs`.
 7. **Lock.** Every checkout still runs the first lock (`4c9c6cf`): it never stops any process, has a rare takeover race between two holders, does not serve waiters in arrival order, and leaves processes behind after a hard kill. Round 3 replaces it. Until then, benchmarks that need a quiet machine run alone.
@@ -50,6 +50,6 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `wt-c` | `perf/lane-0-guards` | P0-09 |
 | `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
 | `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
-| `verify` | detached | Free |
-| `verify-3` | detached | Free |
+| `verify` | detached | Verification (P0-05 follow-up 2) |
+| `verify-3` | detached | Verification (registry and overlay follow-ups) |
 | `verify-4` | detached | Free |
