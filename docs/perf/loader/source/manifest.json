@@ -1,227 +1,336 @@
 {
-  "note": "STAND-IN manifest (tools/loader-standins.mjs). Replaced by the P3-03 manifest; entries without `standIn: true` are real pictures.",
+  "note": "P3-03. Served files: public/loader/<nn>-<slug>-<width>.(avif|webp), widths 420, 840, 1260. Inline the order and names; do not fetch this JSON at runtime.",
+  "widths": [
+    420,
+    840,
+    1260
+  ],
   "pictures": [
     {
       "order": 1,
       "slug": "lake-mist",
-      "file": "01-lake-mist",
-      "standIn": true,
-      "standInFrom": "public/hero/d03/riso-far-hills.webp",
-      "source": {
-        "file": "public/hero/d03/riso-far-hills.webp",
-        "width": 1600,
-        "height": 1000
+      "source": "01-lake-mist.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 2966,
-          "840": 12024,
-          "1260": 36679
+      "avif": {
+        "quality": 78,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 85,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 10131,
+          "webpBytes": 9876
         },
-        "webp": {
-          "420": 2774,
-          "840": 10746,
-          "1260": 52450
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 37351,
+          "webpBytes": 36502
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 73535,
+          "webpBytes": 75768
         }
       }
     },
     {
       "order": 2,
       "slug": "pine-fog",
-      "file": "02-pine-fog",
-      "standIn": true,
-      "standInFrom": "public/hero/d05/rear-sumie-peaks.webp",
-      "source": {
-        "file": "public/hero/d05/rear-sumie-peaks.webp",
-        "width": 833,
-        "height": 756
+      "source": "02-pine-fog.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 2322,
-          "840": 5535,
-          "1260": 9887
+      "avif": {
+        "quality": 83,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 89,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9592,
+          "webpBytes": 10146
         },
-        "webp": {
-          "420": 2378,
-          "840": 6582,
-          "1260": 12280
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 35977,
+          "webpBytes": 35450
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 67067,
+          "webpBytes": 68888
         }
       }
     },
     {
       "order": 3,
       "slug": "cloud-sea",
-      "file": "03-cloud-sea",
-      "standIn": true,
-      "standInFrom": "public/fukibokashi/far-cloud-bank.webp",
-      "source": {
-        "file": "public/fukibokashi/far-cloud-bank.webp",
-        "width": 2240,
-        "height": 1260
+      "source": "03-cloud-sea.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 9741,
-          "840": 31014,
-          "1260": 59773
+      "avif": {
+        "quality": 88,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 90,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 11366,
+          "webpBytes": 11736
         },
-        "webp": {
-          "420": 8530,
-          "840": 27978,
-          "1260": 53918
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 36016,
+          "webpBytes": 37262
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 65975,
+          "webpBytes": 72242
         }
       }
     },
     {
       "order": 4,
       "slug": "river-meadow",
-      "file": "04-river-meadow",
-      "standIn": true,
-      "standInFrom": "public/hero/d03/riso-far-hills.webp",
-      "source": {
-        "file": "public/hero/d03/riso-far-hills.webp",
-        "width": 960,
-        "height": 850
+      "source": "04-river-meadow.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 3182,
-          "840": 17009,
-          "1260": 27324
+      "avif": {
+        "quality": 78,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 86,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9005,
+          "webpBytes": 9262
         },
-        "webp": {
-          "420": 2868,
-          "840": 25744,
-          "1260": 40576
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 37139,
+          "webpBytes": 36258
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 75653,
+          "webpBytes": 78804
         }
       }
     },
     {
       "order": 5,
       "slug": "terraced-slopes",
-      "file": "05-terraced-slopes",
-      "standIn": true,
-      "standInFrom": "public/hero/d03/riso-far-hills.webp",
-      "source": {
-        "file": "public/hero/d03/riso-far-hills.webp",
-        "width": 960,
-        "height": 750
+      "source": "05-terraced-slopes.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 4333,
-          "840": 24063,
-          "1260": 34824
+      "avif": {
+        "quality": 76,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 86,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9031,
+          "webpBytes": 9738
         },
-        "webp": {
-          "420": 3984,
-          "840": 35694,
-          "1260": 57098
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 35792,
+          "webpBytes": 36296
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 70092,
+          "webpBytes": 77004
         }
       }
     },
     {
       "order": 6,
       "slug": "far-mountain",
-      "file": "06-far-mountain",
-      "standIn": true,
-      "standInFrom": "public/hero/d05/rear-sumie-peaks.webp",
-      "source": {
-        "file": "public/hero/d05/rear-sumie-peaks.webp",
-        "width": 833,
-        "height": 756
+      "source": "06-far-mountain.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 2402,
-          "840": 5899,
-          "1260": 10232
+      "avif": {
+        "quality": 92,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 93,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9246,
+          "webpBytes": 9500
         },
-        "webp": {
-          "420": 2510,
-          "840": 6836,
-          "1260": 12584
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 31920,
+          "webpBytes": 36648
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 63887,
+          "webpBytes": 74896
         }
       }
     },
     {
       "order": 7,
       "slug": "stone-stream",
-      "file": "07-stone-stream",
-      "standIn": true,
-      "standInFrom": "public/fukibokashi/cloud-canyon.webp",
-      "source": {
-        "file": "public/fukibokashi/cloud-canyon.webp",
-        "width": 1568,
-        "height": 1260
+      "source": "07-stone-stream.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 13432,
-          "840": 39476,
-          "1260": 67764
+      "avif": {
+        "quality": 70,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 82,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 10231,
+          "webpBytes": 10524
         },
-        "webp": {
-          "420": 11668,
-          "840": 36250,
-          "1260": 64074
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 35996,
+          "webpBytes": 35652
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 65759,
+          "webpBytes": 69624
         }
       }
     },
     {
       "order": 8,
       "slug": "reed-pond",
-      "file": "08-reed-pond",
-      "standIn": true,
-      "standInFrom": "public/fukibokashi/cloud-canyon.webp",
-      "source": {
-        "file": "public/fukibokashi/cloud-canyon.webp",
-        "width": 1568,
-        "height": 1260
+      "source": "08-reed-pond.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
       },
-      "quality": {
-        "avif": 55,
-        "webp": 70
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
       },
-      "bytes": {
-        "avif": {
-          "420": 5782,
-          "840": 15875,
-          "1260": 25898
+      "avif": {
+        "quality": 84,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 88,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 11120,
+          "webpBytes": 10838
         },
-        "webp": {
-          "420": 5220,
-          "840": 15244,
-          "1260": 25940
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 37346,
+          "webpBytes": 37350
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 69456,
+          "webpBytes": 71106
         }
       }
     }

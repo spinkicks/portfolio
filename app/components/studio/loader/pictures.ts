@@ -1,43 +1,41 @@
 /**
  * Loader pictures (DESIGN "Pictures", task P3-03).
  *
- * The picture list comes from `docs/perf/loader/source/manifest.json`; the
- * files are `public/loader/<nn>-<slug>-<width>.avif` and `.webp` at 420, 840
- * and 1260 px wide (pre-encoded by P3-03's `tools/loader-pictures.mjs`), in the
- * manifest's `order`, looped if loading outlasts them. Only `order` and `slug`
- * are read, so the generated pictures replace the stand-ins with no code
- * change: swap the files and the manifest.
- *
- * STAND-INS: until the generated set is merged, the manifest and files at
- * those paths are placeholders made by `tools/loader-standins.mjs` from
- * existing repository illustrations (entries carry `standIn: true`). They must
- * not ship as the final set.
+ * The eight generated landscape pictures, in loop order, served as
+ * `public/loader/<nn>-<slug>-<width>.avif` and `.webp` at 420, 840 and 1260 px
+ * wide (already encoded at the served sizes by `tools/loader-pictures.mjs`).
+ * `LOADER_SLUGS` mirrors `docs/perf/loader/source/manifest.json` (the manifest is
+ * not fetched at runtime and not bundled); `tests/unit/loader-pictures.test.ts`
+ * fails if the two differ.
  *
  * Delivery: AVIF `<source>` with a WebP `<img>` fallback, `srcset` of the three
  * widths, `sizes` equal to the window's CSS width, `decoding="async"`, decoded
  * before being shown, hard cut (no fade). The files are already the served
- * sizes, so `next/image` (which would re-encode them) is not used. Picture 0 is
- * in the server HTML and preloaded; the rest are fetched in order by the
- * controller.
+ * sizes and quality, so `next/image` (which would re-encode them through
+ * `/_next/image`) is not used. Picture 0 is in the server HTML and preloaded;
+ * the rest are fetched in order by the controller and looped if loading
+ * outlasts them.
  */
-
-import manifestJson from "../../../../docs/perf/loader/source/manifest.json";
-
-interface ManifestEntry {
-  order: number;
-  slug: string;
-  standIn?: boolean;
-}
 
 export interface LoaderPicture {
   order: number;
   slug: string;
-  standIn: boolean;
   avifSrcSet: string;
   webpSrcSet: string;
   /** Mid-size WebP, the `<img>` `src`. */
   fallbackSrc: string;
 }
+
+export const LOADER_SLUGS = [
+  "lake-mist",
+  "pine-fog",
+  "cloud-sea",
+  "river-meadow",
+  "terraced-slopes",
+  "far-mountain",
+  "stone-stream",
+  "reed-pond",
+] as const;
 
 export const PICTURE_WIDTHS = [420, 840, 1260] as const;
 /** The window's CSS width (`loader.css`, `geometry.ts`). */
@@ -46,29 +44,18 @@ export const PICTURE_SIZES =
 /** Each picture stays this long (D16: about 1 to 2 seconds). */
 export const PICTURE_DWELL_MS = 1500;
 
-function entriesOf(json: unknown): ManifestEntry[] {
-  const list = Array.isArray(json)
-    ? json
-    : (json as { pictures?: unknown }).pictures;
-  return Array.isArray(list) ? (list as ManifestEntry[]) : [];
-}
+const url = (order: number, slug: string, width: number, ext: "avif" | "webp") =>
+  `/loader/${String(order).padStart(2, "0")}-${slug}-${width}.${ext}`;
+const srcSet = (order: number, slug: string, ext: "avif" | "webp") =>
+  PICTURE_WIDTHS.map((w) => `${url(order, slug, w, ext)} ${w}w`).join(", ");
 
-const url = (e: ManifestEntry, width: number, ext: "avif" | "webp") =>
-  `/loader/${String(e.order).padStart(2, "0")}-${e.slug}-${width}.${ext}`;
-const srcSet = (e: ManifestEntry, ext: "avif" | "webp") =>
-  PICTURE_WIDTHS.map((w) => `${url(e, w, ext)} ${w}w`).join(", ");
-
-export const LOADER_PICTURES: readonly LoaderPicture[] = entriesOf(manifestJson)
-  .slice()
-  .sort((a, b) => a.order - b.order)
-  .map((e) => ({
-    order: e.order,
-    slug: e.slug,
-    standIn: e.standIn === true,
-    avifSrcSet: srcSet(e, "avif"),
-    webpSrcSet: srcSet(e, "webp"),
-    fallbackSrc: url(e, 840, "webp"),
-  }));
+export const LOADER_PICTURES: readonly LoaderPicture[] = LOADER_SLUGS.map((slug, i) => ({
+  order: i + 1,
+  slug,
+  avifSrcSet: srcSet(i + 1, slug, "avif"),
+  webpSrcSet: srcSet(i + 1, slug, "webp"),
+  fallbackSrc: url(i + 1, slug, 840, "webp"),
+}));
 
 /** Fetch picture `i` at low priority and resolve once it is decoded. Rejects if it fails. */
 export async function loadPicture(i: number): Promise<HTMLElement> {
