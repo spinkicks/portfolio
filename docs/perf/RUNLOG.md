@@ -15,7 +15,7 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
 | P0-05 follow-up 2 | Done, merged and pushed. Size ruling O13. Follow-up 3 (share the duplicated mineral worker file, seed parsing, task names under two `?only` values, replay robustness, worker start-up timing) in progress on `perf/lane-0-hooks` | `5be422f`, merge `e2bbcd3` | Pass with follow-ups |
 | P0-04 diagnostics overlay | Done, pushed | `d996929` (merge `1df1db2`) | Pass with follow-ups |
-| P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | Committed on `perf/lane-0-registry-2`, not merged | `6297495`, `ba6d913` | In progress |
+| P0-03 follow-up 2 and P0-04 follow-ups | Done, merged and pushed. Follow-up 3 in progress on `perf/lane-0-registry-2`: long frames that began before `reset()` are counted after it (must be fixed before a benchmark uses long-frame counts), a replay request that never answers freezes a worker, the input-driven label can stick, a missed listener form | `6297495`, `ba6d913`, merge `7d1eeb3` | Pass with follow-ups |
 | P0-06 benchmark harness | Partly done on `perf/lane-0-harness`, not merged. The harness exists and its power-restore check passes, but no timing run was accepted: the machine was never quiet (13 to 44% background CPU against a 10% limit). Calibration, the noise floor and four self-test checks are held in `held/P0-06.md`. A crash-proof power restore is being added | `565447c` | Code review: NOT YET TRUSTWORTHY for frame metrics and comparisons (power handling mostly sound). Required fixes sent back |
 | P0-09 static guards | Done, pushed | `39d45d4` (merge `f35ce0d`) | Pass with follow-ups |
 | P0-09 follow-up (ruling O11) | Committed on `perf/lane-0-guards`, not merged. A second commit scoping Tailwind to application sources is in progress | `6b0c628` | In progress |
@@ -38,7 +38,7 @@ After every agent report the orchestrator reads the processor cap with `powercfg
 
 ## Findings so far
 
-- **Cold start-up gap.** 2.1 to 2.4 s with no particle frames on a cold load (item 4 below).
+- **Cold start-up freeze (confirmed).** On a first visit (fresh browser profile, so no cached shaders) the whole screen presents no frame for about 2.4 s shortly after load. It happens without `?perf`. The GPU process is blocked by one WebGL flush while the koi pond links its shader program, and the terrarium worker and the main thread wait about as long to create their contexts. A second launch of the same profile shows 76 ms. Item 4 below.
 - **The monolith shows about 90 presented frames per second on the 120 Hz display.** Most likely not jank: the koi pond and the terrarium each draw at about 60 Hz by a deliberate cap, and two such streams out of phase give that figure. To be settled by per-producer measurement (P0-06 ruling M1).
 - **Tailwind scans `tests/`, `docs/` and `eslint-rules/`.** Class-like text there can change the shipped CSS or break the build. Being fixed in the P0-09 lane.
 - **The bundler publishes the raw worker sources** as `static/media` files (9 files, about 287 KB). No speed cost; listed for the owner in P6-03.
@@ -51,7 +51,7 @@ These must close before Phase 0 ends.
 1. **Registry, worker start-up.** Under `?perf` each worker loads its registry chunk with a blocking `importScripts` (`core/perfWorker.ts`, the `import("./perfWorkerApi")` call), so worker start-up time includes the chunk fetch, and a request that never answers stalls the worker. Fix: load it only after the worker's own start-up has finished and its ready message is out. In progress, stacked on the P0-04 commit because both touch `core/perf*.ts`.
 2. **Registry, hung request.** If the main-thread registry chunk request hangs instead of failing, `__perf.ready` never settles and the event queue fills to its cap (`core/perfProbe.ts`). Add a timeout. Same task as item 1.
 3. **Registry, minor.** A tick that straddles `reset()` keeps one tick and its cost. Same task.
-4. **Cold start-up gap (first performance finding).** On a cold load the particle worker shows 2.1 to 2.4 s with no frames (48 to 66 ms when warm). The implementer's trace shows the GPU process in one long flush while the koi worker links its first shader and the terrarium and main thread create contexts. Not caused by the registry. Being confirmed by a verifier; P0-10 measures it properly and the loader tasks (P3-01 to P3-06) and Phase 1 own the fix.
+4. **Cold start-up freeze (first performance finding, confirmed by the verifier of `ba6d913`).** Fresh profile: no frame presented for 2,402 ms; the particle worker's largest frame gap is 1,747 to 2,392 ms against 53 to 70 ms warm. Cause: one koi WebGL flush (program link) blocks the GPU main thread about 2.39 s while the terrarium worker and the main thread wait 2.38 s and 2.29 s creating contexts. Not caused by the registry. Owners: P0-10 measures it as its own cold-start measurement with a fresh profile per run; P3-02 (loader pipelines) must end it; noted in both briefs.
 5. **Guards.** Ruling O11: budget headroom drops from 5% to the larger of 1,024 B or 0.5%; raises need a recorded reason; the hot-path rule must follow calls (it misses 14 real hot-path reads in 8 files and its 2 current findings are false); the CSS patterns must cover Tailwind and shorthand forms. In progress.
 6. **After the hardened lock merges.** Remove landed scripts from `tests/perf/pending-scripts.json` (`test:unit`, `perf:budget`, the `perf:*` scripts), and regenerate the lint and CSS baselines after each lane merge with `node eslint-rules/collect-baseline.mjs`.
 7. **Lock.** Every checkout still runs the first lock (`4c9c6cf`): it never stops any process, has a rare takeover race between two holders, does not serve waiters in arrival order, and leaves processes behind after a hard kill. Round 3 replaces it. Until then, benchmarks that need a quiet machine run alone.
@@ -66,11 +66,11 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | Folder | Branch | Use |
 | --- | --- | --- |
 | (repository) | `perf/studio-v3` | Integration only: merges and documentation |
-| `wt-a` | `perf/lane-0-registry-2` | P0-03 follow-up 2 (branch `perf/lane-0-overlay` holds P0-04) |
+| `wt-a` | `perf/lane-0-registry-2` | P0-03 follow-up 3 |
 | `wt-b` | `perf/lane-0-harness` | P0-06 |
 | `wt-c` | `perf/lane-0-guards` | P0-09 |
 | `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
 | `verify-2` | detached | Verification (P0-09 follow-up) |
 | `verify` | `perf/lane-0-hooks` | P0-05 follow-up 3 |
-| `verify-3` | detached | Verification (registry and overlay follow-ups) |
+| `verify-3` | detached | Free |
 | `verify-4` | detached | Verification (lock round 3) |
