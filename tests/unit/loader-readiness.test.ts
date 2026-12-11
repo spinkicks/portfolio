@@ -215,6 +215,19 @@ test("below 60 frames per second the counter keeps up with wall-clock time at 60
   expect(idle.step(60_000, 10)).toBe(false);
   idle.step(60_016, 40);
   expect(idle.value).toBe(11);
+
+  // The frame loop sleeps once the counter has reached its target and makes no call until the
+  // target rises (the last item of a first visit reports seconds later): still one step a frame.
+  const asleep = new CounterStepper();
+  let at = 0;
+  while (asleep.value < 34) asleep.step((at += 1000 / 120), 34);
+  at += 5_000; // nothing is called while the loader waits for the last item
+  const seen: number[] = [];
+  while (asleep.value < 60) {
+    at += 1000 / 120;
+    if (asleep.step(at, 60)) seen.push(asleep.value);
+  }
+  expect(seen).toEqual(Array.from({ length: 26 }, (_, i) => 35 + i));
 });
 
 test("at 60 Hz and above the wall-clock rule never adds a step", () => {
