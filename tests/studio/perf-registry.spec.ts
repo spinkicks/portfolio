@@ -21,8 +21,8 @@ function log(label: string, value: unknown) {
 
 async function openStudio(page: Page, query: string) {
   await page.goto(`/${query}`, { waitUntil: "commit" });
-  // The entry curtain unmounts at most 2200 + 540 ms after mount.
-  await expect(page.locator("[data-entry-curtain]")).toHaveCount(0, { timeout: 15_000 });
+  // The loader unmounts when the site is ready and the reveal has ended (no time cap).
+  await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 15_000 });
 }
 
 async function openPerf(page: Page) {
@@ -797,7 +797,7 @@ test.describe("listener count (?perf=headless)", () => {
       await page.goto("/?perf=headless", { waitUntil: "commit" });
       await until(() => typeof (window as any).__perf?.snapshot === "function", "__perf");
       await page.evaluate(() => (window as any).__perf.ready.catch(() => {}));
-      await until(() => !document.querySelector("[data-entry-curtain]"), "curtain");
+      await until(() => !document.querySelector("[data-loader]"), "loader");
       await page.waitForTimeout(1_000);
       const l = await page.evaluate(() => (window as any).__perf.snapshot().listeners as Record<string, number>);
       maps.push(l);

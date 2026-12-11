@@ -49,8 +49,8 @@ async function runSmoke(page: Page, usesTouch: boolean) {
 
   await page.goto("/", { waitUntil: "commit" });
 
-  // The entry curtain unmounts at most 2200 + 540 ms after mount.
-  await expect(page.locator("[data-entry-curtain]")).toHaveCount(0, { timeout: 15_000 });
+  // The loader unmounts when the site is ready and the reveal has ended (no time cap).
+  await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 15_000 });
 
   // Six zones, attached, non-zero height, in document order.
   for (const id of ZONE_IDS) {
