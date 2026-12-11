@@ -1,7 +1,7 @@
 /**
  * Context tracking and JSON shaping for the frame registry (P0-03).
- * Realm-agnostic (no DOM, no `typeof window`). Used by worker registries
- * (`perfWorker.ts`) and by the lazily loaded main-thread API (`perfApi.ts`);
+ * Realm-agnostic (no DOM, no `typeof window`). Used by the worker registry
+ * (`perfWorkerApi.ts`) and by the lazily loaded main-thread API (`perfApi.ts`);
  * never part of the initial JS.
  */
 
@@ -18,6 +18,8 @@ export function loopToJson(s: LoopStats): LoopStatsJson {
     interval: Array.from(s.interval),
     cost: Array.from(s.cost),
     maxCostMs: s.maxCostMs,
+    maxIntervalMs: s.maxIntervalMs,
+    resumes: s.resumes,
     lastTickMs: s.lastTickMs,
     prevBeginMs: s.prevBeginMs,
   };
@@ -50,7 +52,8 @@ interface CanvasRecord {
 }
 
 /**
- * Counts contexts created through a wrapped `getContext` and tracks whether
+ * Counts contexts reported by a wrapped `getContext` (the wraps live in
+ * `perfProbe.ts` and `perfWorker.ts`) and tracks whether
  * each is still live (context loss and `WEBGL_lose_context` are followed).
  * Holds canvases weakly so tracking never extends their lifetime.
  */
@@ -66,19 +69,6 @@ export class ContextTracker {
     private readonly prefix: string,
     private readonly listen: ListenFn
   ) {}
-
-  /** Replaces `proto.getContext` with a counting wrapper that calls the original. */
-  wrap(proto: { getContext: AnyCanvas["getContext"] } | undefined): void {
-    if (!proto || typeof proto.getContext !== "function") return;
-    const original = proto.getContext;
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const tracker = this;
-    proto.getContext = function (this: AnyCanvas, type: string, ...rest: unknown[]) {
-      const ctx = original.call(this, type, ...rest);
-      if (ctx) tracker.see(this, type, ctx as object);
-      return ctx;
-    };
-  }
 
   /** Records a context returned by `getContext` (also fed from the main-thread queue). */
   see(canvas: AnyCanvas, type: string, ctx: object): void {
@@ -96,6 +86,12 @@ export class ContextTracker {
     this.records.push(record);
     if (kind !== "webgl" && kind !== "webgl2") return;
 
+    // A context replayed from a queue may already be lost: its event fired before we listened.
+    try {
+      record.lost = (ctx as { isContextLost?: () => boolean }).isContextLost?.() === true;
+    } catch {
+      // Treat as live.
+    }
     if (!this.firstGl) this.firstGl = new WeakRef(ctx);
     this.listen(canvas, "webglcontextlost", () => {
       record.lost = true;

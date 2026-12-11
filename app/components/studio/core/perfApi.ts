@@ -2,13 +2,16 @@
  * Main-thread frame registry, on-demand part (P0-03). Imported only by
  * `installPerf()` in `perfProbe.ts`, so it is never requested without `?perf`.
  *
- * It replays the events the synchronous wraps queued before it arrived
- * (contexts, listeners, worker messages), then handles them live, and adds
- * `snapshot`, `reset`, `sync` and `debug` to `window.__perf`.
+ * It replays the events the synchronous part queued before it arrived (loop
+ * probe calls with their timestamps, contexts, listeners, worker messages),
+ * gives the probes already handed out their real methods (`perfLoop.ts`),
+ * then handles events live, and adds `snapshot`, `reset`, `sync` and `debug`
+ * to `window.__perf`.
  */
 
 import { getClientGpuTier } from "../gpuTier";
-import { resetLoopStats, type ContextStats, type LoopStatsJson, type PerfBatch, type Thread } from "./perfCore";
+import type { ContextStats, LoopStatsJson, PerfBatch, Thread } from "./perfCore";
+import { beginTick, createLoopStats, createProbe, recordTick, resetLoopStats, setLoopActive } from "./perfLoop";
 import { ContextTracker, loopToJson, type AnyCanvas } from "./perfContexts";
 import { PERF_MODE, perfState, type PerfEvent, type WorkerRecord } from "./perfProbe";
 
@@ -69,9 +72,21 @@ function onListener(added: boolean, target: object, type: string, listener: obje
   }
 }
 
+/**
+ * Reset epoch per worker: `reset()` increments it and sends it in `perfReset`;
+ * the worker stamps every later batch with it. A batch with an older epoch was
+ * already in flight when `reset()` ran: it is dropped (counted in
+ * `snapshot().staleBatches`), so `reset()` alone is reliable.
+ */
+const epochs = new WeakMap<WorkerRecord, number>();
+let staleBatches = 0;
+const epochOf = (record: WorkerRecord) => epochs.get(record) ?? 0;
+
 function onWorkerMessage(record: WorkerRecord, data: { type?: string; batch?: PerfBatch } | null) {
   const type = data?.type;
-  if (type === "perf" && data?.batch) {
+  if (type === "perf" && data?.batch && (data.batch.epoch ?? 0) !== epochOf(record)) {
+    staleBatches++;
+  } else if (type === "perf" && data?.batch) {
     record.latest = data.batch;
     record.receivedAtMs = performance.now();
     if (data.batch.reason === "timer") {
@@ -99,6 +114,27 @@ function handle(event: PerfEvent) {
       case "m":
         onWorkerMessage(event[1] as WorkerRecord, event[2] as { type?: string; batch?: PerfBatch } | null);
         break;
+      case "p": {
+        // Give the probe handed out by `loopProbe` its real methods, in place.
+        const key = event[1] as { id: string; layer: string };
+        const stats = createLoopStats({ id: key.id, layer: key.layer, thread: "main" });
+        S.loops.set(key.id, stats);
+        const probe = S.probes.get(key.id);
+        if (probe) Object.assign(probe, createProbe(stats));
+        break;
+      }
+      case "b":
+      case "e":
+      case "s": {
+        const stats = S.loops.get(event[1] as string);
+        const t = event[2] as number;
+        const args = event[3] as unknown[];
+        if (!stats) break;
+        if (event[0] === "b") beginTick(stats, t);
+        else if (event[0] === "e") recordTick(stats, args[0] as number, t, args[1] as boolean);
+        else setLoopActive(stats, args[0] as boolean, t);
+        break;
+      }
     }
   } catch {
     // Counting must never break the page.
@@ -141,10 +177,13 @@ function waitFor(
 function sync(): Promise<void> {
   return Promise.all(
     liveRecords().map(async (record) => {
+      const epoch = epochOf(record);
       const reply = waitFor(
         record,
-        (type, data) =>
-          type === "perf" && (data as { batch?: PerfBatch })?.batch?.reason === "flush",
+        (type, data) => {
+          const batch = (data as { batch?: PerfBatch })?.batch;
+          return type === "perf" && batch?.reason === "flush" && (batch.epoch ?? 0) === epoch;
+        },
         1000
       );
       record.worker.postMessage({ type: "perfFlush" });
@@ -165,7 +204,10 @@ function reset(): void {
   for (const record of S.workers) {
     record.latest = null;
     record.timerSentAt = [];
-    if (!record.terminated) record.worker.postMessage({ type: "perfReset" });
+    if (record.terminated) continue;
+    const epoch = epochOf(record) + 1;
+    epochs.set(record, epoch);
+    record.worker.postMessage({ type: "perfReset", epoch });
   }
 }
 
@@ -277,6 +319,10 @@ function snapshot() {
     counters: mergedCounters,
     tasks: allTasks,
     syncMissing: syncMissing.slice(),
+    /** Worker batches dropped because they predate the last `reset()`. */
+    staleBatches,
+    /** Events lost because the pre-load queue was full (0 in practice). */
+    queueDropped: S.queueDropped,
   };
 }
 

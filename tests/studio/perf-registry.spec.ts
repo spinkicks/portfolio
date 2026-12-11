@@ -175,17 +175,23 @@ test.describe("frame registry code loading", () => {
       const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
       const page = await context.newPage();
       const urls = new Set<string>();
-      page.on("request", (request) => {
-        // Same-origin chunks only: worker blob: URLs differ on every visit.
+      // Every same-origin JS request, from the page and from its workers (their
+      // importScripts chunk loads). Worker blob: URLs differ on every visit.
+      const onRequest = (request: { url(): string }) => {
         const url = new URL(request.url());
-        if (request.resourceType() === "script" && url.pathname.startsWith("/_next/")) urls.add(url.pathname);
-      });
+        if (url.pathname.startsWith("/_next/") && url.pathname.endsWith(".js")) urls.add(url.pathname);
+      };
+      context.on("request", onRequest);
+      page.on("worker", (worker) => log("worker started", worker.url().slice(0, 40)));
       await openStudio(page, query);
       await page.waitForTimeout(2_000);
       const hasPerf = await page.evaluate(() => "__perf" in window);
       if (scroll) await scrollToFooter(page);
+      // Chunk bodies, to tell which perf-only chunk is which.
+      const bodies = new Map<string, string>();
+      for (const u of urls) bodies.set(u, await (await context.request.get(u)).text());
       await context.close();
-      return { urls, hasPerf };
+      return { urls, hasPerf, bodies };
     };
     const on = await scriptsOf("?perf=headless", false);
     const offLoad = await scriptsOf("", false);
@@ -196,6 +202,18 @@ test.describe("frame registry code loading", () => {
     expect(offLoad.hasPerf).toBe(false);
     expect(offFull.hasPerf).toBe(false);
     expect(perfOnly.length, "?perf loads at least one extra chunk (perfApi)").toBeGreaterThan(0);
+    // Both on-demand parts are requested with ?perf: the main-thread API and,
+    // from inside the workers, the worker registry.
+    // Markers: strings that exist only in perfApi.ts and perfWorkerApi.ts.
+    const API = "long-animation-frame";
+    const WORKER_API = "perf:queue-dropped";
+    const has = (marker: string) => perfOnly.some((u) => on.bodies.get(u)?.includes(marker));
+    expect(has(API), "perfApi chunk requested with ?perf").toBe(true);
+    expect(has(WORKER_API), "perfWorkerApi chunk requested by a worker with ?perf").toBe(true);
+    // Without ?perf, no requested chunk (page or worker) carries either part.
+    for (const [u, body] of offFull.bodies) {
+      expect(body.includes(API) || body.includes(WORKER_API), `registry code in ${u}`).toBe(false);
+    }
     // Without ?perf, not even scrolling the whole page requests a perf-only chunk.
     expect(perfOnly.filter((u) => offFull.urls.has(u))).toEqual([]);
   });
@@ -206,7 +224,10 @@ test.describe("frame registry on (?perf=headless)", () => {
     test.setTimeout(120_000);
     await openPerf(page);
     await page.waitForTimeout(2_000);
-    const s = await syncedSnapshot(page);
+    // The koi and monolith workers start around this time and are busy building
+    // their scenes for about 3 s: a flush can take longer than sync()'s 1 s to be
+    // answered (also before the worker registry was loaded on demand). Poll.
+    const s = await waitForSnapshot(page, (snap) => snap.syncMissing.length === 0, 10_000);
     const tier: string = s.tier;
     log("tier", tier);
     log("renderer", s.renderer);
@@ -283,20 +304,30 @@ test.describe("frame registry on (?perf=headless)", () => {
     expect(counted.marks.map((m: { name: string }) => m.name)).toEqual(["m"]);
 
     // reset() zeroes main and worker counters (worker counter: debug:state).
-    await page.waitForTimeout(1_000);
+    // 3 s of ticks before, 1.5 s after: the tick total must drop.
+    await page.waitForTimeout(3_000);
     const workerThread = Object.keys(later.workers)[0];
     expect(workerThread, "a worker is attached").toBeTruthy();
     await page.evaluate((thread) => (window as any).__perf.debug(thread, "state"), workerThread);
     const before = await syncedSnapshot(page);
     expect(before.counters[`${workerThread}:debug:state`]).toBe(1);
     const ticksBefore = (before.loops as LoopJson[]).reduce((n, l) => n + l.ticks, 0);
+    // reset() alone, with worker batches in flight: the flush answers to the
+    // un-awaited sync() leave each worker before it handles perfReset, carry
+    // the old counts, and land after reset(). They must be dropped.
     const after = await page.evaluate(async () => {
       const perf = (window as any).__perf;
+      const staleBefore = perf.snapshot().staleBatches;
+      void perf.sync();
       perf.reset();
-      await perf.sync();
-      return perf.snapshot();
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      const snap = perf.snapshot();
+      return { ...snap, staleDropped: snap.staleBatches - staleBefore };
     });
     log("counters after reset", after.counters);
+    log("stale batches dropped after reset", after.staleDropped);
+    expect(after.staleDropped, "in-flight batches landed after reset() and were dropped").toBeGreaterThan(0);
+    expect(after.workers[workerThread]?.batch, "a fresh batch arrived after reset()").toBeTruthy();
     expect(after.counters).toEqual({});
     expect(after.marks).toEqual([]);
     expect(after.tasks).toEqual([]);
@@ -385,6 +416,7 @@ test.describe("frame registry on (?perf=headless)", () => {
     if (tier === "software") {
       expect(findLoop(foot, "awards-arena:tick", "main"), "software arena loop").toBeTruthy();
     } else {
+      expect(foot.workers.wind?.batch, "wind batch").toBeTruthy();
       expect(foot.workers.arena, "arena thread reported").toBeTruthy();
       expect(foot.workers.arena.batch, "arena batch").toBeTruthy();
       expect(foot.workers.mineral, "mineral thread reported").toBeTruthy();
@@ -393,6 +425,117 @@ test.describe("frame registry on (?perf=headless)", () => {
         t.id.startsWith("awards-arena:mineral:")
       );
       expect(mineralTasks.length, "grain + five stones").toBe(6);
+    }
+  });
+  test("interval histograms: on-demand loops record their gaps, no loop records a sleep", async ({ page }) => {
+    test.setTimeout(240_000);
+    await openPerf(page);
+    const tier: string = await page.evaluate(() => (window as any).__perf.snapshot().tier);
+    await page.mouse.move(400, 400);
+
+    // Every input the test gives is timestamped in the page; the longest gap
+    // between two of them (from reset() to the final snapshot) is the test's
+    // own longest pause.
+    await page.evaluate(() => {
+      const w = window as any;
+      w.__inputTimes = [] as number[];
+      const stamp = () => w.__inputTimes.push(performance.now());
+      window.addEventListener("pointermove", stamp, { capture: true, passive: true });
+      window.addEventListener("resize", stamp, { passive: true });
+      w.__perf.reset();
+      stamp();
+    });
+
+    // Continuous pointer movement (wind:splat-flush).
+    for (let i = 0; i < 160; i += 1) {
+      const a = (i / 160) * Math.PI * 4;
+      await page.mouse.move(960 + Math.cos(a) * 500, 540 + Math.sin(a) * 300);
+      await page.waitForTimeout(8);
+    }
+
+    // Continuous scrolling, one step per frame, from the top to the footer in
+    // segments with pauses between them (projects-sheet, editorial, footer).
+    const scrollSegment = (toFraction: number, durationMs: number) =>
+      page.evaluate(
+        ({ toFraction, durationMs }) =>
+          new Promise<void>((resolve) => {
+            const w = window as any;
+            const max = document.documentElement.scrollHeight - window.innerHeight;
+            const fromY = window.scrollY;
+            const toY = Math.round(max * toFraction);
+            const start = performance.now();
+            const step = () => {
+              const now = performance.now();
+              const p = Math.min(1, (now - start) / durationMs);
+              window.scrollTo(0, Math.round(fromY + (toY - fromY) * p));
+              w.__inputTimes.push(now);
+              if (p < 1) requestAnimationFrame(step);
+              else resolve();
+            };
+            requestAnimationFrame(step);
+          }),
+        { toFraction, durationMs }
+      );
+    const PAUSE_MS = 1_500;
+    for (const [to, ms] of [
+      [0.3, 3_000],
+      [0.55, 3_000],
+      [0.8, 3_000],
+      [1, 3_000],
+    ]) {
+      await scrollSegment(to, ms);
+      await page.waitForTimeout(PAUSE_MS);
+    }
+    // The gallery paint queue repaints after a resize: scroll back to the
+    // gallery and resize the window once, so it runs consecutive paint jobs.
+    const gallery = await page.evaluate(() => {
+      const el = document.querySelector('[data-zone="gallery"]');
+      return el ? (el.getBoundingClientRect().top + window.scrollY) / (document.documentElement.scrollHeight - window.innerHeight) : 0.6;
+    });
+    await scrollSegment(Math.min(1, gallery + 0.02), 2_000);
+    await page.setViewportSize({ width: 1700, height: 1000 });
+    await page.waitForTimeout(PAUSE_MS);
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await page.waitForTimeout(PAUSE_MS);
+
+    const { s, longestPauseMs } = await page.evaluate(async () => {
+      const w = window as any;
+      w.__inputTimes.push(performance.now());
+      await w.__perf.sync();
+      const snap = w.__perf.snapshot();
+      w.__inputTimes.push(performance.now());
+      const t = (w.__inputTimes as number[]).slice().sort((a, b) => a - b);
+      let longest = 0;
+      for (let i = 1; i < t.length; i += 1) longest = Math.max(longest, t[i] - t[i - 1]);
+      return { s: snap, longestPauseMs: longest };
+    });
+    type Loop = LoopJson & { interval: number[]; resumes: number; maxIntervalMs: number };
+    const loops = s.loops as Loop[];
+    const samples = (l: Loop) => l.interval.reduce((n, v) => n + v, 0);
+    log("longest input pause (ms)", Math.round(longestPauseMs));
+    log(
+      "interval summary",
+      loops.map(
+        (l) =>
+          `${l.id}@${l.thread} ticks=${l.ticks} intervals=${samples(l)} resumes=${l.resumes} maxIntervalMs=${l.maxIntervalMs.toFixed(1)}`
+      )
+    );
+
+    const onDemand = [
+      "projects-sheet:scroll",
+      "wind:splat-flush",
+      "gallery-mountains:paint-queue",
+      "editorial:scroll",
+      "footer-ridgeline:wipe",
+    ];
+    for (const id of onDemand) {
+      const loop = loops.find((l) => l.id === id && l.thread === "main");
+      if (id === "wind:splat-flush" && tier === "software" && !loop) continue;
+      expect(loop, `${id} registered`).toBeTruthy();
+      expect(samples(loop!), `${id} interval samples`).toBeGreaterThan(0);
+    }
+    for (const l of loops) {
+      expect(l.maxIntervalMs, `${l.id}@${l.thread} longest interval`).toBeLessThanOrEqual(longestPauseMs);
     }
   });
 });

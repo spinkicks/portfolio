@@ -1,10 +1,10 @@
 /**
- * Frame registry core (P0-03). Realm-agnostic: no DOM, no `window`, and never
- * `typeof window` (Turbopack folds it). Imported by the main-thread probe
- * (`perfProbe.ts`) and by the worker-side registry (`perfWorker.ts`).
+ * Frame registry core (P0-03): types, `NOOP_PROBE` and names. Realm-agnostic:
+ * no DOM, no `window`, and never `typeof window` (Turbopack folds it).
  *
- * Nothing in this file runs unless a registry was turned on (`?perf`).
- * When off, every loop holds `NOOP_PROBE`.
+ * This module is in the initial JS and in every worker entry chunk, so it
+ * holds no code beyond `NOOP_PROBE`: the loop statistics (`perfLoop.ts`) are
+ * loaded on demand with the registry. When off, every loop holds `NOOP_PROBE`.
  */
 
 export type Thread =
@@ -24,81 +24,32 @@ export interface LoopKey {
   thread: Thread;
 }
 
-function buildBuckets(): Float64Array {
-  // 0.1 ms steps to 10 ms (100), 1 ms steps to 100 ms (90), then +Inf: 191.
-  const edges = new Float64Array(191);
-  let i = 0;
-  for (let k = 1; k <= 100; k++) edges[i++] = k / 10;
-  for (let k = 11; k <= 100; k++) edges[i++] = k;
-  edges[i] = Infinity;
-  return edges;
-}
-
-/** Upper bucket edges in milliseconds. 191 buckets. */
-export const HIST_BUCKETS: Float64Array = buildBuckets();
-
 export interface LoopStats extends LoopKey {
   ticks: number;
   draws: number;
   active: boolean;
-  /** Histogram of the time between ticks (from the previous `begin()`). */
+  /** Histogram of the time between ticks while running (rule: `REARM_WINDOW_MS` in `perfLoop.ts`). */
   interval: Uint32Array;
   /** Histogram of the CPU time inside the callback. */
   cost: Uint32Array;
   maxCostMs: number;
+  /** Longest gap recorded in `interval`. */
+  maxIntervalMs: number;
+  /** Ticks after a sleep: their gap is not in `interval`. */
+  resumes: number;
   lastTickMs: number;
-  /** Previous `begin()` time for the interval histogram; 0 after `setActive(false)`. */
+  /** `begin()` time of the previous tick; 0 when there is none (start, reset). */
   prevBeginMs: number;
-}
-
-export function createLoopStats(key: LoopKey): LoopStats {
-  return {
-    id: key.id,
-    layer: key.layer,
-    thread: key.thread,
-    ticks: 0,
-    draws: 0,
-    active: false,
-    interval: new Uint32Array(HIST_BUCKETS.length),
-    cost: new Uint32Array(HIST_BUCKETS.length),
-    maxCostMs: 0,
-    lastTickMs: 0,
-    prevBeginMs: 0,
-  };
-}
-
-/** Index of the first bucket whose upper edge is >= `ms` (binary search). */
-export function bucketOf(ms: number): number {
-  let lo = 0;
-  let hi = HIST_BUCKETS.length - 1;
-  if (!(ms > 0)) return 0;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (HIST_BUCKETS[mid] >= ms) hi = mid;
-    else lo = mid + 1;
-  }
-  return lo;
-}
-
-/** Records one tick. Allocation-free. */
-export function recordTick(s: LoopStats, startMs: number, endMs: number, drew: boolean): void {
-  if (s.prevBeginMs > 0) s.interval[bucketOf(startMs - s.prevBeginMs)]++;
-  s.prevBeginMs = startMs;
-  const cost = endMs - startMs;
-  s.cost[bucketOf(cost)]++;
-  if (cost > s.maxCostMs) s.maxCostMs = cost;
-  s.ticks++;
-  if (drew) s.draws++;
-  s.lastTickMs = startMs;
-}
-
-export function resetLoopStats(s: LoopStats): void {
-  s.ticks = 0;
-  s.draws = 0;
-  s.interval.fill(0);
-  s.cost.fill(0);
-  s.maxCostMs = 0;
-  s.prevBeginMs = 0;
+  /** `end()` time of the previous tick. Internal. */
+  prevEndMs: number;
+  /** The loop has slept since its previous tick ended. Internal. */
+  slept: boolean;
+  /** Time of the last inactive-to-active transition; 0 after `setActive(false)`. Internal. */
+  wakeMs: number;
+  /** Gap decided at `begin()` for the tick in progress; -1 none. Internal. */
+  pendingMs: number;
+  /** The tick in progress follows a sleep. Internal. */
+  pendingResume: boolean;
 }
 
 export interface LoopProbe {
@@ -116,17 +67,6 @@ export const NOOP_PROBE: LoopProbe = Object.freeze({
 /** Factory a main-thread engine receives in place of a worker registry. */
 export type LoopProbeFactory = (key: { id: string; layer: string }) => LoopProbe;
 
-export function createProbe(s: LoopStats): LoopProbe {
-  return {
-    begin: () => performance.now(),
-    end: (t0, drew) => recordTick(s, t0, performance.now(), drew),
-    setActive: (a) => {
-      s.active = a;
-      if (!a) s.prevBeginMs = 0;
-    },
-  };
-}
-
 export type ContextKind = "webgl" | "webgl2" | "2d" | "bitmaprenderer";
 
 export interface ContextStats {
@@ -141,8 +81,12 @@ export interface TaskStats {
   ms: number;
 }
 
-/** A loop as it travels in a batch or a snapshot: histograms as plain arrays. */
-export interface LoopStatsJson extends Omit<LoopStats, "interval" | "cost"> {
+/** A loop as it travels in a batch or a snapshot: histograms as plain arrays, no internal fields. */
+export interface LoopStatsJson
+  extends Omit<
+    LoopStats,
+    "interval" | "cost" | "prevEndMs" | "slept" | "wakeMs" | "pendingMs" | "pendingResume"
+  > {
   interval: number[];
   cost: number[];
 }
@@ -156,12 +100,14 @@ export interface PerfBatch {
   sentAtMs: number;
   /** "timer": the 500 ms batch loop; "flush": answer to `perfFlush`. */
   reason: "timer" | "flush";
+  /** Epoch of the last `perfReset` the worker handled (0 before any). The main thread drops older batches. */
+  epoch: number;
 }
 
 /** Messages the main thread sends to a worker initialized with `perf: true`. */
 export type PerfInMessage =
   | { type: "perfFlush" }
-  | { type: "perfReset" }
+  | { type: "perfReset"; epoch: number }
   | { type: "debugState" }
   | { type: "debugLoseContext" };
 
