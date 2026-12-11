@@ -47,11 +47,11 @@ All are inert unless present, and none ships a visible change to a normal visit.
 | --- | --- | --- |
 | `?perf` | Turns the frame registry on and shows the diagnostics overlay | P0-03, P0-04 |
 | `?perf=headless` | Registry on, no overlay (for the harness) | P0-03 |
-| `?freeze=<ms>` | Every clock reads this fixed time; animations render that instant | P0-05 |
+| `?freeze=<ms>` | Every clock reads this fixed time; animations render that instant. Call `window.__hooks.freezeCss()` after scrolling to freeze CSS animations too | P0-05 |
 | `?seed=<n>` | Every random source is seeded | P0-05 |
-| `?only=<layer-ids>` | Only these layers initialize and render | P0-05 |
+| `?only=<layer-ids>` | Only these layers initialize and render. Applied after hydration: the server HTML never depends on a parameter; disabled layers are hidden through their `data-perf-layer` marker | P0-05 |
 | `?without=<layer-ids>` | These layers do not initialize | P0-05 |
-| `?null=1` | With `?only`, the layer draws a flat fill instead of its content | P0-05 |
+| `?null=1` | With `?only`, the layer draws a flat fill (`#808080`) instead of its content | P0-05 |
 | `?tier=<high\|low\|software>` | Forces the tier | P0-05 |
 | `?loader=<0..1>` | Pins loader progress for screenshots | P3-04 |
 
@@ -230,6 +230,14 @@ The briefs define these beyond the tables above. Each is created by the task nam
 | Task IDs | `terrarium:scene-build`, `koi:upload:<unit>`, `gallery-mountains:paint:<n>`, `awards-arena:mineral:grain`, `awards-arena:mineral:<index>`, `footer-ridgeline:gl-init` | P0-03 |
 | Worker counters | `debug:state`, `debug:loseContext` | P0-03 |
 | Listener counts | The registry does not see removals through `{ once: true }` or an `AbortSignal`. No non-archive Studio code uses either today; a task that introduces one on a counted target must extend the wrap in `core/perfProbe.ts` | P0-03 |
+| Test-switch modules | `core/testHooks.ts` (synchronous, in initial JS: `HOOKS`, `HOOKS_ACTIVE`, `layerEnabled`, `layerNull`, `nullDraw`, `clockNow`, `frameTime`, `frameDt`, `isFrozen`, `seedMix`, `frozenOrigin`, `hooksWire`, `installWorkerHooks`, `NULL_FILL`, `NULL_RGB`, types `TestHooks`, `ForcedTier`), `core/testHooksApi.ts` (loaded only when a switch is present: warnings, the injected style, `window.__hooks`) | P0-05 |
+| `window.__hooks` | `{ hooks, freezeCss?, nullUnsupported? }`; exists only when a switch is present | P0-05 |
+| Switch plumbing | Worker init field `hooks?`; DOM markers `data-perf-layer="<id>"` (hidden when the layer is off) and `data-perf-null="<id>"` (flattened under `?null`); console prefix `[test-hooks]`. A new layer must carry the marker and guard the effects that create its contexts, workers, observers, listeners and loops with `layerEnabled(id)` | P0-05 |
+| Clocks and randomness | New code reads time through `clockNow` / `frameTime` / `frameDt` and randomness through `seedMix` or a seeded generator, never `performance.now`, `Date.now` or `Math.random` directly in anything that affects pixels | P0-05 |
+| Console baseline | The only console entry on a clean load is a 404 for `/_vercel/insights/script.js` on the local server (`BASELINE_CONSOLE` in `tests/studio/test-hooks.spec.ts`) | P0-05 |
+| Registry follow-up | Hot path lives in `core/perfLoop.ts` (`createProbe`, `REARM_WINDOW_MS` = 40 ms, `HIST_BUCKETS`); worker side is a shell in `core/perfWorker.ts` plus `core/perfWorkerApi.ts` (`startWorkerPerf`, loaded inside the worker only with `perf: true`). Loop JSON gains `maxIntervalMs` and `resumes`; snapshot gains `staleBatches` and `queueDropped`; batches and `perfReset` carry an `epoch` | P0-03 |
+| Interval rule | A loop that never sleeps records every gap. After a sleep, a gap is recorded only if the loop was re-armed within 40 ms of the end of its previous tick; otherwise the tick counts as a `resume`. Whole-page frame pacing is measured by the harness, not by per-loop intervals | P0-03 |
+| `sync()` at page top | Poll `__perf.sync()` until `snapshot().syncMissing` is empty; koi and monolith workers can miss the first sync | P0-03 |
 | Hiding canvases in a screenshot | Use an injected style (`canvas { visibility: hidden }`), not Playwright's `mask`: a full-viewport canvas makes the mask cover the whole frame | P0-03 |
 
 ### Test layout

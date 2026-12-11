@@ -88,6 +88,7 @@ Made while reconciling the task briefs. Each follows from a decision above. The 
 | O7 | Lifting an existing reduction (D6) is its own visual class: the change is expected to be visible, is logged before and after, and re-captures its baselines. | D6 |
 | O8 | Audit 07 suggested widening the `low` tier to more GPUs. That would be a new quality reduction, so it is rejected. | D4 |
 | O9 | The Editorial portrait `sizes` fix raises sharpness on some screens and adds a few bytes on phones. It is kept because it corrects an under-sized image. | D4 |
+| O10 | The frame registry and the test switches ship in the production build, so that the build measured is the build visitors get. With no parameter in the URL they patch nothing and send nothing, and the parts that are only needed with a parameter load on demand. Their download cost with no parameter, gzipped: first download +4,377 B (registry 2,413 B, switches 1,964 B); worker files +6,091 B for the registry, down from 17,453 B before the on-demand split. The worker figure is over the 4,096 B ceiling the orchestrator first set; it is accepted because the rest is about 650 B of loader per worker plus the timing call sites, and cutting further would remove measurements. P0-09 fixes the totals as budgets. | D21 |
 
 ## Defaults adopted without objection
 
