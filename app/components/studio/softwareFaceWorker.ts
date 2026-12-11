@@ -2,6 +2,10 @@
 
 import { parsePointCloud, type PointCloudData } from "./particleEngine";
 import type { StudioWorkerInMessage, StudioWorkerOutMessage } from "./worker";
+import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import { isFrozen, layerNull, NULL_FILL, seedMix } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 
 const MAX_SOFTWARE_PARTICLES = 20000;
 const ACTIVE_INTERVAL_MS = 32; // ~30Hz crisp Canvas2D feedback off main thread
@@ -78,6 +82,8 @@ let morphOriginMs: number | null = null;
 let pausedMorphSec = 0;
 let morphTime = 0;
 let fontFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+let perf: WorkerPerf | null = null;
+let tickProbe: LoopProbe = NOOP_PROBE;
 
 // Interactive pointer state in backing pixels
 let pointerActive = false;
@@ -252,8 +258,21 @@ function stampParticlesRect(
   }
 }
 
+/** `?only=hero-particles&null=1` (P0-05): flat fill instead of particles. */
+let nullFill = false;
+
+function renderNullFrame() {
+  if (!ctx2d) return;
+  ctx2d.fillStyle = NULL_FILL;
+  ctx2d.fillRect(0, 0, layout.w, layout.h);
+}
+
 function renderRestingFrame() {
   if (!ctx2d || !imgData || !u32 || !restU32) return;
+  if (nullFill) {
+    renderNullFrame();
+    return;
+  }
   const { w, h } = layout;
   if (restDirty || restU32.length !== w * h) {
     for (let i = 0; i < count; i++) {
@@ -279,6 +298,10 @@ function renderRestingFrame() {
 
 function renderIntroHoldFrame() {
   if (!ctx2d || !imgData || !u32) return;
+  if (nullFill) {
+    renderNullFrame();
+    return;
+  }
   const { w, h, cx, cy, sx, sy, offsetPxY } = layout;
   for (let i = 0; i < count; i++) {
     posX[i] = cx + introNdcX[i] * sx;
@@ -313,7 +336,7 @@ function generateSoftwareHiTargets(
   const c4 = (wL + wR + wCross + wIStem) / totalW;
   const c5 = (wL + wR + wCross + wIStem + wIDot) / totalW;
 
-  let rng = 0x243f6a88;
+  let rng = seedMix(0x243f6a88);
   const nextRand = () => {
     rng ^= rng << 13;
     rng ^= rng >>> 17;
@@ -489,6 +512,7 @@ function stopLoop() {
   }
   lastTickMs = 0;
   lastDrawMs = 0;
+  tickProbe.setActive(false);
 }
 
 function stepPhysics(dt: number, wallMorphSec: number): boolean {
@@ -667,8 +691,28 @@ function stepPhysics(dt: number, wallMorphSec: number): boolean {
 }
 
 function tick(now: number) {
+  const t0 = tickProbe.begin();
   rafId = 0;
-  if (disposed || hidden || reduceMotion || !ctx2d || !imgData || !u32) return;
+  if (disposed || hidden || reduceMotion || !ctx2d || !imgData || !u32) {
+    tickProbe.setActive(false);
+    tickProbe.end(t0, false);
+    return;
+  }
+
+  if (isFrozen()) {
+    // `?freeze` (P0-05): the settled state; the morph is analytic and the
+    // spring physics converge on the homes, which is the resting frame.
+    morphTime = MORPH_DURATION_SEC + 1;
+    pausedMorphSec = morphTime;
+    if (!settledPosted) {
+      settledPosted = true;
+      post({ type: "settled" });
+    }
+    renderRestingFrame();
+    tickProbe.setActive(false);
+    tickProbe.end(t0, true);
+    return;
+  }
 
   if (morphOriginMs === null) {
     morphOriginMs = now - pausedMorphSec * 1000;
@@ -676,6 +720,7 @@ function tick(now: number) {
 
   if (lastDrawMs > 0 && now - lastDrawMs < ACTIVE_INTERVAL_MS) {
     rafId = requestAnimationFrame(tick);
+    tickProbe.end(t0, false);
     return;
   }
 
@@ -690,10 +735,14 @@ function tick(now: number) {
     renderRestingFrame();
     lastTickMs = 0;
     lastDrawMs = 0;
+    tickProbe.setActive(false);
+    tickProbe.end(t0, true);
     return; // Hard 0% CPU sleep until next pointer or resize event
   }
 
-  if (morphTime < MORPH_DURATION_SEC) {
+  if (nullFill) {
+    renderNullFrame();
+  } else if (morphTime < MORPH_DURATION_SEC) {
     stampParticlesRect(u32, layout.w, layout.h, 0, 0, layout.w, layout.h);
     ctx2d.putImageData(imgData, 0, 0);
   } else {
@@ -714,6 +763,7 @@ function tick(now: number) {
     prevDirtyY1 = curDirtyY1;
   }
   rafId = requestAnimationFrame(tick);
+  tickProbe.end(t0, true);
 }
 
 function startLoop() {
@@ -722,6 +772,7 @@ function startLoop() {
   lastDrawMs = 0;
   morphOriginMs = null;
   rafId = requestAnimationFrame(tick);
+  tickProbe.setActive(true);
 }
 
 function disposeWorker() {
@@ -747,7 +798,24 @@ const isDedicatedWorker =
 if (isDedicatedWorker) {
   self.onmessage = (event: MessageEvent<StudioWorkerInMessage>) => {
     const msg = event.data;
+    if (perf && perf.handle(msg)) return;
     if (msg.type === "init") {
+      if (holdForHooks(msg.hooks, event)) return;
+      nullFill = layerNull("hero-particles");
+      if (msg.perf && !perf) {
+        perf = createWorkerPerf("face-sw", (m) => self.postMessage(m));
+        tickProbe = perf.loopProbe({ id: "hero-particles:tick", layer: "hero-particles" });
+        perf.setDescribe(() => ({
+          active: rafId !== 0,
+          tier: "software",
+          canvas: canvasRef ? { w: canvasRef.width, h: canvasRef.height } : null,
+          cssWidth,
+          cssHeight,
+          cadenceMs: ACTIVE_INTERVAL_MS,
+          particles: count,
+          hidden,
+        }));
+      }
       canvasRef = msg.canvas;
       cssWidth = msg.cssWidth;
       cssHeight = msg.cssHeight;

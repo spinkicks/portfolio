@@ -6,6 +6,9 @@ import type {
   MineralPalette,
   RGB,
 } from "./arenaTypes";
+import { loopProbe } from "../core/perfProbe";
+import { nullDraw } from "../core/testHooks";
+import { isFrozen, layerNull } from "../core/testHooksCore";
 
 const SPRITE_SIZE = 256;
 
@@ -252,9 +255,15 @@ export function createSoftwareMineralArena(
     }
   };
 
+  const nullFill = layerNull("awards-arena");
   const draw = () => {
     if (disposed || !ctx) return;
     ctx.clearRect(0, 0, width, height);
+    if (nullFill) {
+      // `?only=awards-arena&null=1` (P0-05): flat fill instead of the stones.
+      nullDraw(ctx);
+      return;
+    }
 
     for (let i = 0; i < stones.length; i++) {
       const s = stones[i];
@@ -298,20 +307,43 @@ export function createSoftwareMineralArena(
     }
   };
 
+  const tickProbe = loopProbe({ id: "awards-arena:tick", layer: "awards-arena" });
   const stopLoop = () => {
     if (rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
     prevMs = 0;
+    tickProbe.setActive(false);
   };
 
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
-    if (disposed || !visible || isCancelled?.()) return;
+    if (disposed || !visible || isCancelled?.()) {
+      tickProbe.setActive(false);
+      tickProbe.end(t0, false);
+      return;
+    }
 
     const dt = prevMs > 0 ? Math.min(0.04, (now - prevMs) * 0.001) : 0.016;
     prevMs = now;
+
+    // `?freeze` (P0-05): every stone snaps to rest (kinematics only), no loop.
+    if (isFrozen()) {
+      for (let i = 0; i < stones.length; i++) {
+        const s = stones[i];
+        s.vx = 0;
+        s.vy = 0;
+        s.vRot = 0;
+        s.flip = s.targetFlip;
+        s.hover = i === hoverIdx || i === grabbedIdx ? 1 : 0;
+      }
+      draw();
+      tickProbe.setActive(false);
+      tickProbe.end(t0, true);
+      return;
+    }
 
     const n = stones.length;
     const damp = Math.exp(-dt * 2.7);
@@ -419,13 +451,17 @@ export function createSoftwareMineralArena(
 
     if (moving) {
       rafId = window.requestAnimationFrame(tick);
+    } else {
+      tickProbe.setActive(false);
     }
+    tickProbe.end(t0, true);
   };
 
   const wake = () => {
     if (disposed || !visible || rafId) return;
     prevMs = performance.now();
     rafId = window.requestAnimationFrame(tick);
+    tickProbe.setActive(true);
   };
 
   draw();

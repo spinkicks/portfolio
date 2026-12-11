@@ -5,6 +5,7 @@ import {
   clamp,
   createFramePaintQueue,
   createSkyCanvasController,
+  paintQueueForLayer,
   type PaintQueue,
 } from "./galleryBackdrop/kozoAndSkySprites";
 import {
@@ -22,6 +23,9 @@ import {
   type FogTone,
   type WatercolorCanvasPainter,
 } from "./galleryBackdrop/watercolorMountains";
+import { loopProbe } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
 
 /* ============================================================================
    LAZY WATERCOLOR RIDGE & SEAMLESS DRIFTING VALLEY FOG SUBCOMPONENTS
@@ -40,7 +44,7 @@ function StaticWatercolorCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
-    if (!enabled || !canvasRef.current) return;
+    if (!enabled || !layerEnabled("gallery-mountains") || !canvasRef.current) return;
     return mountStaticWatercolorCanvas(canvasRef.current, paint, paintQueue);
   }, [paint, enabled, paintQueue]);
 
@@ -78,20 +82,23 @@ function DriftingFogBand({
   const wispRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled || !layerEnabled("gallery-fog")) return;
     return mountDriftingFogBand(
       broadRef.current,
       wispRef.current,
       seed,
       density,
       tone,
-      paintQueue,
+      // Under `?perf` its jobs are reported as `gallery-fog:paint:<n>`.
+      paintQueueForLayer(paintQueue, "gallery-fog"),
     );
   }, [seed, density, tone, enabled, paintQueue]);
 
   return (
     <div
       aria-hidden="true"
+      data-perf-layer="gallery-fog"
+      data-perf-null="gallery-fog"
       style={style}
       className={`pointer-events-none absolute inset-x-0 overflow-hidden select-none ${className ?? ""}`}
     >
@@ -296,7 +303,7 @@ export default function StudioGalleryBackdrop({
 
   // Effect 2: Zero-layout-thrash, self-sleeping GPU vertical scroll parallax for mountain & pine strata
   useEffect(() => {
-    if (!assetsReady) return;
+    if (!assetsReady || !layerEnabled("gallery-mountains")) return;
     const rootEl = rootRef.current;
     if (!rootEl) return;
 
@@ -386,23 +393,29 @@ export default function StudioGalleryBackdrop({
       if (snap) commitAll();
     };
 
+    const tickProbe = loopProbe({ id: "gallery-mountains:parallax", layer: "gallery-mountains" });
     const stopParallax = () => {
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
       lastTime = 0;
+      tickProbe.setActive(false);
     };
 
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       rafId = 0;
       if (reducedMotion || !inView || document.hidden) {
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
         return;
       }
       const dt = lastTime > 0 ? Math.min((now - lastTime) * 0.001, 0.05) : 0.016;
       lastTime = now;
-      const alpha = 1 - Math.exp(-dt * 11.5);
+      // `?freeze` (P0-05): the parallax spring snaps to its target.
+      const alpha = isFrozen() ? 1 : 1 - Math.exp(-dt * 11.5);
 
       let maxDelta = 0;
       for (let i = 0; i < slots.length; i++) {
@@ -415,10 +428,13 @@ export default function StudioGalleryBackdrop({
         for (let i = 0; i < slots.length; i++) currentY[i] = targetY[i];
         commitAll();
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, true);
         return; // Sleep at 0% CPU once scroll parallax settles
       }
       commitAll();
       rafId = window.requestAnimationFrame(tick);
+      tickProbe.end(t0, true);
     };
 
     const onScroll = () => {
@@ -427,6 +443,7 @@ export default function StudioGalleryBackdrop({
       if (!rafId) {
         lastTime = 0;
         rafId = window.requestAnimationFrame(tick);
+        tickProbe.setActive(true);
       }
     };
 
@@ -494,6 +511,7 @@ export default function StudioGalleryBackdrop({
   return (
     <div
       ref={rootRef}
+      data-zone="gallery"
       data-no-nested-scroll="true"
       className="pointer-events-auto relative z-[1] w-full overflow-x-clip bg-[#F7F4EC]"
     >
@@ -545,14 +563,14 @@ export default function StudioGalleryBackdrop({
           className="pointer-events-none absolute inset-x-0 top-[24%] z-[2] h-[500px] -translate-y-1/2 overflow-hidden sm:h-[580px]"
           style={maskGradientStyle(SEAM1_MASK)}
         >
-          <div ref={seam1FarRef} className="sgb-parallax-layer absolute inset-x-0 top-[56px] h-[440px] sm:h-[480px]">
+          <div ref={seam1FarRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[56px] h-[440px] sm:h-[480px]">
             <StaticWatercolorCanvas paint={paintSeam1FarRidge} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
           <DriftingFogBand seed={8893} density={0.86} reverse tone="kozo" enabled={assetsReady} paintQueue={paintQueue} className="top-[205px] h-[175px]" />
-          <div ref={seam1MidRef} className="sgb-parallax-layer absolute inset-x-0 top-[74px] h-[430px] sm:h-[470px]">
+          <div ref={seam1MidRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[74px] h-[430px] sm:h-[470px]">
             <StaticWatercolorCanvas paint={paintSeam1MidRidge} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
-          <div ref={seam1NearRef} className="sgb-parallax-layer absolute inset-x-0 top-[90px] h-[420px] sm:h-[460px]">
+          <div ref={seam1NearRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[90px] h-[420px] sm:h-[460px]">
             <StaticWatercolorCanvas paint={paintSeam1NearFlanks} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
           <DriftingFogBand seed={9011} density={0.94} tone="kozo" enabled={assetsReady} paintQueue={paintQueue} className="bottom-[44px] h-[205px]" />
@@ -564,10 +582,10 @@ export default function StudioGalleryBackdrop({
           className="pointer-events-none absolute inset-x-0 top-[25%] z-[2] hidden h-[36%] min-h-[580px] max-h-[780px] overflow-hidden lg:block"
           style={maskGradientStyle(EXP_MARGIN_MASK)}
         >
-          <div ref={expFarRef} className="sgb-parallax-layer absolute inset-x-0 top-[48px] h-[76%] min-h-[430px]">
+          <div ref={expFarRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[48px] h-[76%] min-h-[430px]">
             <StaticWatercolorCanvas paint={paintExperienceMarginFar} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
-          <div ref={expNearRef} className="sgb-parallax-layer absolute inset-x-0 top-[104px] h-[72%] min-h-[410px]">
+          <div ref={expNearRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[104px] h-[72%] min-h-[410px]">
             <StaticWatercolorCanvas paint={paintExperienceMarginNear} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
           <DriftingFogBand
@@ -588,14 +606,14 @@ export default function StudioGalleryBackdrop({
           className="pointer-events-none absolute inset-x-0 bottom-[2%] z-[2] h-[38%] min-h-[580px] max-h-[700px] overflow-hidden"
           style={maskGradientStyle(BOTTOM_HORIZON_MASK)}
         >
-          <div ref={bottomFarRef} className="sgb-parallax-layer absolute inset-x-0 top-[60px] h-[78%] min-h-[460px]">
+          <div ref={bottomFarRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[60px] h-[78%] min-h-[460px]">
             <StaticWatercolorCanvas paint={paintBottomFarRidge} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
           <DriftingFogBand seed={9377} density={0.86} reverse tone="mist" enabled={assetsReady} paintQueue={paintQueue} className="top-[215px] h-[175px]" />
-          <div ref={bottomMidRef} className="sgb-parallax-layer absolute inset-x-0 top-[84px] h-[76%] min-h-[450px]">
+          <div ref={bottomMidRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[84px] h-[76%] min-h-[450px]">
             <StaticWatercolorCanvas paint={paintBottomMidRidge} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
-          <div ref={bottomNearRef} className="sgb-parallax-layer absolute inset-x-0 top-[104px] h-[74%] min-h-[440px]">
+          <div ref={bottomNearRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[104px] h-[74%] min-h-[440px]">
             <StaticWatercolorCanvas paint={paintBottomNearPines} enabled={assetsReady} paintQueue={paintQueue} />
           </div>
           <DriftingFogBand seed={9511} density={0.94} tone="mist" enabled={assetsReady} paintQueue={paintQueue} className="bottom-[26px] h-[220px]" />

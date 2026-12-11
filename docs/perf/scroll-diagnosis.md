@@ -1,0 +1,201 @@
+# Scroll lag diagnosis (headless traces, one real-display pass)
+
+Measured on 2026-12-11 against the production build of `perf/studio-v3` (tip 34553df). Nothing in the app was changed. The scripts are in `tests/perf/scroll/` (usage header in each file).
+
+## Method (ten lines)
+
+1. `npm run perf:serve` (production build, `next start` on 8433). A local, uncommitted `productionBrowserSourceMaps: true` was used so profiles map back to `file:line`; it is reverted.
+2. Chrome 158.0.8127.108 started by a driver script (own profile folder, remote debugging port), connected with `playwright-core` over CDP. Headless runs: `--headless=new`, `--use-angle=d3d11 --enable-gpu --ignore-gpu-blocklist`, 1440x844 CSS px, device pixel ratio 2 (emulated).
+3. Input is `Input.dispatchMouseEvent` type `mouseWheel` at the page centre, fire-and-forget, so it goes through the site's wheel handler. The page sees the intended deltas (the driver multiplies by the device pixel ratio when it is emulated; headed runs calibrate it from the first event, factor 1).
+4. Touchpad style: 64 events per gesture, 5 to 40 px, every 8 to 16 ms (ramp, hold, exponential decay), 250 to 450 ms between gestures. Mouse wheel style: bursts of 3 to 6 notches of 100/120 px, 80 ms apart, 350 to 700 ms between bursts. Each run is top to bottom and back to the top (about 50 s touchpad, 65 s wheel).
+5. Frame and input timing: an in-page `requestAnimationFrame` logger (scrollY per frame), a passive wheel listener (event time stamp versus handler time), `long-animation-frame` observer.
+6. Cost: Chrome trace (devtools.timeline, stack, frame, toplevel, user timing, gpu.angle, v8 CPU profiler) of the whole run, no URL parameter. `sy:<scrollY>` user-timing marks (from a passive scroll listener) place every event in a zone. Frames are delimited by `BeginMainThreadFrame`; busy time is the sum of top-level tasks, split by self time per event name.
+7. Zones are scroll ranges of the viewport top (from `zonemap.mjs`, the `[data-zone]` boxes overlap by design): hero 0-1700, monolith 1700-3200, featured 3200-6600, gallery 6600-8600, editorial 8600-11000, footer 11000-12466. For other viewport heights the y values are normalised by max scroll / 12466.
+8. Passes: touchpad traces x3 (median and range), mouse wheel trace x1, frame-logger passes touchpad x3 and wheel x3 headless, touchpad x3 and wheel x2 headed. Layers via the CDP `LayerTree` domain at the start and middle of each zone. Registry loops via `?perf=headless`.
+9. Attribution: the zone was walked with `?without=<layer>` and with no parameter, same input, trace without the CPU profiler (`base-*` versus `wo-*` runs), one pass each.
+10. Real display: a headed Chrome window with only `--remote-debugging-port`, `--user-data-dir`, window size and position (no automation, GPU or headless flags), warm profile, same input scripts, same frame logger.
+
+## Environment actually used
+
+| Item | Value |
+| --- | --- |
+| Browser | Chrome 158.0.8127.108, Windows 11 |
+| GPU in headless | Real GPU obtained: WebGL unmasked renderer `ANGLE (Intel, Intel(R) Arc(TM) 140V GPU (16GB) ... Direct3D11 vs_5_0 ps_5_0, D3D11)` |
+| Page GPU tier | `high` (registry `snapshot().tier`) |
+| Headless viewport | 1440x844 CSS px, device pixel ratio 2 (emulated metrics) |
+| Headed viewport | 1440x822 CSS px (the screen reports 1440x900 CSS px, so 844 does not fit with the browser frame), real device pixel ratio 2, same real GPU. Page height 13000 instead of 13310 because the page uses `lvh` units. |
+| Headless pacing | requestAnimationFrame ran at 8.3 ms intervals (120 Hz) with p99 8.7 ms outside the gallery. What drives that clock in headless was not determined; it is not proof of a display. |
+| Input | touchpad style and mouse wheel style as above, wheel deltaY as the page sees them |
+| Profile | warm (same profile folder, page loaded before) for all main numbers; one fresh-profile first visit for the differences |
+| Noise | Other work may have been running on the machine (another agent's build/lock holder, my own analysis scripts between passes). The one long mineral worker task was 8 s in trace pass 1 and about 20 s in passes 2 and 3; the reason (load from other processes or run-to-run variation) was not determined. The headed passes were not isolated from other load either. |
+
+## 1. How scrolling works here
+
+- **The page is scrolled by JavaScript on the main thread.** `SmoothScrollDamper.tsx` registers `window.addEventListener("wheel", onWheel, { passive: false })` (line 429) and calls `e.preventDefault()` (line 348) for every vertical wheel event that is not inside a nested scroller. It then runs a `requestAnimationFrame` loop (`tick`, line 278) that applies exponential damping (`DAMP_RATE = 12`, 0.75 x delta) and writes `window.scrollTo({ top, behavior: "instant" })` (line 243) each frame until within 0.35 px. The compositor cannot scroll on its own for wheel input; every frame of motion needs a main-thread frame.
+- Other listeners (from `DOMDebugger.getEventListeners`): 12 passive `scroll` listeners on `window` (CloudShader, ConwestEditorialSection, CustomWindCursor, MonumentRidgelineFooter, NovapharmWaveOverlay, ScrollMonolithSection, SmoothScrollDamper, StudioArchiveM3, StudioFeaturedH2, StudioGalleryBackdrop, HeroBgD02AlpineHills x2); a passive wheel listener in `StudioGalleryBackdrop.tsx:229`; non-passive `touchmove` listeners on `document` in `FaceParticleStage.tsx:205`, `RidgelineDitherFooter.tsx:1116`, `StudioExperienceP3.tsx:868` (touch screens only; they would block compositor scrolling for a finger on a touch panel).
+- Per wheel event the handler costs 0.19 to 0.23 ms on average (trace, `EventDispatch` type wheel, 2368 events per touchpad pass). Per scroll event the 12 listeners cost 0.40 to 0.87 ms on average (0.87 ms in the gallery zone). Per frame the requestAnimationFrame callbacks cost 0.12 ms (monolith, editorial, footer) to 0.51 ms (featured).
+- Input to motion (touchpad / wheel, median of passes, range): wheel event time stamp to its handler 14.8 ms (14.3-15.3) / 14.3 ms (14.2-14.9), p95 23 ms. First wheel event of a gesture to the first frame in which `scrollY` changes: 32 ms (29-32) / 20 ms (20-21), p95 45 / 29 ms. After the last input the page keeps moving 311 ms (305-313) after touchpad gestures and 478 ms (478-481) after wheel bursts (p95 382 / 491 ms), which is the damper's exponential tail.
+- The in-page `scrollY` values change in whole CSS pixels in the headless runs (every frame delta an integer). Frames with no motion inside fast motion (neighbouring frames moving 2 px or more): 0 to 1 of about 3700 per pass.
+- Headed (real display), same measures: handler delay 22 ms (21-23) p95 54 ms (48-60) touchpad; 16 ms p95 61 ms wheel; first motion 21 ms; tail 335 ms touchpad / 507 ms wheel.
+- Without the damper (`?without=damper`, native scrolling): input latency and tail not measured (the headed pass for it was not done).
+
+## 2. Main-thread cost while scrolling (touchpad, 3 passes, median and range)
+
+Busy ms per main frame (sum of top-level tasks that start in the frame), no URL parameter:
+
+| Zone | frames/pass | p50 | p95 | max | mean | frames > 8.33 ms | frames > 16.7 ms | busy ms per second | tasks > 8 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| hero | 1173 | 2.12 (2.02-2.23) | 5.92 (5.33-6.71) | 25.4 (21.4-39.0) | 2.69 | 16 (15-34) | 3 (1-8) | 319 (301-354) | 12 (10-28) |
+| monolith | 724 | 1.72 (1.71-1.81) | 2.64 (2.58-2.77) | 30.2 (13.1-63.0) | 1.81 | 1 (1-4) | 1 (0-2) | 212 (204-213) | 1 (0-4) |
+| featured | 1652 | 4.00 (3.81-4.20) | 6.23 (5.54-6.40) | 27.8 (19.8-45.5) | 3.99 | 32 (26-32) | 3 (1-4) | 476 (451-498) | 24 (16-25) |
+| gallery | 947 | 3.59 (3.51-3.62) | 6.14 (6.10-6.56) | 45.6 (36.4-53.7) | 4.18 | 26 (22-32) | 12 (8-12) | 467 (453-469) | 20 (18-30) |
+| editorial | 1176 | 2.29 (2.28-2.43) | 3.95 (3.82-3.98) | 12.4 (10.2-13.1) | 2.37 | 5 (3-8) | 0 | 276 (276-289) | 2 (0-5) |
+| footer | 942 | 2.16 (2.13-2.48) | 4.83 (4.55-5.53) | 18.1 (14.6-21.1) | 2.53 | 9 (4-9) | 1 (0-1) | 300 (280-334) | 5 (3-6) |
+
+Mean ms per frame by kind of work (touchpad, median of passes): scripting 0.57-1.24, style 0.07 (monolith) / 0.18 (hero) / 1.13 (featured) / 0.65 (gallery) / 0.20 (editorial, footer), layout 0.08-0.18, paint 0.14 (monolith) to 0.97 (gallery), commit 0.37-0.50, other (native, not itemised) 0.46-0.68. One mouse-wheel pass gave the same picture (featured mean 3.74 ms, gallery 3.55 ms, 47 frames over 8.33 ms in featured).
+
+Every zone is busy 21 to 48 percent of the time on the main thread while scrolling. Most frames fit the 8.33 ms budget; the problem frames are in the gallery entry and the featured zone (below).
+
+**Tasks over 8 ms, touchpad pass 1, with the function responsible** (CPU profile, nearest `app/` frame; positions are scroll y):
+
+| y | ms | what |
+| --- | --- | --- |
+| 6766, 6769, 7045, 7351 (10+ tasks of 13 to 45 ms between y 6500 and 7450) | 13-45 | `watercolorMountains.ts:240` `drawSumiPine` (and :485, :89), run one job per frame by the paint queue `kozoAndSkySprites.ts:515-580` |
+| 6685-6710 (6 tasks) | 14-39 | `AwardsThrowableMedallions.tsx:435` / `:524`, `awards/medallionTextures.ts:675, :803` (measureText, fillText, createImageBitmap inside a requestAnimationFrame callback) |
+| 1162 | 19 | `featuredH2/skyAtmosphere.ts:382` (`canvas.toBlob` 14 ms) |
+| 5850 | 28 | `StudioFeaturedH2.tsx:616` (10 ms) plus the damper tick |
+| 4148 | 10 | `SmoothScrollDamper.tsx:278` (8 ms: style recalculation, see 3) |
+| 0-720, 3200, 11761 | 10-13 | native style, layout and commit work with no app frame (first scroll, the featured sheet entering, footer reveal) |
+
+**Top functions by self time** (CPU profile, mean of 3 passes; ms per second of zone time; excluding idle and the native `(program)` bucket, which is 180-320 ms/s everywhere):
+
+- hero: native `requestAnimationFrame` bucket 77, `NovapharmWaveOverlay.tsx:700` 13.7, `CloudShader.tsx:786` 4.8, `HeroBgD02AlpineHills.tsx:289` 2.2.
+- monolith: native rAF 32, damper `A` (onScroll, line 378) 2.3.
+- featured: **`SmoothScrollDamper.tsx:278` (tick) 108**, native rAF 64, `StudioFeaturedH2.tsx:616` 6.4, `:555` 1.1.
+- gallery: native rAF 71, scroll listeners (native bucket) 29, damper tick 27, damper onScroll 16, `kozoAndSkySprites.ts:1039` 10.5, `createImageBitmap` 5.1, `watercolorMountains.ts:240` 4.1.
+- editorial: native rAF 38, `ConwestEditorialSection.tsx:188` 5.4. footer: native rAF 37, `MonumentRidgelineFooter.tsx:147` 3.5.
+- Garbage collection on the main thread: 58 ms/s in featured (43-62), 48 in gallery (48-65), 17-21 in hero and editorial.
+
+## 3. Forced synchronous style and layout from script
+
+Style recalculation and layout started inside a script event (nested under FunctionCall, rAF, scroll or wheel dispatch). Counts per pass (touchpad median and range), and milliseconds:
+
+| Zone | count | ms |
+| --- | --- | --- |
+| hero | 1443 (1172-1663) | 160 (133-199) |
+| monolith | 616 (542-623) | 41 (35-42) |
+| featured | 2397 (2174-2559) | 1646 (1157-1660) |
+| gallery | 1643 (1642-1867) | 582 (561-636) |
+| editorial | 1044 (1021-1135) | 109 (109-117) |
+| footer | 619 (615-657) | 80 (76-89) |
+
+Source locations (all passes): `SmoothScrollDamper.tsx:288` (`window.scrollY` read in `tick`): 1645 to 1933 forced `UpdateLayoutTree` per pass, 0.76 to 0.88 ms each, 1.26 to 1.71 s per pass, mostly in featured (830-1064) and gallery (602-692). `SmoothScrollDamper.tsx:381` (scrollY read in `onScroll`): about 5000 per pass, 0.14-0.15 ms each (in the first trace set the same events were charged to my own scroll-mark listener; with the driver-sampled marks they are charged to the damper's listener, so the cost belongs to whichever listener reads `scrollY` first in the frame). Smaller: `kozoAndSkySprites.ts:1045` 214-311 (0.25 ms), `NovapharmWaveOverlay.tsx:704` 207-447 (0.19 ms), `CloudShader.tsx:783` 186 (0.2 ms), `StudioFeaturedH2.tsx:236`, `ConwestEditorialSection.tsx:197`.
+
+Interpretation, from the `?without=damper` pass in featured: forced style cost 364 ms to 21 ms, but style per frame rose from 0.58 to 0.77 ms and main busy per frame stayed 2.56 to 2.68 ms. The recalculation is not extra work created by the damper; it is style invalidated earlier in the frame by other scripts (sheet tilt, parallax transforms), which the first reader of `scrollY` pays for. The real cost is the invalidation itself (style 1.0-1.2 ms per frame in featured, see 8).
+
+## 4. React work during scroll
+
+React is not a scroll-time cost. The in-page DevTools hook counted **16 commits in the whole 51 s run**: 8 in hero (first scroll, at y 6 and y 837; `next/image` wrappers, the project and experience cards `tr`/`tv` mounting, a sky component `t6`), 5 in featured (`t6`, `t8`, hero/featured wrappers, at y 3978, 3989, 5995), 3 in footer (footer components mounting at y 11740-11771). In the trace, scheduler tasks containing React frames: hero 3 tasks (9 ms total, max 7.6 ms), featured 2 (10.6 ms, max 9.9 ms), footer 3 (6 ms), gallery, monolith and editorial 0. React self time is under 0.4 ms per second in every zone.
+
+## 5. Workers and loops
+
+Busy ms per second of zone time per thread (touchpad, median of passes; thread identified from its CPU profile):
+
+| Thread | hero | monolith | featured | gallery | editorial | footer |
+| --- | --- | --- | --- | --- | --- | --- |
+| `monolithWorker.ts` (terrarium) | 145 | 145 | 35 | 0 | 0 | 3 |
+| `asciiKoiPondWorker.ts` | 61 | 54 | 13 | 0 | 0 | 1 |
+| `worker.ts` (face particles) | 32 | 0 | 0 | 0 | 0 | 0 |
+| `windFluidWorker.ts` | 32 | 0 | 0 | 0 | 0 | 0 |
+| `awardsArenaWorker.ts` | 0 | 0 | 3 | 266 | 7 | 0 |
+| `awardsMineralWorker.ts` | 0 | 0 | 0 | one task of 8.3 s (pass 1; 19-20 s in passes 2-3, reason not determined) | 3 | 0 |
+| GPU process `CrGpuMain` | 293 | 151 | 334 | 255 | 94 | 109 |
+| renderer `Compositor` | 163 | 105 | 177 | 198 | 149 | 152 |
+| GPU `VizCompositorThread` | 114 | 77 | 113 | 98 | 68 | 61 |
+
+`awardsMineralWorker.ts` starts at y 6720-7080 (gallery entry) and runs one synchronous task (`awardsMineralWorker.ts:118-176, :376`) that keeps one core at 100 percent for 8 s or more; it appears in no other zone.
+
+Registry loops (`?perf=headless`, touchpad walk through each zone; ticks per second of moving time, then at rest 3 s at the end of the zone):
+
+- hero walk (0-1550): `damper:tick` 118, `hero-clouds` 47, `hero-plates:parallax` 46, `wave:frame` 46, `hero-particles` 47, `hero-fog` 11, **`koi:frame` 118 and `terrarium:tick` 118** (rest 120/s).
+- monolith (1700-3050): `projects-sheet:scroll` 89, `koi`/`terrarium` 120 (rest 120), `projects-sky:atmos` 4 (rest 121/s). Hero loops: 0.
+- featured (3200-6450): `projects-sheet` 116, `projects-sky` 34 (rest 120/s), `gallery-sky:tick` 35 (rest 120/s), `gallery-mountains:parallax` 17, `koi`/`terrarium` 14 (then 0).
+- gallery: `gallery-mountains:parallax` 116, `gallery-sky` 52, `projects-sheet` 41, `editorial:scroll` 13. editorial: `editorial:scroll` 52. footer: `footer-ridgeline:draw` 102 (rest 121), `wipe` 64.
+- Loops that tick where their output is not visible or not yet visible: `koi` and `terrarium` at 118/s during the hero walk (the monolith is mostly behind the hero and the wave); `projects-sky:atmos` and `gallery-sky` tick at 120/s at rest at the end of featured (y about 6450) before the gallery is on screen; `projects-sheet:scroll` ticks 41/s in the gallery and `projects-sky` 34/s in featured while the sheet is off screen. These rates are over total moving time including gaps between gestures.
+
+## 6. GPU process, raster, decodes
+
+- `CrGpuMain` busy: 293 / 151 / 334 / 255 / 94 / 109 ms per second (hero ... footer); `VizCompositorThread` 61-114 ms/s; renderer `Compositor` thread 105-198 ms/s.
+- **GPU tasks over 8 ms: 19 to 25 per warm pass** (headless). The big ones are 25 to 76 ms `GPUTask`s at y 6560-7440 (consistently in all passes: 6589-6592, 6620, 6766-6770, 6817-6876, 7006-7107, 7351-7439) and a few at y 7768-8257. One carries `Program::MainLinkLoadEvent::wait` (shader program link). The rest have no finer events in the trace (texture upload or sync with the renderer, not separated).
+- **First visit (fresh profile): 76 GPU tasks over 8 ms** (warm: 19-25), including 120 ms at y 684, 96 ms at y 1186, 93 ms at y 517, 76 ms at y 22, 74 ms at y 6496, 68 ms at y 6696. These are shader compiles and first-use work that a warm profile has cached. The mineral worker task was 3.3 s on that pass. Hero main frame max 41.7 ms (warm 21-39).
+- Raster thread work is small: 0.2 to 9 ms per second (hero 7.5-8.9, footer 4-5, others under 2).
+- **Image decodes during scroll** (cc `Decode Image`, off the main thread, `ThreadPoolForegroundWorker`): gallery 9 decodes, 1.29 to 2.09 s in total per pass, the biggest three WebP decodes of 162, 151 and 117 ms at y 7797, 7592, 7928 (passes 2 and 3 are about 1.6x longer); monolith 11 to 16 decodes, 0.39 to 0.79 s (largest 53 ms at y 1915). Which image each decode belongs to was not identified: the trace carries only a pixel-ref id and an `<img>` probe at those y values found none in view (the sources are probably CSS or canvas drawn). Not attributed.
+- Fresh-profile versus warm: GPU tasks over 8 ms 76 versus 25; main-thread long tasks in hero 1 versus 10 (the warm pass is the one with the extra first-scroll work); gallery decode time 0.74 s versus 1.29 s; network not measured.
+
+## 7. Layers (CDP LayerTree, sizes in CSS px)
+
+| Anchor | layers | drawing | compositing reasons (count) | canvases |
+| --- | --- | --- | --- | --- |
+| hero start | 80 | 39 | Trivial3DTransform 41, WillChangeTransform 27, WillChangeOpacity 18, Overlap 20, ActiveTransformAnimation 12, OverflowScrolling 8, Canvas 3 | 3 |
+| monolith mid | 85 | 43 | same, Canvas 6, FixedPosition 1 | 6 |
+| featured mid | 112 | 64 | Trivial3DTransform 56, WillChangeTransform 44, Overlap 28, Canvas 7 | 7 |
+| gallery start / mid | 142 | 83 / 86 | Trivial3DTransform 63, WillChangeTransform 47-49, Overlap 29, **Canvas 29** | 29 |
+| editorial | 142 | 86 | WillChangeTransform 27, Canvas 29 | 29 |
+| footer start | 131 | 80 | Canvas 27, Trivial3DTransform 58 | 27 |
+
+Layer pixel area (each layer clipped to one viewport): about 20 viewports at hero, 23 at monolith, 30 at featured mid, 38-39 from the gallery on. Ten largest at featured/gallery: the root scroller 1440x13310 (RootScroller), `bg-white` editorial container 1440x4600 (Overlap), the gallery container 1440x1452 (Overlap), its bottom fog gradient 1440x1452 (Overlap), the featured sticky stage 1440x845 (Overlap, `contain: layout style`), the hero sticky stage 1440x844 (Overlap), three hero plates 1440x844 each (WillChangeTransform + Trivial3DTransform), the hero copy layer (WillChangeOpacity), the 90k-particle canvas (Canvas), and in the gallery the 4010x662 experience track (Trivial3DTransform).
+
+Re-raster while scrolling: paint counts stay at 0 to 2 for nearly every layer (one layer at 3 from the gallery on, 3 layers at 3 and 27 at the footer, which are the footer canvases). Raster tasks are 0.2-9 ms/s. So the layers are not repainted by scrolling; their cost is compositing and the GPU time to draw them, not raster. The count and the area of layers is high (142 layers, about 39 viewport areas, 29 canvases) but a cost per layer was not isolated.
+
+## 8. Attribution (`?without=<layer>`, touchpad, one pass each, zone walked once)
+
+| Zone | layer off | frames | main ms/frame mean | p95 | max | frames > 8.33 | main busy ms/s | style ms/frame | tasks > 8 ms | workers busy ms/s | GPU main ms/s | GPU tasks > 8 ms (run) | compositor ms/s |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| hero | (none) | 348 | 3.11 | 5.11 | 53.6 | 6 | 364 | 0.21 | 4 | 296 | 298 | 2 | 149 |
+| hero | wave | 316 | 2.53 | 3.14 | 121.6* | 2 | 293 | 0.10 | 2 | 372 | 168 | 1 | 109 |
+| hero | hero-clouds + hero-fog | 344 | 3.05 | 5.12 | 12.9 | 3 | 360 | 0.25 | 2 | 313 | 317 | 1 | 156 |
+| monolith | (none) | 317 | 1.37 | 2.23 | 5.1 | 0 | 160 | 0.05 | 0 | 165 | 98 | 0 | 68 |
+| monolith | koi + terrarium | 302 | 1.07 | 1.91 | 4.7 | 0 | 128 | 0.04 | 0 | 0 | 28 | 0 | 63 |
+| featured | (none) | 759 | 2.56 | 3.37 | 12.6 | 3 | 305 | 0.58 | 0 | 31 | 215 | 9 | 119 |
+| featured | damper | 242 | 2.68 | 3.81 | 8.1 | 0 | 322 | 0.77 | 0 | 16 | 244 | 9 | 144 |
+| featured | projects-sheet | 657 | 1.45 | 2.37 | 10.2 | 1 | 174 | 0.05 | 1 | 47 | 74 | 8 | 87 |
+| gallery | (none) | 499 | 3.37 | 4.68 | 31.5 | 8 | 383 | 0.56 | 6 | 783 | 228 | 9 | 170 |
+| gallery | gallery-mountains | 436 | 2.97 | 4.42 | 34.4 | 7 | 327 | 0.49 | 7 | 1080 | 255 | 11 | 171 |
+| gallery | gallery-sky | 473 | 3.66 | 5.39 | 36.3 | 11 | 414 | 0.63 | 6 | 927 | 235 | 10 | 187 |
+| gallery | awards-arena | 432 | 2.70 | 3.74 | 11.6 | 1 | 324 | 0.44 | **0** | **0** | 143 | **0** | 155 |
+
+\* one 121 ms frame in that pass is the first-scroll cost of the page, not the layer.
+
+Reading it: `projects-sheet` accounts for about 1.1 ms of main thread per frame (style 0.58 to 0.05), 140 ms/s of GPU main thread and 32 ms/s of the compositor thread in the featured zone. `awards-arena` accounts for every main-thread task over 8 ms and every GPU task over 8 ms in the gallery entry, and a whole worker core. `wave` accounts for 0.6 ms of main thread per frame (p95 5.1 to 3.1), 130 ms/s of GPU main thread and almost all raster in hero. `koi + terrarium` account for 0.3 ms of main thread per frame, 165 ms/s of worker time and 70 ms/s of GPU main thread in the monolith zone. `hero-clouds + hero-fog`, `gallery-mountains` and `gallery-sky` change little (differences within pass-to-pass spread; the watercolor pine tasks are attributed through the CPU profile in section 2, not through this table, because the attribution passes started by jumping to the zone and the bake finished during the settle time before the trace). The damper's forced style cost moves rather than disappears (see 3). One pass per row, so differences under about 0.2 ms per frame are not distinguishable.
+
+## 9. Real display (headed Chrome, 1440x822, device pixel ratio 2, real GPU)
+
+rAF intervals while the page is moving (any frame within 150 ms of a scroll change). Touchpad 3 passes, wheel 2 passes, median and range. Intervals are rAF timestamps, so they are frame starts on the main thread (one per display refresh when the page keeps up); a 16.7 ms interval is one missed refresh at 120 Hz.
+
+| Zone | touchpad fps | p95 ms | p99 ms | max ms | > 9 ms | > 17.2 ms | > 33 ms | wheel fps | > 17.2 ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| hero | 93.9 (76.8-96.1) | 16.7 | 33.4 (33-125) | 125 (50-217) | 134 (123-139) | 24 (16-33) | 6 (5-16) | 90.2 (90-95) | 23 (23-28) |
+| monolith | 115 (114.6-116.4) | 8.4 | 16.7 | 141 (133-150) | 8 (4-10) | 3 (3-5) | 1 (1-3) | 111 (111-116) | 9 |
+| featured | 108.8 (106.1-112.9) | 8.5 | 25 | 167 (42-167) | 68 (57-75) | 21 (16-26) | 4 (1-14) | 101 (101-111) | 29 (29-37) |
+| gallery | 92.3 (90.4-92.5) | 16.7 | 58.4 | 192 (142-208) | 84 (84-85) | 32 (20-38) | 14 (12-18) | 73.9 (73.9-105.5) | 14 (14-56) |
+| editorial | 113.4 (108.3-113.5) | 8.4 | 16.7 | 208 (142-208) | 18 (17-21) | 9 (7-11) | 5 (3-6) | 114 | 6 (6-8) |
+| footer | 117.1 (113.8-118.1) | 8.4 | 8.5 | 108 (42-108) | 5 (4-11) | 3 (3-9) | 2 (1-3) | 114 | 3 (3-7) |
+
+Median rAF interval is 8.3 ms in every zone (120 Hz panel). Headless, same input, same code: 115.8-120 fps in every zone, frames over 17.2 ms: 0 everywhere except gallery (6, range 2-6), max interval 9 ms outside the gallery. **On the real display the same page misses refreshes in every zone.**
+
+Worst stalls (ms at scroll y, headless-equivalent px): touchpad pass 1: 333@12466 (end of page), 208@9082, 167@4911, 167@4933, 167@4728, 142@7617, 133@2107; pass 2: 208@7854, 167@5433, 158@9919, 142@9075, 141@1797, 125@1452; pass 3: 217@783, 208@10244, 192@7582, 158@978, 150@760, 150@3059. Wheel: 308@308, 233@576, 167@2412, 142@9803, 133@7434; 375@6709, 292@5618, 233@5866, 225@7344, 208@7875. Stalls of 100 to 375 ms occur in every zone and the positions differ from pass to pass, apart from clusters around y 4700-4930 (featured), 7430-7620 and 7850-7940 (gallery), 9080 (editorial). `long-animation-frame` entries of 50 ms or more: 26, 18, 29 per touchpad pass and 23, 32 per wheel pass; the longest 183 to 309 ms; 4 of the 8 longest had blocking time of 100 ms or more, several have no script attributed (blocked in rendering or waiting, not in JavaScript). Scripts named in them: `FrameRequestCallback` (most, e.g. `d50d66a73a11799f.js:153307` = the damper tick `S`, 15 entries; `:232661`, `:238843`), `onscroll` (14), `MessagePort.onmessage` (6), `IntersectionObserverCallback` (3).
+
+What this does not show: the cause. No headed trace was taken (it was planned and not done). The headless trace shows main-thread costs far below the headed stall lengths (worst main task in a warm headless run 45 ms), so the headed stalls are mostly not main-thread script cost: they look like presentation or GPU contention on the real display path (the page keeps 80 to 140 layers, 29 canvases from the gallery on, and 4 to 7 workers drawing into the same GPU). That is a reading, not a measurement.
+
+Not done: headed registry intervals (`?perf` per zone), headed trace, headed `?without=` passes. They were stopped when the owner returned.
+
+## 10. Limits of the evidence
+
+- **Costs** (busy ms, task lengths, thread busy, forced style, layers, listeners, long tasks, decodes, attribution deltas) are measured and valid on this machine and GPU; they come from a headless Chrome with the real GPU and the same code paths as a visitor on this laptop. Numbers are from a loaded machine and vary pass to pass; ranges are given where there were several passes.
+- **Frame pacing** in headless is not a display. The page ran its requestAnimationFrame at 8.3 ms, but headless has no physical display to present to, so "120 fps, zero missed frames outside the gallery" is not a pacing claim. The only frame-pacing numbers are in section 9, from one headed window on the real panel, with other work possibly running; positions of the stalls changed between passes.
+- The headed viewport is 1440x822, not 1440x844 (screen height); y values were normalised.
+- Headless device metrics were emulated (device pixel ratio 2). Scroll offsets changed in whole CSS pixels there; the headed value was not checked.
+- Garbage collection, the native `requestAnimationFrame` self-time bucket and `(program)` are native time that the profile cannot attribute to a function.
+- Image decode sources, per-task causes of GPU tasks, input latency without the damper, first-visit network cost, a GPU-process profile and any touch-panel behaviour were not measured.
+- Attribution rows are single passes; the mineral worker task length varied 3.3 s to about 20 s between passes.
+- Instrumentation: a passive scroll listener read `scrollY` in the first trace set (it absorbed forced style cost that the next listener would have paid); a second set sampled marks from the driver instead and gave the same totals for the damper line.

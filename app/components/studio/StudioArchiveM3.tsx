@@ -2,6 +2,11 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { archiveWorks, type ProtoProject } from "./studioData";
+import { loopProbe } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
+
+const springProbeKey = { id: "archive-preview:spring", layer: "archive-preview" };
 
 const FONT_SERIF = "var(--font-cormorant), Georgia, serif";
 const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
@@ -184,6 +189,7 @@ export default function StudioArchiveM3() {
       cancelAnimationFrame(s.rafId);
       s.rafId = 0;
     }
+    loopProbe(springProbeKey).setActive(false);
     s.vx = 0;
     s.vy = 0;
     s.lastTime = 0;
@@ -224,6 +230,8 @@ export default function StudioArchiveM3() {
     const warmImages = () => {
       if (warmed) return;
       warmed = true;
+      // `?without=archive-preview` (P0-05): no image warm-up.
+      if (!layerEnabled("archive-preview")) return;
       for (const item of archiveWorks) {
         if (!item.image || dimsMap.has(item.image)) continue;
         const rawSrc = item.image;
@@ -441,13 +449,17 @@ export default function StudioArchiveM3() {
     if (s.rafId) return;
 
     s.lastTime = 0;
+    const probe = loopProbe(springProbeKey);
 
     const tick = (now: number) => {
+      const t0 = probe.begin();
       if (!s.visible || document.hidden) {
         s.vx = 0;
         s.vy = 0;
         s.lastTime = 0;
         s.rafId = 0;
+        probe.setActive(false);
+        probe.end(t0, false);
         return;
       }
 
@@ -455,7 +467,8 @@ export default function StudioArchiveM3() {
       const dt = Math.min(Math.max((now - prevTime) / 1000, 0.001), 0.04);
       s.lastTime = now;
 
-      if (reducedMotionRef.current) {
+      // `?freeze` (P0-05): the spring snaps like the reduced-motion branch (kinematics only).
+      if (reducedMotionRef.current || isFrozen()) {
         s.curX = s.targetX;
         s.curY = s.targetY;
         s.vx = 0;
@@ -464,6 +477,8 @@ export default function StudioArchiveM3() {
         s.lastTime = 0;
         commitTransform(s.curX, s.curY, 0);
         s.rafId = 0;
+        probe.setActive(false);
+        probe.end(t0, true);
         return;
       }
 
@@ -500,10 +515,13 @@ export default function StudioArchiveM3() {
         s.lastTime = 0;
         commitTransform(s.curX, s.curY, 0);
         s.rafId = 0;
+        probe.setActive(false);
       }
+      probe.end(t0, true);
     };
 
     s.rafId = requestAnimationFrame(tick);
+    probe.setActive(true);
   };
 
   const handleCellPointerEnter = (
@@ -511,6 +529,7 @@ export default function StudioArchiveM3() {
     e: React.PointerEvent<HTMLElement>,
   ) => {
     if (e.pointerType === "touch") return;
+    if (!layerEnabled("archive-preview")) return;
     if (interactionModeRef.current !== "pointer" || !gridBoundsRef.current.valid) {
       measureGridBounds();
     }
@@ -541,7 +560,7 @@ export default function StudioArchiveM3() {
     s.targetX = pos.x;
     s.targetY = pos.y;
 
-    if (isFresh || reducedMotionRef.current) {
+    if (isFresh || reducedMotionRef.current || isFrozen()) {
       s.curX = pos.x;
       s.curY = pos.y;
       s.vx = 0;
@@ -562,6 +581,7 @@ export default function StudioArchiveM3() {
     e: React.PointerEvent<HTMLElement>,
   ) => {
     if (e.pointerType === "touch") return;
+    if (!layerEnabled("archive-preview")) return;
     pointerRef.current = {
       x: e.clientX,
       y: e.clientY,
@@ -739,6 +759,7 @@ export default function StudioArchiveM3() {
       >
         <div
           ref={previewFrameRef}
+          data-perf-null="archive-preview"
           className={`inline-block rounded-[6px] border border-black/[0.09] bg-white p-[5px] shadow-[0_22px_54px_rgba(17,18,21,0.14),0_4px_14px_rgba(17,18,21,0.06)] transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isPreviewVisible
               ? "scale-100 opacity-100"

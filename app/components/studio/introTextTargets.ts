@@ -1,3 +1,5 @@
+import { seedMix } from "./core/testHooksCore";
+
 /**
  * Samples crisp 2D particle positions spelling "Hi." on an OffscreenCanvas (in
  * a Web Worker) or HTMLCanvasElement (main-thread fallback) and spatially pairs
@@ -25,7 +27,7 @@ function bucketOrder(
   const invX = COLS / xSpan;
   const invY = ROWS / ySpan;
 
-  let rng = 0x6c8e9cf5;
+  let rng = seedMix(0x6c8e9cf5);
   for (let i = 0; i < count; i++) {
     const x = stride === 1 ? xs[i] : xs[i * stride + xOff];
     const y = stride === 1 ? ys[i] : ys[i * stride + yOff];
@@ -135,7 +137,7 @@ export function generateIntroTextTargets(
   const textCoordsX = new Float32Array(count);
   const textCoordsY = new Float32Array(count);
 
-  let rng = 0x243f6a88;
+  let rng = seedMix(0x243f6a88);
   for (let i = 0; i < count; i++) {
     const srcIdx = Math.floor((i * nInk) / count);
     rng ^= rng << 13;

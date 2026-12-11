@@ -1,3 +1,5 @@
+import { seedMix } from "../core/testHooksCore";
+
 export interface RidgelinePalette {
   /** The footer background, and the colour the mist dissolves into. */
   paper: string;
@@ -275,10 +277,10 @@ export const RDF_EXP_LUT = (() => {
 
 export const RDF_BAYER_F32 = new Float32Array(RDF_BAYER);
 
-export const FOG_SEED_WARP = Math.imul(77, 1442695041);
-export const FOG_SEED_O0 = Math.imul(31, 1442695041);
-export const FOG_SEED_O1 = Math.imul(62, 1442695041);
-export const FOG_SEED_O2 = Math.imul(93, 1442695041);
+export const FOG_SEED_WARP = Math.imul(seedMix(77), 1442695041);
+export const FOG_SEED_O0 = Math.imul(seedMix(31), 1442695041);
+export const FOG_SEED_O1 = Math.imul(seedMix(62), 1442695041);
+export const FOG_SEED_O2 = Math.imul(seedMix(93), 1442695041);
 export const FOG_FBM_INV_NORM = 1 / 0.875;
 export const FOG_INV_SMOOTH_SPAN = 1 / (0.74 - 0.3);
 

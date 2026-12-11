@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { seedMix } from "../../core/testHooksCore";
 
 export type DioramasHandle = {
   /** Called each frame inside the Web Worker for subtle living motion (gentle foliage breeze, spinning gyroscope rings, star glint) */
@@ -39,7 +40,7 @@ export function maxHalfWidthAtZ(z: number, margin = 0.058): number {
 
 /** Deterministic PRNG (Mulberry32) so every leaf, rock stratum, and stone course is repeatable. */
 export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
+  let a = seedMix(seed) >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) | 0;
     let t = Math.imul(a ^ (a >>> 15), 1 | a);

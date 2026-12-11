@@ -1,13 +1,22 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import AsciiKoiPondCanvas from "./AsciiKoiPondCanvas";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import AsciiKoiPondCanvas, { type KoiRevealSetter } from "./AsciiKoiPondCanvas";
 import SoftwareVitrine3D, {
   type SoftwareVitrineController,
 } from "./SoftwareVitrine3D";
 import { getClientGpuTier, type GpuTier } from "./gpuTier";
-import NovapharmWaveOverlay from "./NovapharmWaveOverlay";
+import NovapharmWaveOverlay, {
+  NOVAPHARM_WAVE_SPAN_VH,
+  novapharmWaveRevealTopNorm,
+} from "./NovapharmWaveOverlay";
 import type { MonolithWorkerIn } from "./monolithWorker";
+import { attachWorker, PERF } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
+import { hooksField } from "./core/testHooksCore";
+import { isWarmMessage, type WarmResult } from "./core/warmMessage";
+import { noParallelCompileRequested } from "./core/noParallelCompile";
+import { clearPipelineWarm, reportPipelineWarm } from "./loader/items";
 
 type FaceTextSpec = {
   id: number;
@@ -66,6 +75,9 @@ type MonolithBridge = {
   lastW: number;
   lastH: number;
   lastDpr: number;
+  /** The worker's warm report (once it has come) and who wants it. */
+  warm: WarmResult | null;
+  onWarm: ((result: WarmResult) => void) | null;
 };
 
 const monolithBridges = new WeakMap<HTMLCanvasElement, MonolithBridge>();
@@ -95,6 +107,7 @@ function getOrCreateMonolithWorker(
     const worker = new Worker(new URL("./monolithWorker.ts", import.meta.url), {
       type: "module",
     });
+    attachWorker(worker, "monolith", "terrarium");
     worker.onerror = () => {
       monolithBridges.delete(canvas);
     };
@@ -110,7 +123,20 @@ function getOrCreateMonolithWorker(
       lastW: width,
       lastH: height,
       lastDpr: dpr,
+      warm: null,
+      onWarm: null,
     };
+    worker.addEventListener("message", (event: MessageEvent) => {
+      if (!isWarmMessage(event.data, "terrarium")) return;
+      bridge.warm = event.data.ok ? { ok: true } : { ok: false, reason: event.data.reason };
+      bridge.onWarm?.(bridge.warm);
+    });
+    worker.addEventListener("error", (event: ErrorEvent) => {
+      // The worker script failed to load or threw: nothing will ever warm.
+      if (bridge.warm) return;
+      bridge.warm = { ok: false, reason: `terrarium worker error: ${event.message || "unknown"}` };
+      bridge.onWarm?.(bridge.warm);
+    });
 
     const initMsg: MonolithWorkerIn = {
       type: "init",
@@ -119,6 +145,9 @@ function getOrCreateMonolithWorker(
       height,
       dpr,
       gpuTier,
+      ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
+      ...(PERF ? { perf: true } : null),
+      ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
     monolithBridges.set(canvas, bridge);
@@ -303,14 +332,44 @@ function scrollToFaceProgress(p: number): number {
   return seg + s;
 }
 
+/**
+ * Rows the wave has revealed are the only ones koi and terrarium draw. The reveal is
+ * extended ahead of the scroll so the workers (one message and one frame behind) are
+ * never late: a base lead plus a few frames of the current scroll speed, in wave progress.
+ */
+const REVEAL_LEAD = 0.03;
+const REVEAL_LEAD_FRAMES = 4;
+const REVEAL_LEAD_SAMPLES = 8;
+/** Edge antialiasing and the bilinear upscale of the canvases (backing DPR <= 1.5 over a 2x screen). */
+const REVEAL_MARGIN_PX = 6;
+/** Messages are sent only when the revealed row count changes by a step. */
+const REVEAL_STEP_PX = 4;
+
+/** A jump larger than this (wave progress) re-evaluates once more after REVEAL_RELAX_MS, so the extra lead does not stay at rest. */
+const REVEAL_RELAX_DP = 0.004;
+const REVEAL_RELAX_MS = 140;
+
+const quantizeReveal = (px: number) =>
+  Math.ceil(px / REVEAL_STEP_PX) * REVEAL_STEP_PX;
+
 const noopSubscribe = () => () => {};
 const getIsSoftwareClient = () => getClientGpuTier() === "software";
 const getIsSoftwareServer = () => false;
 
+const OK: WarmResult = { ok: true };
+
 export default function ScrollMonolithSection({
   heroSettled = true,
+  loaderUp = false,
 }: {
   heroSettled?: boolean;
+  /**
+   * The loading screen is up (and not skipped). On the hardware tiers the koi pond and the
+   * terrarium then start at mount, so their one-time GPU work (shader compile and link,
+   * texture upload, first draw) is done before the loader lets go, not during the reveal.
+   * Without it they start as before: after the Hero intro, on the first scroll, or after 2.6 s.
+   */
+  loaderUp?: boolean;
 }) {
   const runwayRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -325,8 +384,37 @@ export default function ScrollMonolithSection({
   const [pondActive, setPondActive] = useState(false);
   const [earlyScrolled, setEarlyScrolled] = useState(false);
   const swVitrineRef = useRef<SoftwareVitrineController | null>(null);
+  const koiRevealRef = useRef<KoiRevealSetter | null>(null);
+  const [startedUnderLoader, setStartedUnderLoader] = useState(false);
 
-  const canInit = isSoftware ? earlyScrolled : heroSettled || earlyScrolled;
+  // Latched: the loader going away must not tear the pipelines down again. The software tier
+  // (main-thread canvas and CSS, no GPU one-time work) keeps its start on real scroll.
+  if (loaderUp && !startedUnderLoader && getClientGpuTier() !== "software") {
+    setStartedUnderLoader(true);
+  }
+
+  // Loader readiness items "koi" and "terrarium" (loader/items.ts). A pipeline reports when its
+  // one-time GPU work is finished; these cases have nothing to warm and report at once.
+  useEffect(() => {
+    if (getClientGpuTier() === "software") {
+      // Canvas 2D pond and CSS 3D vitrine: no shader compile or texture upload to wait for, and
+      // they start on real scroll, which the loader locks. Nothing to wait for.
+      reportPipelineWarm("koi", OK);
+      reportPipelineWarm("terrarium", OK);
+    } else {
+      // `?without=koi` / `?without=terrarium`: no worker, no context, nothing to warm.
+      if (!layerEnabled("koi")) reportPipelineWarm("koi", OK);
+      if (!layerEnabled("terrarium")) reportPipelineWarm("terrarium", OK);
+    }
+    return () => {
+      clearPipelineWarm("koi");
+      clearPipelineWarm("terrarium");
+    };
+  }, []);
+
+  const handleKoiWarm = useCallback((result: WarmResult) => reportPipelineWarm("koi", result), []);
+
+  const canInit = isSoftware ? earlyScrolled : heroSettled || earlyScrolled || startedUnderLoader;
 
   useEffect(() => {
     if (canInit) return;
@@ -378,6 +466,7 @@ export default function ScrollMonolithSection({
 
     let cancelled = false;
     let bridge: MonolithBridge | null = null;
+    let removeWarmListener: (() => void) | null = null;
     let idleTextHandle: number | null = null;
     let idleTextTimer: number | null = null;
     let assetRafHandle = 0;
@@ -393,9 +482,10 @@ export default function ScrollMonolithSection({
 
     const startDeferredAssets = (targetBridge: MonolithBridge) => {
       if (cancelled) return;
+      const settled: Promise<unknown>[] = [];
 
       if (!targetBridge.texturesSent) {
-        buildTransferableTextBitmaps(() => cancelled)
+        const texts = buildTransferableTextBitmaps(() => cancelled)
           .then((bitmaps) => {
             if (cancelled) {
               for (const b of bitmaps) b.close();
@@ -407,10 +497,11 @@ export default function ScrollMonolithSection({
             }
           })
           .catch(() => {});
+        settled.push(texts);
       }
 
       if (!targetBridge.cloudsSent) {
-        buildTransferableCloudBitmaps()
+        const clouds = buildTransferableCloudBitmaps()
           .then((cloudBitmaps) => {
             if (cancelled) {
               for (const b of cloudBitmaps) b.close();
@@ -425,14 +516,33 @@ export default function ScrollMonolithSection({
             }
           })
           .catch(() => {});
+        settled.push(clouds);
       }
+
+      // Everything the worker will be sent has been sent (or given up on): it can report warm.
+      void Promise.all(settled).then(() => {
+        if (!cancelled) sendToWorker({ type: "assetsSettled" });
+      });
     };
 
     const initHardwareWorker = () => {
       if (cancelled || useSoftware || !canvas || bridge) return;
+      // `?without=terrarium` (P0-05): no worker, context or loop.
+      if (!layerEnabled("terrarium")) return;
       const b = getOrCreateMonolithWorker(canvas, gpuTier);
-      if (!b) return;
+      if (!b) {
+        // No Worker or OffscreenCanvas on this device: there is no terrarium to warm.
+        reportPipelineWarm("terrarium", OK);
+        return;
+      }
       bridge = b;
+      const deliver = (result: WarmResult) => reportPipelineWarm("terrarium", result);
+      b.onWarm = deliver;
+      removeWarmListener = () => {
+        if (b.onWarm === deliver) b.onWarm = null;
+      };
+      // A reused bridge (a remount) may be warm already.
+      if (b.warm) deliver(b.warm);
 
       if (!b.texturesSent || !b.cloudsSent) {
         if (window.scrollY >= 1) {
@@ -454,6 +564,8 @@ export default function ScrollMonolithSection({
             startDeferredAssets(b);
           }, 120);
         }
+      } else {
+        sendToWorker({ type: "assetsSettled" });
       }
     };
 
@@ -475,6 +587,16 @@ export default function ScrollMonolithSection({
 
     let lastAngleSent = Number.POSITIVE_INFINITY;
     let lastVisibleSent: boolean | null = null;
+
+    // Reveal state (hardware tiers): cached geometry is refreshed in measure() only.
+    const waveEnabled = layerEnabled("wave");
+    let stageH = Math.max(window.innerHeight, 1);
+    let terrariumTop = 0;
+    let terrariumH = 0;
+    let lastRevealP = 0;
+    let relaxTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastKoiReveal: number | "all" | null = null;
+    let lastTerrariumReveal: number | "all" | null = null;
 
     const emitVisibility = (visible: boolean) => {
       if (useSoftware) {
@@ -508,6 +630,69 @@ export default function ScrollMonolithSection({
       }
     };
 
+    /**
+     * Rows of koi and terrarium the wave clip can show right now, plus a lead (see
+     * REVEAL_LEAD). Reads only `scrollY` and cached geometry.
+     */
+    const updateReveal = (sy: number, visible: boolean) => {
+      let koiPx: number | "all" = 0;
+      let terrariumPx: number | "all" = 0;
+      if (visible) {
+        const p = Math.max(
+          0,
+          Math.min(1, sy / (stageH * NOVAPHARM_WAVE_SPAN_VH))
+        );
+        const dp = Math.abs(p - lastRevealP);
+        lastRevealP = p;
+        if (dp > REVEAL_RELAX_DP && relaxTimer === null) {
+          relaxTimer = setTimeout(() => {
+            relaxTimer = null;
+            updateScroll();
+          }, REVEAL_RELAX_MS);
+        }
+        // Without the wave layer the sheet is shown unclipped; past the sweep nothing is clipped.
+        let top = 1;
+        if (!waveEnabled || p >= 0.999) {
+          top = -1;
+        } else {
+          const lead = REVEAL_LEAD + dp * REVEAL_LEAD_FRAMES;
+          for (let k = 0; k <= REVEAL_LEAD_SAMPLES; k++) {
+            const pk = Math.min(1, p + (lead * k) / REVEAL_LEAD_SAMPLES);
+            const b = novapharmWaveRevealTopNorm(pk);
+            if (b < top) top = b;
+          }
+        }
+        if (top <= 0) {
+          koiPx = "all";
+          terrariumPx = "all";
+        } else if (top < 1) {
+          const koiRows = quantizeReveal((1 - top) * stageH + REVEAL_MARGIN_PX);
+          koiPx = koiRows >= stageH ? "all" : koiRows;
+          const terrariumRows = quantizeReveal(
+            terrariumTop + terrariumH - top * stageH + REVEAL_MARGIN_PX
+          );
+          terrariumPx =
+            terrariumRows <= 0
+              ? 0
+              : terrariumRows >= terrariumH
+                ? "all"
+                : terrariumRows;
+        }
+      }
+      if (koiPx !== lastKoiReveal) {
+        // The pond sets its handle when it mounts; remember a value only once it was delivered.
+        const setKoiReveal = koiRevealRef.current;
+        if (setKoiReveal) {
+          setKoiReveal(koiPx);
+          lastKoiReveal = koiPx;
+        }
+      }
+      if (terrariumPx !== lastTerrariumReveal && bridge) {
+        lastTerrariumReveal = terrariumPx;
+        sendToWorker({ type: "reveal", revealPx: terrariumPx });
+      }
+    };
+
     const setVisible = (visible: boolean, pondAnimActive: boolean) => {
       if (visible !== lastVisibleSent) {
         lastVisibleSent = visible;
@@ -529,6 +714,7 @@ export default function ScrollMonolithSection({
       const pondAnimActive =
         visible && (!useSoftware || sy >= heroRevealStart + stableVh * 0.85);
       setVisible(visible, pondAnimActive);
+      if (!useSoftware) updateReveal(sy, visible);
       if (!visible) return;
 
       const p = Math.max(0, Math.min(1, (sy - spinStart) / spinRange));
@@ -555,6 +741,7 @@ export default function ScrollMonolithSection({
       if (!useSoftware && bridge && canvas) {
         const w = Math.max(1, Math.round(canvas.clientWidth || 640));
         const h = Math.max(1, Math.round(canvas.clientHeight || 640));
+        terrariumH = h;
         const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
         if (w !== bridge.lastW || h !== bridge.lastH || dpr !== bridge.lastDpr) {
           bridge.lastW = w;
@@ -568,6 +755,9 @@ export default function ScrollMonolithSection({
       runwayIntersecting = runwayRect.bottom > 0 && runwayRect.top < nextVh;
       // Runway is h-[580lvh]; derive exact CSS 100lvh in px so overlap & spin stay synced with -mt-[200lvh]
       const lvh = Math.max(runway.offsetHeight / 5.8, stableVh, 1);
+      // The stage is h-lvh and the wave canvas fills it; the terrarium is centred in it.
+      stageH = lvh;
+      terrariumTop = (stageH - terrariumH) / 2;
       heroRevealStart = runwayTop + 4;
       // StudioFeaturedH2 overlaps the final 200vh of this runway so this stage stays pinned while it tilts flat
       const featuredTop = runwayTop + runway.offsetHeight - lvh * 2;
@@ -670,6 +860,11 @@ export default function ScrollMonolithSection({
 
     return () => {
       cancelled = true;
+      removeWarmListener?.();
+      if (relaxTimer !== null) {
+        clearTimeout(relaxTimer);
+        relaxTimer = null;
+      }
       if (assetRafHandle) {
         window.cancelAnimationFrame(assetRafHandle);
         assetRafHandle = 0;
@@ -713,6 +908,7 @@ export default function ScrollMonolithSection({
   return (
     <section
       ref={runwayRef}
+      data-zone="monolith"
       aria-label="Highlights 3D Monolith"
       className="pointer-events-none relative z-10 h-[580lvh] w-full bg-transparent text-white"
     >
@@ -743,14 +939,16 @@ export default function ScrollMonolithSection({
           >
             <AsciiKoiPondCanvas
               active={pondActive}
-              ready={canInit}
+              ready={canInit && layerEnabled("koi")}
+              revealRef={koiRevealRef}
+              onWarm={handleKoiWarm}
               className="pointer-events-none absolute inset-0 h-full w-full select-none"
             />
           </div>
 
           {/* Dedicated OffscreenCanvas Web Worker — Optical Crystal Botanical Terrarium (or CSS 3D Vitrine on software tier) */}
           {isSoftware ? (
-            <SoftwareVitrine3D controllerRef={swVitrineRef} />
+            layerEnabled("terrarium") && <SoftwareVitrine3D controllerRef={swVitrineRef} />
           ) : (
             <canvas
               ref={canvasRef}

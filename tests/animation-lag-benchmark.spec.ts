@@ -3,25 +3,12 @@
  * Not a CI gate: reports rAF p95 and shader fps without brittle thresholds.
  */
 import { expect, test } from "@playwright/test";
+import { openView } from "./support/views";
 
 const VIEWPORT = { width: 1440, height: 900 };
 const SCROLL_VH = 3;
 const SAMPLE_MS = 2500;
 const WARMUP_MS = 1200;
-
-async function openSynthwave(page: import("@playwright/test").Page) {
-  await page.goto("/", { waitUntil: "commit" });
-  const terminalButton = page.getByRole("button", { name: "Terminal view", exact: true });
-  const synthwaveButton = page.getByRole("button", {
-    name: "Synthwave layout",
-    exact: true,
-  });
-  await expect(terminalButton.or(synthwaveButton)).toBeVisible();
-  if (await synthwaveButton.isVisible()) {
-    await synthwaveButton.click();
-  }
-  await expect(terminalButton).toBeVisible();
-}
 
 async function measureRafP95(page: import("@playwright/test").Page) {
   return page.evaluate(
@@ -79,7 +66,7 @@ async function measureShaderFps(page: import("@playwright/test").Page) {
 test("reports deep-scroll rAF and shader metrics", async ({ page }) => {
   test.setTimeout(120_000);
   await page.setViewportSize(VIEWPORT);
-  await openSynthwave(page);
+  await openView(page, "v2");
 
   const driveButton = page.getByRole("radio", { name: "Sunset Drive", exact: true });
   await driveButton.click();

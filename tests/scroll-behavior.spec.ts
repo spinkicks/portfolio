@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openView } from "./support/views";
 
 const baseUrl = process.env.PORTFOLIO_URL ?? "http://127.0.0.1:8422";
 
@@ -6,17 +7,7 @@ const baseUrl = process.env.PORTFOLIO_URL ?? "http://127.0.0.1:8422";
 const MIN_FRAME_ADVANCE = 30;
 
 async function openSynthwave(page: Page) {
-  await page.goto(baseUrl, { waitUntil: "commit" });
-  const terminalButton = page.getByRole("button", { name: "Terminal view", exact: true });
-  const synthwaveButton = page.getByRole("button", {
-    name: "Synthwave layout",
-    exact: true,
-  });
-  await expect(terminalButton.or(synthwaveButton)).toBeVisible();
-  if (await synthwaveButton.isVisible()) {
-    await synthwaveButton.click();
-  }
-  await expect(terminalButton).toBeVisible();
+  await openView(page, "v2", baseUrl);
 }
 
 async function readShaderFrames(page: Page) {

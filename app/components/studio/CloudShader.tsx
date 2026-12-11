@@ -6,6 +6,9 @@ import {
   getClientGpuTier,
   type GpuTier,
 } from "./gpuTier";
+import { loopProbe } from "./core/perfProbe";
+import { layerEnabled, nullDraw } from "./core/testHooks";
+import { frameDt, layerNull } from "./core/testHooksCore";
 
 export type CloudShaderProps = {
   className?: string;
@@ -708,7 +711,8 @@ export const CloudShader = ({
   useEffect(() => {
     const root = rootRef.current;
     const canvas = canvasRef.current;
-    if (!root || !canvas) return;
+    // `?without=hero-clouds` (P0-05): no context or loop (the element is hidden by the hooks style).
+    if (!root || !canvas || !layerEnabled("hero-clouds")) return;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
@@ -725,6 +729,8 @@ export const CloudShader = ({
 
     let gl: WebGLRenderingContext | null = null;
     let gpuTier: GpuTier = getClientGpuTier();
+    // `?only=hero-clouds&null=1` (P0-05): flat fill on the same canvas and cadence.
+    const nullFill = layerNull("hero-clouds");
     let parallelExt: KHRParallelShaderCompile | null = null;
     let pendingSky: PendingProgram | null = null;
     let pendingCloud: PendingProgram | null = null;
@@ -746,7 +752,11 @@ export const CloudShader = ({
           canvas.width = targetW;
           canvas.height = targetH;
         }
-        drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
+        if (nullFill) {
+          nullDraw(ctx2d);
+        } else {
+          drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
+        }
         canvas.style.opacity = "1";
       };
 
@@ -795,12 +805,14 @@ export const CloudShader = ({
       pendingCloud = null;
     };
 
+    const loopProbeHandle = loopProbe({ id: "hero-clouds:loop", layer: "hero-clouds" });
     const stopLoop = () => {
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
       lastTimestamp = 0;
+      loopProbeHandle.setActive(false);
     };
 
     const syncCanvasSize = () => {
@@ -831,6 +843,12 @@ export const CloudShader = ({
       const w = canvas.width;
       const h = canvas.height;
       if (w === 0 || h === 0) return;
+
+      if (nullFill) {
+        gl.disable(gl.SCISSOR_TEST);
+        nullDraw(gl);
+        return;
+      }
 
       const p = paramsRef.current;
       const aspect = w / Math.max(h, 1);
@@ -892,6 +910,7 @@ export const CloudShader = ({
     };
 
     const loop = (timestamp: number) => {
+      const t0 = loopProbeHandle.begin();
       rafId = 0;
       if (
         !programsReady ||
@@ -902,6 +921,8 @@ export const CloudShader = ({
         !res
       ) {
         lastTimestamp = 0;
+        loopProbeHandle.setActive(false);
+        loopProbeHandle.end(t0, false);
         return;
       }
 
@@ -912,18 +933,20 @@ export const CloudShader = ({
         const elapsedMs = timestamp - lastTimestamp;
         if (elapsedMs < minInterval) {
           rafId = requestAnimationFrame(loop);
+          loopProbeHandle.end(t0, false);
           return;
         }
-        const dt = Math.min(elapsedMs * 0.001, 0.06);
+        const dt = frameDt(Math.min(elapsedMs * 0.001, 0.06));
         lastTimestamp = timestamp;
         simTime += dt * paramsRef.current.speed;
       } else {
         lastTimestamp = timestamp;
-        simTime += (minInterval / 1000) * paramsRef.current.speed;
+        simTime += frameDt(minInterval / 1000) * paramsRef.current.speed;
       }
 
       drawFrame();
       rafId = requestAnimationFrame(loop);
+      loopProbeHandle.end(t0, true);
     };
 
     const completeProgramSetup = (rafTimestamp = 0) => {
@@ -949,6 +972,7 @@ export const CloudShader = ({
       ) {
         lastTimestamp = rafTimestamp;
         rafId = requestAnimationFrame(loop);
+        loopProbeHandle.setActive(true);
       }
     };
 
@@ -1046,6 +1070,7 @@ export const CloudShader = ({
       if (!rafId) {
         lastTimestamp = 0;
         rafId = requestAnimationFrame(loop);
+        loopProbeHandle.setActive(true);
       }
     };
 

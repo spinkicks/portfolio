@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
+import { loopProbe } from "./core/perfProbe";
+import { frameDt, isFrozen } from "./core/testHooksCore";
 
 export type SoftwareVitrineController = {
   setTargetAngle: (rad: number) => void;
@@ -177,21 +179,31 @@ export default function SoftwareVitrine3D({
       prism.style.transform = `rotateX(${degX.toFixed(2)}deg) rotateZ(${degZ.toFixed(2)}deg) rotateY(${degY.toFixed(2)}deg)`;
     };
 
+    const tickProbe = loopProbe({ id: "terrarium:tick", layer: "terrarium" });
     const stopLoop = () => {
       if (state.rafId) {
         window.cancelAnimationFrame(state.rafId);
         state.rafId = 0;
       }
+      tickProbe.setActive(false);
     };
 
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       state.rafId = 0;
-      if (state.disposed || !state.inView || document.hidden) return;
+      if (state.disposed || !state.inView || document.hidden) {
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
+        return;
+      }
 
-      const dt =
+      const dt = frameDt(
         state.prevTime > 0
           ? Math.max(0.004, Math.min((now - state.prevTime) * 0.001, 0.05))
-          : 0.016;
+          : 0.016
+      );
+      // `?freeze` (P0-05): springs snap to their targets.
+      const frozen = isFrozen();
       state.prevTime = now;
 
       if (!state.dragging) {
@@ -201,10 +213,10 @@ export default function SoftwareVitrine3D({
       }
 
       const desiredY = state.targetAngleY + state.dragOffsetY;
-      const follow = 1 - Math.exp(-dt * 10.5);
+      const follow = frozen ? 1 : 1 - Math.exp(-dt * 10.5);
       state.currentAngleY += (desiredY - state.currentAngleY) * follow;
 
-      const ptrFollow = 1 - Math.exp(-dt * 7.5);
+      const ptrFollow = frozen ? 1 : 1 - Math.exp(-dt * 7.5);
       state.smoothPtrX += (state.pointerX - state.smoothPtrX) * ptrFollow;
       state.smoothPtrY += (state.pointerY - state.smoothPtrY) * ptrFollow;
 
@@ -219,13 +231,17 @@ export default function SoftwareVitrine3D({
 
       if (!settled) {
         state.rafId = window.requestAnimationFrame(tick);
+      } else {
+        tickProbe.setActive(false);
       }
+      tickProbe.end(t0, true);
     };
 
     const wakeLoop = () => {
       if (state.disposed || !state.inView || document.hidden || state.rafId) return;
       state.prevTime = performance.now();
       state.rafId = window.requestAnimationFrame(tick);
+      tickProbe.setActive(true);
     };
 
     applyTransform();
@@ -271,6 +287,7 @@ export default function SoftwareVitrine3D({
   return (
     <div
       aria-label="Interactive spinning 3D optical crystal botanical terrarium"
+      data-perf-null="terrarium"
       className="relative z-20 flex h-[min(86svh,780px)] w-[min(94vw,780px)] items-center justify-center select-none"
       style={
         {

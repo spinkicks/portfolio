@@ -1,5 +1,8 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
 import { getClientGpuTier } from "../gpuTier";
+import { loopProbe, PERF, task as perfTask } from "../core/perfProbe";
+import { layerEnabled, nullDraw } from "../core/testHooks";
+import { frameDt, layerNull, seedMix } from "../core/testHooksCore";
 
 /* ============================================================================
    DETERMINISTIC MATH, PRNG & NOISE HELPERS
@@ -19,7 +22,7 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 export function createRng(seed: number): () => number {
-  let s = seed >>> 0;
+  let s = seedMix(seed) >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) | 0;
     let t = Math.imul(s ^ (s >>> 15), 1 | s);
@@ -486,10 +489,12 @@ export function bakeDistantSwallowSprite(): HTMLCanvasElement {
 interface PaintTask {
   cancelled: boolean;
   run: () => void;
+  /** Layer ID of the job's registry task (`?perf` only); absent means `gallery-mountains`. */
+  layer?: string;
 }
 
 export interface PaintQueue {
-  enqueue: (fn: () => void, highPriority?: boolean) => () => void;
+  enqueue: (fn: () => void, highPriority?: boolean, layer?: string) => () => void;
   deferFor: (ms: number, maxCapMs?: number) => void;
   hasPending: () => boolean;
   clear: () => void;
@@ -507,6 +512,8 @@ export function createFramePaintQueue(options?: {
   let delayTimerId = 0;
   let pauseUntilMs = 0;
   let deferStartMs = 0;
+  const flushProbe = loopProbe({ id: "gallery-mountains:paint-queue", layer: "gallery-mountains" });
+  let paintJobIndex = 0;
 
   const hasLiveQueueItems = () =>
     priorityQueue.length > 0 || normalQueue.length > 0;
@@ -532,20 +539,28 @@ export function createFramePaintQueue(options?: {
   };
 
   const flush = () => {
+    const t0 = flushProbe.begin();
     rafId = 0;
-    if (!hasLiveQueueItems()) return;
+    flushProbe.setActive(false);
+    if (!hasLiveQueueItems()) {
+      flushProbe.end(t0, false);
+      return;
+    }
 
     const now = performance.now();
     if (now < pauseUntilMs) {
       scheduleDelayed(pauseUntilMs - now);
+      flushProbe.end(t0, false);
       return;
     }
     if (typeof document !== "undefined" && document.hidden) {
       scheduleDelayed(120);
+      flushProbe.end(t0, false);
       return;
     }
     if (options?.shouldDefer?.()) {
       scheduleDelayed(90);
+      flushProbe.end(t0, false);
       return;
     }
 
@@ -553,12 +568,17 @@ export function createFramePaintQueue(options?: {
     const task = popNextLiveTask();
     if (task) {
       deferStartMs = 0;
+      const jobT0 = PERF ? performance.now() : 0;
       task.run();
+      if (PERF) {
+        perfTask(`${task.layer ?? "gallery-mountains"}:paint:${paintJobIndex++}`, performance.now() - jobT0);
+      }
     }
 
     if (hasLiveQueueItems()) {
       schedule();
     }
+    flushProbe.end(t0, Boolean(task));
   };
 
   const schedule = () => {
@@ -571,11 +591,13 @@ export function createFramePaintQueue(options?: {
       return;
     }
     rafId = window.requestAnimationFrame(flush);
+    flushProbe.setActive(true);
   };
 
   return {
-    enqueue(fn: () => void, highPriority = false) {
+    enqueue(fn: () => void, highPriority = false, layer?: string) {
       const task: PaintTask = { cancelled: false, run: fn };
+      if (layer) task.layer = layer;
       if (highPriority) {
         priorityQueue.push(task);
       } else {
@@ -603,6 +625,7 @@ export function createFramePaintQueue(options?: {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      flushProbe.setActive(false);
       if (!delayTimerId) {
         scheduleDelayed(pauseUntilMs - now);
       }
@@ -629,8 +652,19 @@ export function createFramePaintQueue(options?: {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      flushProbe.setActive(false);
     },
   };
+}
+
+/**
+ * Under `?perf`, a view of `queue` whose jobs are reported as
+ * `<layer>:paint:<n>` (the job index `n` stays shared with every other job of
+ * the queue). Without `?perf` it is `queue` itself.
+ */
+export function paintQueueForLayer(queue: PaintQueue, layer: string): PaintQueue {
+  if (!PERF) return queue;
+  return { ...queue, enqueue: (fn, highPriority) => queue.enqueue(fn, highPriority, layer) };
 }
 
 export interface SkySpriteBank {
@@ -673,18 +707,27 @@ export function enqueueKozoAndSkySprites(opts: {
 }): () => void {
   const { paintQueue, getPaperTileEl, bank, isDisposed, onSpritesReady } = opts;
 
-  const cancelKozo = paintQueue.enqueue(() => {
-    if (isDisposed()) return;
-    const paperEl = getPaperTileEl();
-    if (!paperEl || paperEl.style.backgroundImage) return;
-    void getSharedKozoTileUrlAsync().then((tileUrl) => {
-      if (isDisposed()) return;
-      const el = getPaperTileEl();
-      if (tileUrl && el && !el.style.backgroundImage) {
-        el.style.backgroundImage = `url("${tileUrl}")`;
-      }
-    });
-  }, true);
+  // The paper tile is the gallery ground seen under the sky, the mountains
+  // and the fog bands, so it is baked only when one of those layers is on
+  // (P0-05; always without a switch).
+  const paperUsed =
+    layerEnabled("gallery-sky") || layerEnabled("gallery-mountains") || layerEnabled("gallery-fog");
+  const cancelKozo = paperUsed
+    ? paintQueue.enqueue(() => {
+        if (isDisposed()) return;
+        const paperEl = getPaperTileEl();
+        if (!paperEl || paperEl.style.backgroundImage) return;
+        void getSharedKozoTileUrlAsync().then((tileUrl) => {
+          if (isDisposed()) return;
+          const el = getPaperTileEl();
+          if (tileUrl && el && !el.style.backgroundImage) {
+            el.style.backgroundImage = `url("${tileUrl}")`;
+          }
+        });
+      }, true)
+    : () => {};
+  // `?without=gallery-sky` (P0-05): at most the paper tile; no sky sprite bakes.
+  if (!layerEnabled("gallery-sky")) return cancelKozo;
 
   const uniqueRibbonPairs: Array<readonly [RibbonVariant, RibbonPalette]> = [];
   const seenKeys = new Set<RibbonSpriteKey>();
@@ -928,8 +971,12 @@ export function createSkyCanvasController(opts: {
   paintQueue: PaintQueue;
 }): SkyCanvasController | null {
   const { rootEl, backdropEl, skySentinelEl, canvas, getPaperTileEl, paintQueue } = opts;
-  const ctx = canvas.getContext("2d", { alpha: true });
-  if (!ctx) return null;
+  // `?without=gallery-sky` (P0-05): no context and no sky loop; the fog pause
+  // toggling and the paper tile below still run.
+  const skyEnabled = layerEnabled("gallery-sky");
+  const nullSky = layerNull("gallery-sky");
+  const ctx = skyEnabled ? canvas.getContext("2d", { alpha: true }) : null;
+  if (skyEnabled && !ctx) return null;
 
   const bank = createSkySpriteBank();
   const isSoftware = getClientGpuTier() === "software";
@@ -942,6 +989,7 @@ export function createSkyCanvasController(opts: {
   let rafId = 0;
   let oneShotRafId = 0;
   let lastFrameMs = 0;
+  const tickProbe = loopProbe({ id: "gallery-sky:tick", layer: "gallery-sky" });
   let elapsedSec = 0;
 
   // Cached layout metrics (measured only on mount, resize, & observer wake -> 0 DOM reads in RAF/scroll)
@@ -989,10 +1037,16 @@ export function createSkyCanvasController(opts: {
   };
 
   const paintCurrentFrame = () => {
+    if (!ctx) return;
+    if (nullSky) {
+      nullDraw(ctx);
+      return;
+    }
     renderSkyFrame(ctx, bank, metrics, window.scrollY, elapsedSec, reducedMotion);
   };
 
   const clearCanvas = () => {
+    if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
@@ -1007,12 +1061,16 @@ export function createSkyCanvasController(opts: {
       oneShotRafId = 0;
     }
     lastFrameMs = 0;
+    tickProbe.setActive(false);
   };
 
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
     if (!skyInView || !backdropInView || !bank.ready || document.hidden || reducedMotion) {
       lastFrameMs = 0;
+      tickProbe.setActive(false);
+      tickProbe.end(t0, false);
       return;
     }
     // Throttle slow atmospheric sky drift to 60 Hz (cuts 120Hz drawImage rate in half)
@@ -1020,19 +1078,22 @@ export function createSkyCanvasController(opts: {
       const deltaMs = now - lastFrameMs;
       if (deltaMs < minIntervalMs) {
         rafId = window.requestAnimationFrame(tick);
+        tickProbe.end(t0, false);
         return;
       }
-      elapsedSec += Math.min(0.05, deltaMs * 0.001);
+      elapsedSec += frameDt(Math.min(0.05, deltaMs * 0.001));
     } else {
-      elapsedSec += 1 / 60;
+      elapsedSec += frameDt(1 / 60);
     }
     lastFrameMs = now;
 
     paintCurrentFrame();
     rafId = window.requestAnimationFrame(tick);
+    tickProbe.end(t0, true);
   };
 
   const startLoop = () => {
+    if (!ctx) return;
     if (!skyInView || !backdropInView || !bank.ready || document.hidden) return;
     if (reducedMotion) {
       paintCurrentFrame();
@@ -1041,11 +1102,12 @@ export function createSkyCanvasController(opts: {
     if (!rafId) {
       lastFrameMs = 0;
       rafId = window.requestAnimationFrame(tick);
+      tickProbe.setActive(true);
     }
   };
 
   const scheduleOneShotPaint = () => {
-    if (!skyInView || !backdropInView || !bank.ready || document.hidden || rafId || oneShotRafId) {
+    if (!ctx || !skyInView || !backdropInView || !bank.ready || document.hidden || rafId || oneShotRafId) {
       return;
     }
     oneShotRafId = window.requestAnimationFrame(() => {

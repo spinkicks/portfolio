@@ -2,6 +2,9 @@
 
 import { useEffect } from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
+import { loopProbe } from "./core/perfProbe";
 
 /**
  * Global wheel damper that slows vertical wheel scrolling by 25% (0.75x)
@@ -127,6 +130,8 @@ export default function SmoothScrollDamper() {
     if (!finePointerQuery.matches || getClientGpuTier() === "software") {
       return;
     }
+    // `?without=damper` (P0-05): native scrolling, no listener or loop.
+    if (!layerEnabled("damper")) return;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
@@ -244,11 +249,13 @@ export default function SmoothScrollDamper() {
       lastWrittenY = window.scrollY;
     };
 
+    const tickProbe = loopProbe({ id: "damper:tick", layer: "damper" });
     const stopAndSync = () => {
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      tickProbe.setActive(false);
       active = false;
       lastTime = 0;
       const y = window.scrollY;
@@ -269,15 +276,18 @@ export default function SmoothScrollDamper() {
     window.scrollTo = patchedScrollTo;
 
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       rafId = 0;
       if (!active || reduceMotion) {
         stopAndSync();
+        tickProbe.end(t0, false);
         return;
       }
 
       // Immediately yield if scrollbar drag, keyboard, touch, or programmatic scrollTo moved the page
       if (Math.abs(window.scrollY - lastWrittenY) > EXTERNAL_SCROLL_EPSILON) {
         stopAndSync();
+        tickProbe.end(t0, false);
         return;
       }
 
@@ -291,7 +301,8 @@ export default function SmoothScrollDamper() {
       if (targetY < 0) targetY = 0;
       else if (targetY > cachedMaxScroll) targetY = cachedMaxScroll;
 
-      const alpha = 1 - Math.exp(-dt * DAMP_RATE);
+      // `?freeze` (P0-05): snap to the target (kinematics only).
+      const alpha = isFrozen() ? 1 : 1 - Math.exp(-dt * DAMP_RATE);
       currentY += (targetY - currentY) * alpha;
 
       if (Math.abs(targetY - currentY) < SETTLE_EPSILON) {
@@ -299,11 +310,14 @@ export default function SmoothScrollDamper() {
         writeScrollY(currentY);
         active = false;
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, true);
         return;
       }
 
       writeScrollY(currentY);
       rafId = requestAnimationFrame(tick);
+      tickProbe.end(t0, true);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -357,6 +371,7 @@ export default function SmoothScrollDamper() {
         active = true;
         lastTime = 0;
         rafId = requestAnimationFrame(tick);
+        tickProbe.setActive(true);
       }
     };
 
@@ -421,6 +436,7 @@ export default function SmoothScrollDamper() {
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      tickProbe.setActive(false);
       docResizeObserver?.disconnect();
       resetScrollableCache();
       ancestorPath.length = 0;

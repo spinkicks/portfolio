@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import {
   createSoftwareKoiPond,
@@ -9,7 +9,12 @@ import {
 import type {
   AsciiKoiPondEngine,
   KoiPondWorkerIn,
+  KoiRevealPx,
 } from "./asciiKoiPondWorker";
+import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
+import { hooksField } from "./core/testHooksCore";
+import { isWarmMessage, type WarmResult } from "./core/warmMessage";
+import { noParallelCompileRequested } from "./core/noParallelCompile";
 
 const MAX_DPR = 1.5;
 const POINTER_THROTTLE_MS = 8;
@@ -21,9 +26,17 @@ type KoiPondBridge = {
   lastHeight: number;
   lastDpr: number;
   lastActive: boolean;
+  /** The worker's warm report (once it has come) and who wants it. */
+  warm: WarmResult | null;
+  onWarm: ((result: WarmResult) => void) | null;
 };
 
 const koiPondBridges = new WeakMap<HTMLCanvasElement, KoiPondBridge>();
+
+/** `?scissorProbe=1`: unrevealed rows are painted magenta (see CONVENTIONS.md). */
+function scissorProbeRequested(): boolean {
+  return new URLSearchParams(window.location.search).get("scissorProbe") === "1";
+}
 
 function measureCanvasMetrics(canvas: HTMLCanvasElement) {
   // Use clientWidth/clientHeight (immune to parent rotate(15deg) CSS transform)
@@ -42,7 +55,8 @@ function measureCanvasMetrics(canvas: HTMLCanvasElement) {
 function getOrCreateKoiPondWorker(
   canvas: HTMLCanvasElement,
   initialActive: boolean,
-  gpuTier: GpuTier
+  gpuTier: GpuTier,
+  initialReveal: KoiRevealPx
 ): KoiPondBridge | null {
   const existing = koiPondBridges.get(canvas);
   if (existing) {
@@ -66,6 +80,7 @@ function getOrCreateKoiPondWorker(
       new URL("./asciiKoiPondWorker.ts", import.meta.url),
       { type: "module" }
     );
+    attachWorker(worker, "koi", "koi");
     const { cssWidth, cssHeight, dpr } = measureCanvasMetrics(canvas);
 
     const bridge: KoiPondBridge = {
@@ -75,7 +90,20 @@ function getOrCreateKoiPondWorker(
       lastHeight: cssHeight,
       lastDpr: dpr,
       lastActive: initialActive,
+      warm: null,
+      onWarm: null,
     };
+    worker.addEventListener("message", (event: MessageEvent) => {
+      if (!isWarmMessage(event.data, "koi")) return;
+      bridge.warm = event.data.ok ? { ok: true } : { ok: false, reason: event.data.reason };
+      bridge.onWarm?.(bridge.warm);
+    });
+    worker.addEventListener("error", (event: ErrorEvent) => {
+      // The worker script failed to load or threw: nothing will ever warm.
+      if (bridge.warm) return;
+      bridge.warm = { ok: false, reason: `koi worker error: ${event.message || "unknown"}` };
+      bridge.onWarm?.(bridge.warm);
+    });
 
     const initMsg: KoiPondWorkerIn = {
       type: "init",
@@ -86,6 +114,11 @@ function getOrCreateKoiPondWorker(
       dpr,
       active: initialActive,
       gpuTier,
+      revealPx: initialReveal,
+      ...(scissorProbeRequested() ? { scissorProbe: true } : null),
+      ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
+      ...(PERF ? { perf: true } : null),
+      ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
     koiPondBridges.set(canvas, bridge);
@@ -95,18 +128,38 @@ function getOrCreateKoiPondWorker(
   }
 }
 
+export type KoiRevealSetter = (revealPx: KoiRevealPx) => void;
+
 export default function AsciiKoiPondCanvas({
   active = true,
   ready = true,
   className = "pointer-events-none absolute inset-0 h-full w-full select-none",
+  revealRef,
+  onWarm,
 }: {
   active?: boolean;
   ready?: boolean;
   className?: string;
+  /**
+   * Hardware tiers: called when the pond's one-time GPU work is finished (shaders
+   * linked, textures uploaded, a real draw forced to completion), or has failed. The
+   * pond warms while hidden, before the first visible row. Not called on the software tier.
+   */
+  onWarm?: (result: WarmResult) => void;
+  /**
+   * Hardware tiers: when given, the pond draws only the rows the owner reveals through
+   * the setter (CSS px from the canvas bottom, 0 = none, "all"), starting with none.
+   * Ignored on the software tier (it has its own cheap pond). Without it every row draws.
+   */
+  revealRef?: React.MutableRefObject<KoiRevealSetter | null>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeRef = useRef(active);
   const syncActiveRef = useRef<(() => void) | null>(null);
+  const onWarmRef = useRef(onWarm);
+  useEffect(() => {
+    onWarmRef.current = onWarm;
+  }, [onWarm]);
 
   // Immediately forward `active` prop changes to the offscreen worker (0ms pause latency)
   useEffect(() => {
@@ -185,9 +238,45 @@ export default function AsciiKoiPondCanvas({
       };
     }
 
-    const bridge = getOrCreateKoiPondWorker(canvas, initialEffectiveActive, gpuTier);
+    // The owner pushes the reveal through `revealRef`; until it does, nothing is revealed.
+    let revealPx: KoiRevealPx = revealRef ? 0 : "all";
+    const bridge = getOrCreateKoiPondWorker(
+      canvas,
+      initialEffectiveActive,
+      gpuTier,
+      revealPx
+    );
     let fallbackEngine: AsciiKoiPondEngine | null = null;
     let fallbackLastActive = initialEffectiveActive;
+
+    const deliverWarm = (result: WarmResult) => onWarmRef.current?.(result);
+    if (bridge) {
+      bridge.onWarm = deliverWarm;
+      // A reused bridge (StrictMode remount) may be warm already.
+      if (bridge.warm) deliverWarm(bridge.warm);
+    } else if (typeof Worker !== "undefined" && typeof canvas.transferControlToOffscreen === "function") {
+      // The worker could not be created at all: nothing will ever warm.
+      deliverWarm({ ok: false, reason: "koi worker could not be created" });
+    }
+
+    const setReveal: KoiRevealSetter = (next) => {
+      if (disposed || next === revealPx) return;
+      revealPx = next;
+      if (bridge) {
+        const msg: KoiPondWorkerIn = { type: "reveal", revealPx: next };
+        bridge.worker.postMessage(msg);
+      } else {
+        fallbackEngine?.setReveal(next);
+      }
+    };
+    if (revealRef) {
+      revealRef.current = setReveal;
+      // A reused bridge (StrictMode remount) may hold the previous mount's reveal.
+      if (bridge) {
+        const msg: KoiPondWorkerIn = { type: "reveal", revealPx };
+        bridge.worker.postMessage(msg);
+      }
+    }
 
     const sendPointer = (x: number, y: number) => {
       if (bridge) {
@@ -277,11 +366,17 @@ export default function AsciiKoiPondCanvas({
             dpr,
             active: effectiveActive,
             gpuTier,
+            revealPx,
+            scissorProbe: scissorProbeRequested(),
+            noParallelCompile: noParallelCompileRequested(),
+            onWarm: deliverWarm,
+            ...(PERF ? { loopProbe, task } : null),
           });
           syncPointerListener(effectiveActive);
         })
         .catch(() => {
           // Graceful no-op; deep-pond CSS backdrop remains visible
+          deliverWarm({ ok: false, reason: "koi engine failed to load" });
         });
     }
 
@@ -299,6 +394,9 @@ export default function AsciiKoiPondCanvas({
 
     return () => {
       disposed = true;
+      if (revealRef && revealRef.current === setReveal) {
+        revealRef.current = null;
+      }
       if (syncActiveRef.current === syncActive) {
         syncActiveRef.current = null;
       }
@@ -307,6 +405,7 @@ export default function AsciiKoiPondCanvas({
       syncPointerListener(false);
 
       if (bridge) {
+        if (bridge.onWarm === deliverWarm) bridge.onWarm = null;
         if (bridge.lastActive) {
           bridge.lastActive = false;
           const pauseMsg: KoiPondWorkerIn = { type: "setActive", active: false };
@@ -325,7 +424,7 @@ export default function AsciiKoiPondCanvas({
         fallbackEngine = null;
       }
     };
-  }, [ready]);
+  }, [ready, revealRef]);
 
   return <canvas ref={canvasRef} className={className} aria-hidden="true" />;
 }

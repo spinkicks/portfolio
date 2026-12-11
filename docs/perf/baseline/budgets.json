@@ -1,0 +1,285 @@
+{
+  "$rule": "Ceilings. Checked by `npm run perf:budget` (tests/guards/budget.mjs) against a production build made under the machine lock. Budgets may only be lowered or kept: a task that reduces a size lowers its budget in the same commit (`node tests/guards/budget.mjs --write` lowers every budget that has more than 5% headroom and never raises one). A budget may be raised only by a task whose brief names the increase, or by an orchestrator ruling recorded in docs/perf/DECISIONS.md (as O10 did for the registry), with the before and after sizes measured by this script in that task's proof file; regenerate with `--write --raise <id>`. A new item (a new asset or marker) is added by `--write` and listed in the proof. Markers and onDemand are hand-chosen: a string, or { marker: string or list of strings that must all occur, chunks: the exact number of chunks that must match (default 1) }. Turbopack emits one entry chunk per `new Worker(new URL(...))` site plus main-thread copies of worker modules used by fallback engines, so some workers match more than one chunk. onDemand items must never occur in initial JS.",
+  "$method": "gzip -9 (node:zlib level 9) per JavaScript file. initial = sum over the <script src=/_next/static/...> chunks of .next/server/app/index.html. Marker items = the sum over the chunks containing every marker string (their count must equal `chunks`). worker-entry-total = every chunk containing both 'onmessage' and 'WorkerGlobalScope' (method of docs/perf/proofs/P0-03.md). studio-total = initial + marker chunks + worker entry chunks, each chunk once (on-demand chunks excluded). all-static-js = every .js under .next/static. Assets = public/ files named by a string literal in non-archive app/components/studio code, raw bytes, plus pixel size from the PNG/JPEG/WebP header, which must not change. Budget = measured + 5%, rounded up to 1024 B.",
+  "initialSource": "server/app/index.html",
+  "markers": {
+    "three": "THREE.Node.captureStackTrace",
+    "worker:arena": {
+      "marker": "createAwardsArenaEngine",
+      "chunks": 2
+    },
+    "worker:face": "hero-particles:warm",
+    "worker:face-sw": {
+      "marker": [
+        "face-sw",
+        "transformFeedbackVaryings"
+      ]
+    },
+    "worker:koi": "AsciiKoiPond ",
+    "worker:mineral": {
+      "marker": [
+        "synthesizeLimestoneGrain",
+        "type:\"stone\""
+      ],
+      "chunks": 3
+    },
+    "worker:monolith": "terrarium:scene-build",
+    "worker:wind": {
+      "marker": "WIND_IDLE_SLEEP_MS",
+      "chunks": 2
+    }
+  },
+  "onDemand": {
+    "on-demand:perf-api": "long-animation-frame",
+    "on-demand:perf-contexts": {
+      "marker": "ContextTracker",
+      "chunks": 2
+    },
+    "on-demand:perf-worker-api": "perf:queue-dropped",
+    "on-demand:test-hooks-api": "?null=1: damper has no pixels (nullUnsupported)"
+  },
+  "js": {
+    "all-static-js": {
+      "measured": 770220,
+      "budget": 808960
+    },
+    "initial": {
+      "measured": 273489,
+      "budget": 287744
+    },
+    "on-demand:perf-api": {
+      "measured": 3604,
+      "budget": 4096
+    },
+    "on-demand:perf-contexts": {
+      "measured": 6067,
+      "budget": 7168
+    },
+    "on-demand:perf-worker-api": {
+      "measured": 2463,
+      "budget": 3072
+    },
+    "on-demand:test-hooks-api": {
+      "measured": 1111,
+      "budget": 2048
+    },
+    "studio-total": {
+      "measured": 554830,
+      "budget": 582656
+    },
+    "three": {
+      "measured": 145895,
+      "budget": 153600
+    },
+    "worker-entry-total": {
+      "measured": 125280,
+      "budget": 132096
+    },
+    "worker:arena": {
+      "measured": 22116,
+      "budget": 23552
+    },
+    "worker:face": {
+      "measured": 13422,
+      "budget": 14336
+    },
+    "worker:face-sw": {
+      "measured": 15728,
+      "budget": 17408
+    },
+    "worker:koi": {
+      "measured": 18017,
+      "budget": 19456
+    },
+    "worker:mineral": {
+      "measured": 12995,
+      "budget": 14336
+    },
+    "worker:monolith": {
+      "measured": 36961,
+      "budget": 38912
+    },
+    "worker:wind": {
+      "measured": 16207,
+      "budget": 17408
+    }
+  },
+  "assets": {
+    "public/editorial/mepose1-film.jpg": {
+      "measured": 391513,
+      "bytes": 411648,
+      "width": 1200,
+      "height": 1800
+    },
+    "public/editorial/mepose2-film.jpg": {
+      "measured": 448860,
+      "bytes": 472064,
+      "width": 1200,
+      "height": 1800
+    },
+    "public/editorial/mepose3-film.jpg": {
+      "measured": 457753,
+      "bytes": 481280,
+      "width": 1200,
+      "height": 1800
+    },
+    "public/hero/d02/far-mountains.webp": {
+      "measured": 36322,
+      "bytes": 38912,
+      "width": 1920,
+      "height": 1080
+    },
+    "public/hero/d02/fg-emerald-ridge.webp": {
+      "measured": 116038,
+      "bytes": 121856,
+      "width": 1920,
+      "height": 1080
+    },
+    "public/hero/d02/mid-emerald-hills.webp": {
+      "measured": 205136,
+      "bytes": 216064,
+      "width": 1920,
+      "height": 1080
+    },
+    "public/hero/d02/sky-dawn.webp": {
+      "measured": 52898,
+      "bytes": 56320,
+      "width": 1920,
+      "height": 1080
+    },
+    "public/icons/devpost.svg": {
+      "measured": 365,
+      "bytes": 1024
+    },
+    "public/icons/github.svg": {
+      "measured": 837,
+      "bytes": 1024
+    },
+    "public/icons/linkedin.svg": {
+      "measured": 668,
+      "bytes": 1024
+    },
+    "public/icons/x.svg": {
+      "measured": 314,
+      "bytes": 1024
+    },
+    "public/koi-pond/koi-asagi.webp": {
+      "measured": 39448,
+      "bytes": 41984,
+      "width": 512,
+      "height": 680
+    },
+    "public/koi-pond/koi-kohaku.webp": {
+      "measured": 38870,
+      "bytes": 40960,
+      "width": 512,
+      "height": 680
+    },
+    "public/koi-pond/koi-tangerine.webp": {
+      "measured": 43798,
+      "bytes": 46080,
+      "width": 512,
+      "height": 680
+    },
+    "public/koi-pond/lily-lotus-cluster.webp": {
+      "measured": 126368,
+      "bytes": 133120,
+      "width": 768,
+      "height": 768
+    },
+    "public/koi-pond/lily-pair.webp": {
+      "measured": 47232,
+      "bytes": 50176,
+      "width": 512,
+      "height": 512
+    },
+    "public/koi-pond/pond-basin.webp": {
+      "measured": 186726,
+      "bytes": 196608,
+      "width": 1280,
+      "height": 720
+    },
+    "public/koi-pond/willow-curtain.webp": {
+      "measured": 171920,
+      "bytes": 181248,
+      "width": 1280,
+      "height": 720
+    },
+    "public/monolith/cloud-puff-a.webp": {
+      "measured": 38066,
+      "bytes": 40960,
+      "width": 512,
+      "height": 256
+    },
+    "public/monolith/cloud-puff-b.webp": {
+      "measured": 27026,
+      "bytes": 28672,
+      "width": 512,
+      "height": 256
+    },
+    "public/monolith/cloud-wisp-c.webp": {
+      "measured": 34898,
+      "bytes": 36864,
+      "width": 512,
+      "height": 256
+    },
+    "public/projects/alta.png": {
+      "measured": 832074,
+      "bytes": 874496,
+      "width": 2878,
+      "height": 1554
+    },
+    "public/projects/astronom.png": {
+      "measured": 825430,
+      "bytes": 867328,
+      "width": 1800,
+      "height": 973
+    },
+    "public/projects/audioSLM.png": {
+      "measured": 485891,
+      "bytes": 510976,
+      "width": 2842,
+      "height": 1552
+    },
+    "public/projects/blazingaudio.png": {
+      "measured": 265022,
+      "bytes": 278528,
+      "width": 2832,
+      "height": 1556
+    },
+    "public/projects/keyac.png": {
+      "measured": 66083,
+      "bytes": 69632,
+      "width": 996,
+      "height": 1338
+    },
+    "public/projects/subwoofercentral.png": {
+      "measured": 1127447,
+      "bytes": 1184768,
+      "width": 2854,
+      "height": 1622
+    },
+    "public/projects/utmap.png": {
+      "measured": 3599198,
+      "bytes": 3779584,
+      "width": 2880,
+      "height": 1620
+    },
+    "public/projects/utmax.png": {
+      "measured": 108550,
+      "bytes": 114688,
+      "width": 1024,
+      "height": 552
+    },
+    "public/projects/virgil.png": {
+      "measured": 2445189,
+      "bytes": 2568192,
+      "width": 2880,
+      "height": 1554
+    },
+    "public/scenes/face-particles.bin": {
+      "measured": 720016,
+      "bytes": 756736
+    }
+  }
+}

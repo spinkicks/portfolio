@@ -12,21 +12,19 @@ import MonumentRidgelineFooter, {
 } from "./MonumentRidgelineFooter";
 import ScrollMonolithSection from "./ScrollMonolithSection";
 import SmoothScrollDamper from "./SmoothScrollDamper";
-import StudioEntryCurtain from "./StudioEntryCurtain";
+import StudioLoader from "./loader/StudioLoader";
+import { reportHeroParticlesReady } from "./loader/items";
+import { currentLoaderParams } from "./loader/params";
 import StudioSections from "./StudioSections";
 import { identity } from "./studioData";
 import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
+import { installPerf, markReady, PERF } from "./core/perfProbe";
+
+if (PERF) installPerf();
 
 const GITHUB_HREF =
   identity.links.find((l) => l.label === "GitHub")?.href ??
   "https://github.com/spinkicks";
-
-const HERO_D02_URLS = [
-  "/hero/d02/sky-dawn.webp",
-  "/hero/d02/far-mountains.webp",
-  "/hero/d02/mid-emerald-hills.webp",
-  "/hero/d02/fg-emerald-ridge.webp",
-] as const;
 
 export default function StudioSite({
   onToSynthwave,
@@ -37,45 +35,27 @@ export default function StudioSite({
   onToTerminal: () => void;
   onToV0: () => void;
 }) {
-  const [heroParticlesReady, setHeroParticlesReady] = useState(false);
-  const [heroVisualsReady, setHeroVisualsReady] = useState(false);
+  // Loader: "active" until its expansion ends, then "released" while the withheld Hero parts
+  // fade in, then "settled" (no loader state left on the page).
+  const [loaderState, setLoaderState] = useState<"active" | "released" | "settled">("active");
   const [settled, setSettled] = useState(false);
   const [heroPaused, setHeroPaused] = useState(false);
-  const handleHeroReady = useCallback(() => setHeroParticlesReady(true), []);
-  const handleSettled = useCallback(() => setSettled(true), []);
-  const heroSentinelRef = useRef<HTMLDivElement>(null);
-
-  // Decode fonts & Hero alpine imagery cleanly before lifting entry curtain
-  useEffect(() => {
-    let cancelled = false;
-    const decodeImg = (src: string) =>
-      new Promise<void>((resolve) => {
-        const img = new window.Image();
-        img.src = src;
-        if (typeof img.decode === "function") {
-          img.decode().then(resolve, resolve);
-        } else if (img.complete) {
-          resolve();
-        } else {
-          img.onload = () => resolve();
-          img.onerror = () => resolve();
-        }
-      });
-
-    const fontsP = document.fonts?.ready ?? Promise.resolve();
-    Promise.all([fontsP, ...HERO_D02_URLS.map(decodeImg)]).then(
-      () => {
-        if (!cancelled) setHeroVisualsReady(true);
-      },
-      () => {
-        if (!cancelled) setHeroVisualsReady(true);
-      }
-    );
-
-    return () => {
-      cancelled = true;
-    };
+  const handleHeroReady = useCallback(() => reportHeroParticlesReady(), []);
+  const handleLoaderRelease = useCallback(() => setLoaderState("released"), []);
+  const handleSettled = useCallback(() => {
+    setSettled(true);
+    if (PERF) markReady();
   }, []);
+  const heroSentinelRef = useRef<HTMLDivElement>(null);
+  // The koi pond and the terrarium start under the loader (not when it is skipped).
+  const loaderUp = loaderState === "active" && !currentLoaderParams().skip;
+
+  // Fonts and the Hero plates are readiness items of the loader (loader/items.ts).
+  useEffect(() => {
+    if (loaderState !== "released") return;
+    const timer = window.setTimeout(() => setLoaderState("settled"), 700);
+    return () => window.clearTimeout(timer);
+  }, [loaderState]);
 
   // Pause Hero parallax & valley fog GPU loops at 0% the instant the liquid wave covers the Hero or tab hides
   useEffect(() => {
@@ -109,22 +89,34 @@ export default function StudioSite({
   return (
     <div
       data-no-nested-scroll="true"
+      data-loader-state={
+        loaderState === "active" ? "hold" : loaderState === "released" ? "release" : undefined
+      }
       className="relative min-h-screen w-full overflow-x-clip bg-[#F7F4EC] text-[#0A0B0F]"
     >
-      <StudioEntryCurtain ready={heroParticlesReady && heroVisualsReady} />
+      {loaderState === "active" ? <StudioLoader onRelease={handleLoaderRelease} /> : null}
+      <p role="status" data-loader-keep="" className="sr-only">
+        {loaderState === "active" ? "Loading" : "Loaded"}
+      </p>
       <SmoothScrollDamper />
       <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
-      <div className="relative z-0 h-[200lvh] w-full bg-[#041315]">
+      <div data-zone="hero" className="relative z-0 h-[200lvh] w-full bg-[#041315]">
         {/* 98lvh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}
         <div
           ref={heroSentinelRef}
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-[98lvh]"
         />
-        <section className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]">
+        <section
+          data-hero-stage=""
+          className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]"
+        >
           {/* Top-left copy-email + GitHub utility & top-right unified "v" switcher — anchored inside Hero so they vanish cleanly under the rising liquid wave */}
-          <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2.5 sm:left-6 sm:top-6">
+          <div
+            data-loader-withhold=""
+            className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2.5 sm:left-6 sm:top-6"
+          >
             <HeroCopyEmail />
             <a
               href={GITHUB_HREF}
@@ -150,7 +142,10 @@ export default function StudioSite({
               />
             </a>
           </div>
-          <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-40 sm:right-6 sm:top-6">
+          <div
+            data-loader-withhold=""
+            className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-40 sm:right-6 sm:top-6"
+          >
             <VersionSwitcher
               current="v3"
               onSelect={(v: PortfolioVersion) => {
@@ -162,7 +157,7 @@ export default function StudioSite({
           </div>
 
           <HeroBgD02AlpineHills paused={heroPaused} settled={settled} />
-          <DavidBackdrop revealed={settled} />
+          <DavidBackdrop revealed={settled && loaderState !== "active"} />
           <FaceParticleStage
             onReady={handleHeroReady}
             onSettled={handleSettled}
@@ -173,7 +168,7 @@ export default function StudioSite({
 
       {/* Novapharm liquid wave Koi Pond -> +15deg slanted crisp white paper Projects -> Recognition -> Conwest Editorial */}
       <div className="pointer-events-none relative z-10 -mt-[200lvh] w-full">
-        <ScrollMonolithSection heroSettled={settled} />
+        <ScrollMonolithSection heroSettled={settled} loaderUp={loaderUp} />
         <div className="pointer-events-none relative z-20 -mt-[200lvh]">
           <StudioSections />
           <div className="pointer-events-auto relative z-10 bg-white">

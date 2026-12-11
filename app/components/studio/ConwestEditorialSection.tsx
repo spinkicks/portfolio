@@ -2,6 +2,8 @@
 
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
+import { loopProbe } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
 
 const HEADLINE_WORDS = [
   "Real",
@@ -84,6 +86,8 @@ export default function ConwestEditorialSection({
     const sectionEl = sectionRef.current;
     const rowEl = rowRef.current;
     if (!sectionEl || !rowEl) return;
+    // `?without=editorial` (P0-05): no scroll render; the DOM keeps its height.
+    if (!layerEnabled("editorial")) return;
 
     const metrics = {
       sectionTop: 0,
@@ -262,6 +266,7 @@ export default function ConwestEditorialSection({
         : `translate3d(-50%, calc(-50% + ${rowY.toFixed(2)}px), 0)`;
     };
 
+    const renderProbe = loopProbe({ id: "editorial:scroll", layer: "editorial" });
     const scheduleRender = (force = false) => {
       if (force) {
         forceNextFrame = true;
@@ -269,10 +274,16 @@ export default function ConwestEditorialSection({
       }
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
+        const t0 = renderProbe.begin();
+        const prevG = lastG;
         const shouldForce = forceNextFrame;
         forceNextFrame = false;
         renderFrame(shouldForce);
+        renderProbe.setActive(false);
+        // drew: forced, or the progress value changed (renderFrame writes only then).
+        renderProbe.end(t0, shouldForce || !Object.is(prevG, lastG));
       });
+      renderProbe.setActive(true);
     };
 
     const onScroll = () => {
@@ -356,6 +367,7 @@ export default function ConwestEditorialSection({
   return (
     <section
       ref={sectionRef}
+      data-zone="editorial"
       aria-label="Editorial photography and engineering ethos"
       className="pointer-events-auto relative min-h-[calc(380lvh+var(--conwest-tail,0px))] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[calc(460lvh+var(--conwest-tail,0px))]"
       style={
@@ -364,7 +376,10 @@ export default function ConwestEditorialSection({
           : undefined
       }
     >
-      <div className="sticky top-0 grid h-lvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]">
+      <div
+        data-perf-null="editorial"
+        className="sticky top-0 grid h-lvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]"
+      >
         {/* Background Editorial Headline (z-1) */}
         <h2
           ref={headlineRef}

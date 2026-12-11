@@ -12,6 +12,7 @@
  */
 
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+import { layerNull, NULL_RGB, seedMix } from "./core/testHooksCore";
 import { generateIntroTextTargets } from "./introTextTargets";
 
 export type PointCloudData = {
@@ -42,7 +43,7 @@ export function parsePointCloud(buffer: ArrayBuffer): PointCloudData {
   const inv255 = 1.0 / 255.0;
   const inv15 = 1.0 / 15.0;
 
-  let rng = 0x9e3779b9;
+  let rng = seedMix(0x9e3779b9);
   for (let i = 0; i < count; i++) {
     const off = 16 + i * 8;
     const qx = view.getUint16(off, true);
@@ -651,6 +652,10 @@ export class FaceParticleEngine {
   private releaseKick = 0;
   private idleSeconds = 0;
   private disposed = false;
+  /** `?only=hero-particles&null=1` (P0-05): clear to `NULL_FILL` instead of drawing. */
+  private readonly nullFill = layerNull("hero-particles");
+  /** `?freeze` (P0-05): set by `freezeSettle`; frames render without simulating. */
+  private frozenSim = false;
 
   constructor(
     canvas: HTMLCanvasElement | OffscreenCanvas,
@@ -766,7 +771,7 @@ export class FaceParticleEngine {
 
     if (wispCount > 0) {
       const poolLen = edgeIndices.length || this.bustCount;
-      let rng = 0x517cc1b7;
+      let rng = seedMix(0x517cc1b7);
       for (let w = 0; w < wispCount; w++) {
         rng ^= rng << 13;
         rng ^= rng >>> 17;
@@ -932,6 +937,26 @@ export class FaceParticleEngine {
     this.hasMeasuredDt = true;
   }
 
+  /**
+   * `?freeze` (P0-05): runs the morph deterministically to `settleSec` at a
+   * fixed 120 Hz step with no pointer, then stops simulating: every later
+   * `step` or `renderStaticFrame` redraws that same state.
+   */
+  freezeSettle(settleSec: number) {
+    if (this.disposed || this.reduceMotion) return;
+    const dt = 1 / 120;
+    this.smoothDt = dt;
+    this.hasMeasuredDt = true;
+    this.trailBounds = [99, 99, -99, -99];
+    const steps = Math.ceil(settleSec / dt);
+    for (let i = 1; i <= steps; i++) {
+      this.time += dt;
+      this.morphTime = i * dt;
+      this.runGpuFrame(dt, this.time, this.morphTime, 0, 0, 0, 0);
+    }
+    this.frozenSim = true;
+  }
+
   renderStaticFrame() {
     if (this.disposed) return;
     this.runGpuFrame(this.smoothDt, this.time, this.morphTime, 0, 0, 0, 0);
@@ -1021,7 +1046,13 @@ export class FaceParticleEngine {
   ) {
     const gl = this.gl;
 
-    if (!this.reduceMotion) {
+    if (this.nullFill) {
+      gl.clearColor(NULL_RGB, NULL_RGB, NULL_RGB, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      return;
+    }
+
+    if (!this.reduceMotion && !this.frozenSim) {
       const writeIdx = 1 - this.readIdx;
       gl.useProgram(this.updateProg);
       gl.uniform1f(this.uUpdate.dt, dt);
@@ -1082,6 +1113,10 @@ export class FaceParticleEngine {
 
   step(rawDtSeconds: number, wallMorphSeconds?: number) {
     if (this.disposed) return;
+    if (this.frozenSim) {
+      this.runGpuFrame(0, this.time, this.morphTime, 0, 0, 0, 0);
+      return;
+    }
 
     // Seed smoothDt from the true display refresh interval (60/120/144/240Hz)
     // rather than assuming 1/60s, eliminating startup speed drift.

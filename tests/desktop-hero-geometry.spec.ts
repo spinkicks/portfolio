@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openView } from "./support/views";
 
 const baseUrl = process.env.PORTFOLIO_URL ?? "http://127.0.0.1:8422";
 
@@ -22,7 +23,7 @@ for (const { width, height, name } of desktopViewports) {
     page,
   }) => {
     await page.setViewportSize({ width, height });
-    await page.goto(baseUrl, { waitUntil: "commit" });
+    await openView(page, "v2", baseUrl);
     await page.evaluate(() => document.fonts.ready);
 
     await expect(page.getByRole("link", { name: "View work", exact: true })).toHaveCount(0);
@@ -45,7 +46,7 @@ for (const { width, height, name } of desktopViewports) {
 
 test("artwork theme does not render directional left fade scrim", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 800 });
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
+  await openView(page, "v2", baseUrl);
   const artworkRadio = page.getByRole("radio", { name: "Artwork" });
   await artworkRadio.click();
   await expect(artworkRadio).toHaveAttribute("aria-checked", "true");

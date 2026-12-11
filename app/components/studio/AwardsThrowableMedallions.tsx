@@ -23,6 +23,9 @@ import type {
   AwardsMineralWorkerOut,
   MineralWorkerSpec,
 } from "./awardsMineralWorker";
+import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
+import { hooksField } from "./core/testHooksCore";
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
@@ -146,6 +149,7 @@ function getOrCreateArenaWorker(
       new URL("./awardsArenaWorker.ts", import.meta.url),
       { type: "module" }
     );
+    attachWorker(worker, "arena", "awards-arena");
 
     // Spawn dedicated zero-dependency mineral PBR synthesis worker in parallel so
     // awardsArenaWorker stays 100% free for instant raycasting, physics, and 120Hz WebGL.
@@ -155,6 +159,7 @@ function getOrCreateArenaWorker(
         new URL("./awardsMineralWorker.ts", import.meta.url),
         { type: "module" }
       );
+      attachWorker(mineralWorker, "mineral", "awards-arena");
     } catch {
       mineralWorker = null;
     }
@@ -171,7 +176,9 @@ function getOrCreateArenaWorker(
       lastDpr: dpr,
     };
 
+    // `hooks` (P0-05) is sent only when a test parameter is set.
     const initMsg: AwardsArenaWorkerIn = {
+      ...hooksField(),
       type: "init",
       canvas: offscreen,
       width,
@@ -182,6 +189,7 @@ function getOrCreateArenaWorker(
       palettes: STONE_PALETTES,
       useExternalMineralWorker: mineralWorker !== null,
       gpuTier,
+      ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -254,6 +262,8 @@ function getOrCreateArenaWorker(
         stoneHeight: 384,
         rearSize: 512,
         grainSize: 512,
+        ...(PERF ? { perf: true } : null),
+        ...hooksField(),
       };
       mineralWorker.postMessage(synthMsg);
     }
@@ -648,7 +658,18 @@ export default function AwardsThrowableMedallions() {
               )
             : await (
                 await import("./awardsArenaWorker")
-              ).createAwardsArenaEngine(opts);
+              ).createAwardsArenaEngine(
+                PERF
+                  ? {
+                      ...opts,
+                      loopProbe,
+                      task,
+                      perf: true,
+                      attachMineralWorker: (w: Worker) =>
+                        attachWorker(w, "mineral", "awards-arena"),
+                    }
+                  : opts
+              );
 
         if (!engine || disposed) {
           engine?.dispose();
@@ -673,6 +694,8 @@ export default function AwardsThrowableMedallions() {
 
     const initArena = () => {
       if (disposed || initialized) return;
+      // `?without=awards-arena` (P0-05): no context, worker or loop.
+      if (!layerEnabled("awards-arena")) return;
       initialized = true;
 
       if (!isInViewport) {

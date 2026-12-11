@@ -1,3 +1,7 @@
+import { loopProbe } from "./core/perfProbe";
+import { nullDraw } from "./core/testHooks";
+import { frameDt, layerNull } from "./core/testHooksCore";
+
 export type SoftwareKoiPondHandle = {
   resize: (cssWidth: number, cssHeight: number, dpr: number) => void;
   setActive: (active: boolean) => void;
@@ -164,8 +168,14 @@ export function createSoftwareKoiPond(
     basinDirty = false;
   };
 
+  const nullFill = layerNull("koi");
   const renderFrame = (t: number) => {
     if (disposed || !ctx) return;
+    if (nullFill) {
+      // `?only=koi&null=1` (P0-05): flat fill at the same cadence.
+      nullDraw(ctx);
+      return;
+    }
     if (basinDirty || basinCache.width !== w || basinCache.height !== h) {
       rebuildBasinCache();
     }
@@ -277,6 +287,7 @@ export function createSoftwareKoiPond(
     }
   };
 
+  const tickProbe = loopProbe({ id: "koi:frame", layer: "koi" });
   const stopLoop = () => {
     if (rafId) {
       window.cancelAnimationFrame(rafId);
@@ -284,20 +295,25 @@ export function createSoftwareKoiPond(
     }
     lastTickMs = 0;
     lastDrawMs = 0;
+    tickProbe.setActive(false);
   };
 
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
     if (disposed || !active || document.hidden) {
       lastTickMs = 0;
       lastDrawMs = 0;
+      tickProbe.setActive(false);
+      tickProbe.end(t0, false);
       return;
     }
     if (lastDrawMs > 0 && now - lastDrawMs < FRAME_INTERVAL_MS) {
       rafId = window.requestAnimationFrame(tick);
+      tickProbe.end(t0, false);
       return;
     }
-    const dt = lastTickMs > 0 ? Math.min(0.06, (now - lastTickMs) * 0.001) : 0.04;
+    const dt = frameDt(lastTickMs > 0 ? Math.min(0.06, (now - lastTickMs) * 0.001) : 0.04);
     lastTickMs = now;
     lastDrawMs = now;
     simTime += dt;
@@ -306,6 +322,7 @@ export function createSoftwareKoiPond(
 
     renderFrame(simTime);
     rafId = window.requestAnimationFrame(tick);
+    tickProbe.end(t0, true);
   };
 
   const startLoop = () => {
@@ -313,6 +330,7 @@ export function createSoftwareKoiPond(
     lastTickMs = 0;
     lastDrawMs = 0;
     rafId = window.requestAnimationFrame(tick);
+    tickProbe.setActive(true);
   };
 
   const resize = (cssWidth: number, cssHeight: number) => {

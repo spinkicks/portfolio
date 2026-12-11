@@ -6,6 +6,8 @@
  * MSAA, and cadence seamlessly without degrading hardware GPU visuals.
  */
 
+import { HOOKS } from "./core/testHooksCore";
+
 export type GpuTier = "high" | "low" | "software";
 
 const SOFTWARE_RENDERER_RE =
@@ -20,6 +22,8 @@ export function detectGpuTierFromContext(
   gl: WebGLRenderingContext | WebGL2RenderingContext | null
 ): GpuTier {
   if (!gl) return "software";
+  // `?tier=` (P0-05): every re-detect site keeps the forced tier.
+  if (HOOKS.tier) return HOOKS.tier;
   try {
     let renderer = "";
     const dbg = gl.getExtension("WEBGL_debug_renderer_info");
@@ -46,6 +50,11 @@ export function getClientGpuTier(): GpuTier {
     return "high";
   }
   if (cachedClientTier !== null) {
+    return cachedClientTier;
+  }
+  // `?tier=` (P0-05): forced, and no probe context is created.
+  if (HOOKS.tier) {
+    cachedClientTier = HOOKS.tier;
     return cachedClientTier;
   }
 

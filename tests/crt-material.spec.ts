@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openView } from "./support/views";
 
 const baseUrl = process.env.PORTFOLIO_URL ?? "http://127.0.0.1:8422";
 
@@ -36,17 +37,7 @@ const CRT = {
 } as const;
 
 async function openSynthwave(page: Page) {
-  await page.goto(baseUrl, { waitUntil: "commit" });
-  const terminalButton = page.getByRole("button", { name: "Terminal view", exact: true });
-  const synthwaveButton = page.getByRole("button", {
-    name: "Synthwave layout",
-    exact: true,
-  });
-  await expect(terminalButton.or(synthwaveButton)).toBeVisible();
-  if (await synthwaveButton.isVisible()) {
-    await synthwaveButton.click();
-  }
-  await expect(terminalButton).toBeVisible();
+  await openView(page, "v2", baseUrl);
 }
 
 async function selectSunsetDrive(page: Page) {
@@ -451,15 +442,6 @@ test.describe("CRT reduced motion", () => {
 });
 
 test("CRT comparison control is absent in terminal layout", async ({ page }) => {
-  await page.goto(baseUrl, { waitUntil: "commit" });
-  const synthwaveButton = page.getByRole("button", { name: "Synthwave layout", exact: true });
-  const terminalButton = page.getByRole("button", { name: "Terminal view", exact: true });
-
-  await expect(terminalButton.or(synthwaveButton)).toBeVisible();
-  if (await terminalButton.isVisible()) {
-    await terminalButton.click();
-  }
-
-  await expect(synthwaveButton).toBeVisible();
+  await openView(page, "v1", baseUrl);
   await expect(page.getByRole("radiogroup", { name: "CRT comparison" })).toHaveCount(0);
 });

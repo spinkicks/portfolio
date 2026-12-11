@@ -1,5 +1,6 @@
 import type { ProtoAward } from "../studioData";
 import type { MineralPalette } from "./arenaTypes";
+import { seedMix } from "../core/testHooksCore";
 
 export type ResolvedFonts = {
   harvey: string;
@@ -703,7 +704,7 @@ export function drawStoneFrontFace(
   ctx.fillRect(0, 0, size, size);
 
   // Subtle organic stone / kozo-linen micro-fibers & natural mineral flecks
-  let seed = palette.seed * 13 + 79;
+  let seed = seedMix(palette.seed * 13 + 79);
   const rand = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;

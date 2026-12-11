@@ -1,0 +1,622 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { expect, test, type Browser, type Page } from "@playwright/test";
+
+/**
+ * Loader (stage 1): counter, reveal, short form, switches, reduced motion,
+ * the acceleration notice and "after the reveal the page is the page without
+ * the loader". Production server on 127.0.0.1:8433. Switches are documented in
+ * `docs/perf/tasks/CONVENTIONS.md` and `docs/perf/loader/READINESS.md`.
+ */
+
+type LoaderState = {
+  phase: string;
+  display: number;
+  progress: number;
+  form: string;
+};
+
+const LOADER = "[data-loader]";
+
+/**
+ * Records every distinct value of the counter, with the time of the frame that showed it: the
+ * frame clock the counter itself steps by (a late callback would otherwise shorten the next gap).
+ */
+const COUNTER_LOG_SCRIPT = () => {
+  const w = window as unknown as { __counterLog: { v: string; t: number }[] };
+  w.__counterLog = [];
+  const mo = new MutationObserver(() => {
+    const el = document.querySelector("[data-counter]");
+    if (!el) return;
+    const v = el.textContent ?? "";
+    const last = w.__counterLog[w.__counterLog.length - 1];
+    if (!last || last.v !== v) w.__counterLog.push({ v, t: Number(document.timeline.currentTime ?? performance.now()) });
+  });
+  mo.observe(document, { childList: true, characterData: true, subtree: true });
+};
+
+async function open(page: Page, query = "") {
+  await page.goto(`/${query}`, { waitUntil: "commit" });
+}
+
+async function loaderState(page: Page): Promise<LoaderState> {
+  return page.evaluate(() => {
+    const l = (window as any).__loader;
+    return { phase: l.phase, display: l.display(), progress: l.progress(), form: l.form };
+  });
+}
+
+async function waitFor(page: Page, fn: () => boolean, what: string, ms = 30_000) {
+  await page.waitForFunction(fn, null, { timeout: ms, polling: 50 }).catch(() => {
+    throw new Error(`timed out waiting for ${what}`);
+  });
+}
+
+async function waitPhase(page: Page, phase: string, ms = 30_000) {
+  await page.waitForFunction(
+    (p) => (window as any).__loader?.phase === p,
+    phase,
+    { timeout: ms, polling: 50 }
+  );
+}
+
+async function counterValues(page: Page): Promise<number[]> {
+  const log = await page.evaluate(
+    () => (window as any).__counterLog as { v: string; t: number }[]
+  );
+  return log.map((e) => Number(e.v));
+}
+
+async function counterLog(page: Page): Promise<{ v: number; t: number }[]> {
+  const log = await page.evaluate(
+    () => (window as any).__counterLog as { v: string; t: number }[]
+  );
+  return log.map((e) => ({ v: Number(e.v), t: e.t }));
+}
+
+/**
+ * A climbing sequence of whole numbers starting at 0: one at a time at 60 frames per second and above;
+ * a frame that arrived late (a slow browser) may take the steps wall-clock time calls for (60 a second).
+ */
+function expectPacedCounter(log: { v: number; t: number }[]): number[] {
+  const values = log.map((e) => e.v);
+  expect(values[0]).toBe(0);
+  for (let i = 1; i < values.length; i++) {
+    const gapMs = log[i].t - log[i - 1].t;
+    const allowed = Math.max(1, Math.floor((gapMs * 60) / 1000) + 1);
+    expect(values[i] - values[i - 1], `step ${i} of ${values.join(",")}`).toBeGreaterThanOrEqual(1);
+    expect(values[i] - values[i - 1], `step ${i} (gap ${Math.round(gapMs)} ms) of ${values.join(",")}`).toBeLessThanOrEqual(allowed);
+  }
+  return values;
+}
+
+async function decodeStats(browser: Browser, a: Buffer, b: Buffer) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    return await page.evaluate(
+      async ({ a64, b64 }) => {
+        const decode = async (s: string) => {
+          const bytes = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+          const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const c = new OffscreenCanvas(bmp.width, bmp.height);
+          const ctx = c.getContext("2d")!;
+          ctx.drawImage(bmp, 0, 0);
+          return { w: bmp.width, h: bmp.height, d: ctx.getImageData(0, 0, bmp.width, bmp.height).data };
+        };
+        const A = await decode(a64);
+        const B = await decode(b64);
+        if (A.w !== B.w || A.h !== B.h) return { size: false, differing: -1, maxDiff: 255 };
+        let differing = 0;
+        let maxDiff = 0;
+        for (let i = 0; i < A.d.length; i += 4) {
+          const d = Math.max(
+            Math.abs(A.d[i] - B.d[i]),
+            Math.abs(A.d[i + 1] - B.d[i + 1]),
+            Math.abs(A.d[i + 2] - B.d[i + 2]),
+            Math.abs(A.d[i + 3] - B.d[i + 3])
+          );
+          if (d > 0) differing++;
+          if (d > maxDiff) maxDiff = d;
+        }
+        return { size: true, differing, maxDiff };
+      },
+      { a64: a.toString("base64"), b64: b.toString("base64") }
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+test.describe("loader", () => {
+  test("the counter only climbs one number at a time and reads 60 only when every item is done", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(COUNTER_LOG_SCRIPT);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=full&loaderHold=gate");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+
+    // Every real item finishes; the held one does not.
+    await waitFor(
+      page,
+      () => {
+        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+        return items.filter((i) => i.id !== "gate").every((i) => i.status !== "pending");
+      },
+      "the real items to settle"
+    );
+    await page.waitForTimeout(1_000);
+
+    // Held for 10 s: still on the loader, counter at most 59, no reveal started.
+    const start = Date.now();
+    while (Date.now() - start < 10_000) {
+      const s = await loaderState(page);
+      expect(s.phase, "still loading while an item is open").toBe("loading");
+      expect(s.display).toBeLessThanOrEqual(59);
+      expect(s.progress).toBeLessThan(1);
+      await page.waitForTimeout(500);
+    }
+    await expect(page.locator(LOADER)).toHaveCount(1);
+    await expect(page.locator("[data-loader][data-loader-cut]")).toHaveCount(0);
+
+    const heldValues = await counterValues(page);
+    expect(Math.max(...heldValues)).toBeLessThanOrEqual(59);
+
+    // Release it: the counter finishes at 60, then the reveal happens.
+    await page.evaluate(() => (window as any).__loader.finish("gate"));
+    // Without a hold the cut and the start of the expansion are the same moment.
+    await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
+    expect((await loaderState(page)).display).toBe(60);
+    const marks = await page.evaluate(() => ({
+      sixty: performance.getEntriesByName("loader:sixty")[0]?.startTime,
+      cut: performance.getEntriesByName("loader:cut")[0]?.startTime,
+      expand: performance.getEntriesByName("loader:expand-start")[0]?.startTime,
+    }));
+    expect(marks.cut! - marks.sixty!).toBeLessThan(50);
+    expect(marks.expand! - marks.sixty!).toBeLessThan(100);
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+
+    const values = expectPacedCounter(await counterLog(page));
+    expect(values[values.length - 1]).toBe(60);
+    expect(values.filter((v) => v === 60).length).toBe(1);
+    // Nothing failed, so nothing was logged by the loader.
+    expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
+  });
+
+  test("koi and terrarium are readiness items: the reveal does not start while either is open", async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page, "?loader=full&loaderHold=koi");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    const ids = await page.evaluate(() => (window as any).__loader.snapshot().items.map((i: { id: string }) => i.id));
+    expect(ids).toEqual(expect.arrayContaining(["koi", "terrarium"]));
+    // Everything else settles; koi is held back.
+    await waitFor(
+      page,
+      () => {
+        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+        return items.filter((i) => i.id !== "koi").every((i) => i.status !== "pending");
+      },
+      "the other items to settle"
+    );
+    const start = Date.now();
+    while (Date.now() - start < 6_000) {
+      const s = await loaderState(page);
+      expect(s.phase, "still loading while koi is open").toBe("loading");
+      expect(s.display).toBeLessThanOrEqual(59);
+      await page.waitForTimeout(500);
+    }
+    await page.evaluate(() => (window as any).__loader.finish("koi"));
+    await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
+    expect((await loaderState(page)).display).toBe(60);
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+
+    // The same for the terrarium.
+    await open(page, "?loader=full&loaderHold=terrarium");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitFor(
+      page,
+      () => {
+        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+        return items.filter((i) => i.id !== "terrarium").every((i) => i.status !== "pending");
+      },
+      "the other items to settle"
+    );
+    await page.waitForTimeout(4_000);
+    expect((await loaderState(page)).phase).toBe("loading");
+    await page.evaluate(() => (window as any).__loader.finish("terrarium"));
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
+  });
+
+  test("without KHR_parallel_shader_compile (?noParallelCompile=1) koi and terrarium still report warm and the reveal happens", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=hold&noParallelCompile=1");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitPhase(page, "cut", 120_000);
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.failures).toEqual([]);
+    for (const id of ["koi", "terrarium"]) {
+      expect(snap.items.find((i: { id: string }) => i.id === id)?.status, id).toBe("done");
+    }
+    await page.evaluate(() => (window as any).__loader.release());
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
+  });
+
+  test("a failed koi or terrarium does not hang the loader, and the failure is logged", async ({ page }) => {
+    test.setTimeout(90_000);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=full&loaderHold=koi,terrarium");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await page.evaluate(() => {
+      const l = (window as any).__loader;
+      l.fail("koi", "simulated context lost");
+      l.fail("terrarium", "simulated compile error");
+    });
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
+    expect(warnings.some((w) => w.includes('readiness item "koi" failed: simulated context lost'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "terrarium" failed: simulated compile error'))).toBe(true);
+  });
+
+  test("koi and terrarium report on their own: both are done, none failed, by the time the counter reads 60", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await open(page, "?loader=hold");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitPhase(page, "cut", 90_000);
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.failures).toEqual([]);
+    for (const id of ["koi", "terrarium"]) {
+      expect(snap.items.find((i: { id: string }) => i.id === id)?.status, id).toBe("done");
+    }
+    await page.evaluate(() => (window as any).__loader.release());
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("a failed item does not hang the loader, and the failure is logged", async ({ page }) => {
+    test.setTimeout(90_000);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=full&loaderHold=fine,broken");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await page.evaluate(() => {
+      const l = (window as any).__loader;
+      l.finish("fine");
+      l.fail("broken", "simulated failure");
+    });
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
+    expect(warnings.some((w) => w.includes('readiness item "broken" failed: simulated failure'))).toBe(true);
+  });
+
+  test("a repeat visit gets the short form: one picture, the counter run, the Hero background, the expansion", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const page = await context.newPage();
+    try {
+      await open(page, "?loader=hold");
+      await page.waitForSelector("[data-loader][data-loader-form]");
+      const first = await page.evaluate(() => (window as any).__loader.form);
+      expect(first, "a first visit gets the full form").toBe("full");
+      await waitPhase(page, "cut");
+      await page.evaluate(() => (window as any).__loader.release());
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+
+      // Same context: the site's scripts now come from the browser cache.
+      await open(page, "?loader=hold");
+      await page.waitForSelector("[data-loader][data-loader-form]");
+      await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+      expect(await page.evaluate(() => (window as any).__loader.form)).toBe("short");
+      await waitPhase(page, "cut");
+      // Exactly one picture was ever used; no others were fetched.
+      expect(await page.locator(".studio-loader-pic").count()).toBe(1);
+      await page.evaluate(() => (window as any).__loader.release());
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a repeat visit takes about two to three seconds from loader start to the end of the expansion", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const page = await context.newPage();
+    try {
+      await open(page, "");
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 60_000 });
+      await open(page, "");
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
+      const marks = await page.evaluate(() =>
+        Object.fromEntries(
+          ["loader:start", "loader:sixty", "loader:cut", "loader:expand-start", "loader:end"].map((n) => [
+            n,
+            performance.getEntriesByName(n)[0]?.startTime ?? null,
+          ])
+        )
+      );
+      console.log(`[loader] repeat visit marks ms: ${JSON.stringify(marks)}`);
+      const m = marks as Record<string, number>;
+      expect(m["loader:start"]).toBeLessThan(m["loader:sixty"]);
+      expect(m["loader:sixty"]).toBeLessThanOrEqual(m["loader:cut"]);
+      expect(m["loader:cut"]).toBeLessThanOrEqual(m["loader:expand-start"]); // the same task, so the same millisecond is possible
+      expect(m["loader:expand-start"]).toBeLessThan(m["loader:end"]);
+      // 450 ms hold plus 1100 ms expansion after the cut.
+      expect(m["loader:end"] - m["loader:cut"]).toBeGreaterThanOrEqual(1_500);
+      expect(m["loader:end"] - m["loader:cut"]).toBeLessThan(2_200);
+      // Counter run included: about two to three seconds on a fast machine; the bound only guards against padding.
+      expect(m["loader:end"] - m["loader:start"]).toBeLessThan(6_000);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("?loader=skip shows no loader and leaves the Hero as it is", async ({ page }) => {
+    await open(page, "?loader=skip");
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    expect(await page.evaluate(() => (window as any).__loader.phase)).toBe("done");
+    expect(
+      await page.evaluate(() => (document.querySelector("[data-hero-stage]") as HTMLElement).style.transform)
+    ).toBe("");
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(page.getByRole("button", { name: "Switch portfolio version" })).toBeVisible();
+  });
+
+  test("?loader=hold stays on the Hero-background picture until released", async ({ page }) => {
+    test.setTimeout(90_000);
+    await open(page, "?loader=hold");
+    await waitPhase(page, "cut");
+    // Face, name and buttons are withheld; the Hero is scaled behind the opening.
+    const held = await page.evaluate(() => {
+      const hero = document.querySelector("[data-hero-stage]") as HTMLElement;
+      const withheld = Array.from(document.querySelectorAll("[data-loader-withhold]")).map((el) => {
+        const cs = getComputedStyle(el);
+        return { opacity: cs.opacity, visibility: cs.visibility };
+      });
+      return { transform: hero.style.transform, withheld };
+    });
+    expect(held.transform).toMatch(/^scale\(0\.\d+\)$/);
+    expect(held.withheld.length).toBeGreaterThanOrEqual(3);
+    for (const w of held.withheld) expect(w.opacity === "0" || w.visibility === "hidden").toBe(true);
+    await page.waitForTimeout(3_000);
+    expect((await loaderState(page)).phase).toBe("cut");
+    await expect(page.locator(LOADER)).toHaveCount(1);
+
+    await page.evaluate(() => (window as any).__loader.release());
+    await waitPhase(page, "expanding", 5_000);
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    expect(
+      await page.evaluate(() => (document.querySelector("[data-hero-stage]") as HTMLElement).style.transform)
+    ).toBe("");
+    await expect(page.getByRole("button", { name: "Switch portfolio version" })).toBeVisible();
+    await expect(page.locator("[role=status]")).toHaveText("Loaded");
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("the page cannot be scrolled while the loader is up", async ({ page }) => {
+    test.setTimeout(60_000);
+    await open(page, "?loader=hold");
+    await waitPhase(page, "cut");
+    await page.mouse.move(400, 400);
+    await page.mouse.wheel(0, 1200);
+    await page.keyboard.press("PageDown");
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(600);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await page.evaluate(() => (window as any).__loader.release());
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("reduced motion: one picture, no expansion, a direct cross-fade, the counter still honest", async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({
+      viewport: { width: 1920, height: 1080 },
+      reducedMotion: "reduce",
+    });
+    const page = await context.newPage();
+    try {
+      await page.addInitScript(COUNTER_LOG_SCRIPT);
+      await open(page, "?loader=full");
+      await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+      const heroTransforms: string[] = [];
+      for (let i = 0; i < 60; i++) {
+        const t = await page.evaluate(() => {
+          const h = document.querySelector("[data-hero-stage]") as HTMLElement | null;
+          return h ? h.style.transform : "";
+        });
+        heroTransforms.push(t);
+        if ((await page.locator(LOADER).count()) === 0) break;
+        await page.waitForTimeout(100);
+      }
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
+      expect(heroTransforms.every((t) => t === "")).toBe(true);
+      expect(await page.locator("[data-loader-cut]").count()).toBe(0);
+      expect(await page.locator(".studio-loader-pic").count()).toBe(0); // gone with the loader
+      const values = expectPacedCounter(await counterLog(page));
+      expect(values[values.length - 1]).toBe(60);
+      const marks = await page.evaluate(() => ({
+        cut: performance.getEntriesByName("loader:cut").length,
+        expand: performance.getEntriesByName("loader:expand-start").length,
+      }));
+      expect(marks).toEqual({ cut: 0, expand: 0 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("the acceleration line appears with ?tier=software and not with ?tier=low", async ({ page }) => {
+    test.setTimeout(90_000);
+    await open(page, "?tier=software&loader=hold");
+    const notice = page.locator("[data-loader-notice]");
+    await expect(notice).toBeVisible({ timeout: 15_000 });
+    await expect(notice).toContainText("Graphics acceleration looks turned off. The site will run in a lighter mode.");
+    const toggle = notice.getByRole("button", { name: "How to turn it on" });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await toggle.focus();
+    await page.keyboard.press("Enter");
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect(notice.locator("ol li").first()).toBeVisible();
+    // Opening the steps holds the reveal: the cut happens, the expansion does not start.
+    await waitPhase(page, "cut");
+    await page.evaluate(() => (window as any).__loader.release());
+    await page.waitForTimeout(2_500);
+    expect((await loaderState(page)).phase).toBe("cut");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await waitPhase(page, "expanding", 5_000);
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("a dismissed acceleration line is remembered; a weak but accelerated GPU stays silent", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    const page = await context.newPage();
+    try {
+      await open(page, "?tier=low&loader=hold");
+      await waitPhase(page, "cut");
+      await expect(page.locator("[data-loader-notice]")).toHaveCount(0);
+      await page.evaluate(() => (window as any).__loader.release());
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+
+      await open(page, "?tier=software&loader=hold");
+      const notice = page.locator("[data-loader-notice]");
+      await expect(notice).toBeVisible({ timeout: 15_000 });
+      await notice.getByRole("button", { name: "Dismiss" }).click();
+      await expect(notice).toHaveCount(0);
+      await page.evaluate(() => (window as any).__loader.release());
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
+
+      await open(page, "?tier=software&loader=hold");
+      await waitPhase(page, "cut");
+      await expect(page.locator("[data-loader-notice]")).toHaveCount(0);
+      await page.evaluate(() => (window as any).__loader.release());
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("after the reveal the page is the page without the loader (frozen, at rest)", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const query = "freeze=5000&seed=1&perf=headless";
+    const shoot = async (loaderParam: string): Promise<Buffer> => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 844 }, deviceScaleFactor: 1 });
+      const page = await context.newPage();
+      try {
+        await open(page, `?${loaderParam}&${query}`);
+        await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 60_000 });
+        await page.waitForFunction(() => "__perf" in window && "__hooks" in window, null, { timeout: 10_000 });
+        await page.evaluate(() => (window as any).__perf.ready.catch(() => {}));
+        // Withheld parts have arrived (500 ms) and DAVID has faded in (1100 ms).
+        await page.waitForTimeout(3_000);
+        await page.evaluate(async () => {
+          (window as any).__hooks.freezeCss();
+          const perf = (window as any).__perf;
+          await perf.sync();
+          await perf.sync();
+        });
+        expect(await page.evaluate(() => window.scrollY)).toBe(0);
+        expect(
+          await page.evaluate(() => (document.querySelector("[data-hero-stage]") as HTMLElement).style.cssText)
+        ).toBe("");
+        return await page.screenshot();
+      } finally {
+        await context.close();
+      }
+    };
+    const withLoader = await shoot("loader=full");
+    const without = await shoot("loader=skip");
+    const noise = await shoot("loader=skip");
+    const loaderDiff = await decodeStats(browser, withLoader, without);
+    const noiseDiff = await decodeStats(browser, without, noise);
+    console.log(`[loader] with-loader vs skip: ${JSON.stringify(loaderDiff)}; skip vs skip (noise): ${JSON.stringify(noiseDiff)}`);
+    expect(loaderDiff.size).toBe(true);
+    expect(loaderDiff.differing).toBeLessThanOrEqual(noiseDiff.differing);
+    expect(loaderDiff.maxDiff).toBeLessThanOrEqual(Math.max(noiseDiff.maxDiff, 0));
+  });
+});
+
+test.describe("expansion", () => {
+  test("the last frame of the expansion and the first frame after the loader unmounts are the same picture", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 844 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    try {
+      await open(page, "?loader=hold&freeze=4000&seed=1&without=hero-particles");
+      await waitPhase(page, "cut");
+      // The withheld parts and DAVID arrive after the unmount by design: hide them in both frames.
+      await page.addStyleTag({
+        content:
+          '[data-loader-withhold]{display:none!important}[data-hero-stage]>div[aria-hidden="true"].z-\\[2\\]{visibility:hidden!important}',
+      });
+      await page.evaluate(() => (window as any).__loader.release());
+      await waitPhase(page, "expanding", 5_000);
+      // Hold every animation at its very end.
+      await page.evaluate(() => {
+        document.getAnimations().forEach((a) => {
+          a.pause();
+          a.currentTime = 450 + 1100;
+        });
+      });
+      await page.waitForTimeout(400);
+      const last = await page.screenshot();
+      await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
+      await page.waitForFunction(() => !document.querySelector("[data-loader]"), null, { timeout: 15_000 });
+      const after = await page.screenshot();
+      const diff = await decodeStats(browser, last, after);
+      console.log(`[loader] last expansion frame vs first frame after unmount: ${JSON.stringify(diff)}`);
+      expect(diff.size).toBe(true);
+      // Run-to-run noise of the live Hero is a few pixels off by 1 (see the skip-vs-skip baseline below); an edge sliver was 4 500 pixels off by up to 92.
+      expect(diff.differing).toBeLessThan(1000);
+      expect(diff.maxDiff).toBeLessThanOrEqual(2);
+    } finally {
+      await context.close();
+    }
+  });
+});
+
+test.describe("loader on a phone @phone", () => {
+  test("window geometry, counter, cut and expansion on a phone viewport @phone", async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page, "?loader=hold");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    const g = await page.evaluate(() => {
+      const w = document.querySelector(".studio-loader-window") as HTMLElement;
+      const r = w.getBoundingClientRect();
+      return { w: r.width, h: r.height, x: r.left, y: r.top, vw: innerWidth, vh: innerHeight };
+    });
+    const expectedW = Math.min(0.64 * g.vw, 320);
+    expect(g.w).toBeCloseTo(expectedW, 0);
+    expect(g.h).toBeCloseTo((expectedW * 9) / 16, 0);
+    expect(g.x + g.w / 2).toBeCloseTo(g.vw / 2, 0);
+    expect(g.y + g.h / 2).toBeCloseTo(g.vh / 2, 0);
+    await waitPhase(page, "cut");
+    expect((await loaderState(page)).display).toBe(60);
+    await page.evaluate(() => (window as any).__loader.release());
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Switch portfolio version" })).toBeVisible();
+  });
+});

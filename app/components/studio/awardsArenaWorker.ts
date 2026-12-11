@@ -2,9 +2,12 @@
 
 import * as THREE from "three";
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+import { clockNow, hooksField, isFrozen, layerNull, NULL_FILL, seedMix } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 import {
   synthesizeLimestoneGrain,
   synthesizeStoneMineralAssets,
+  setMineralSeedMix,
   type AwardsMineralWorkerIn,
   type AwardsMineralWorkerOut,
   type LimestoneGrainPayload,
@@ -13,6 +16,8 @@ import {
   type RGB,
   type StoneMineralPayload,
 } from "./awardsMineralWorker";
+import { NOOP_PROBE, type LoopProbeFactory } from "./core/perfCore";
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import type {
   ArenaSurfaceSource,
   AwardsArenaEngine,
@@ -37,6 +42,10 @@ import {
   createSoftStoneShadowTexture,
   createSolidDataTexture,
 } from "./awards/cabochonGeometry";
+
+// The in-thread synthesis (no external mineral worker) mixes `?seed` with this
+// realm's switches (P0-05).
+setMineralSeedMix(seedMix);
 
 export type {
   ArenaSurfaceSource,
@@ -293,13 +302,23 @@ function yieldMainFrame(): Promise<void> {
   });
 }
 
+/** Frame registry hooks (P0-03). All absent unless `?perf`. */
+export interface ArenaPerfOptions {
+  loopProbe?: LoopProbeFactory;
+  task?: (id: string, ms: number) => void;
+  /** Forwarded to the main-mode mineral worker's `synthesize` message. */
+  perf?: boolean;
+  /** Registers the main-mode mineral worker with the main registry. */
+  attachMineralWorker?: (worker: Worker) => void;
+}
+
 /**
  * Unified high-craft 3D Recognition Stones engine.
  * - `mode: "worker"`: runs 100% off the main thread on an OffscreenCanvas (synchronous init inside worker).
  * - `mode: "main"`: graceful fallback using RAF-yielded chunked setup + `await renderer.compileAsync(...)`.
  */
 export async function createAwardsArenaEngine(
-  options: CreateAwardsArenaOptions
+  options: CreateAwardsArenaOptions & ArenaPerfOptions
 ): Promise<AwardsArenaEngine | null> {
   const {
     mode,
@@ -311,6 +330,14 @@ export async function createAwardsArenaEngine(
   } = options;
 
   const isAborted = () => Boolean(isCancelled && isCancelled());
+  // P0-05 hooks (this realm's HOOKS: installed from `init` in the worker, the
+  // page's own on the main-thread fallback).
+  const frozen = isFrozen();
+  const nullFill = layerNull("awards-arena");
+  const tickProbe = options.loopProbe
+    ? options.loopProbe({ id: "awards-arena:tick", layer: "awards-arena" })
+    : NOOP_PROBE;
+  const perfTask = options.task ?? null;
 
   const requestedTier = options.gpuTier ?? "high";
 
@@ -1380,10 +1407,21 @@ export async function createAwardsArenaEngine(
     return allSettled;
   };
 
+  // `?only=awards-arena&null=1` (P0-05): clear to the flat null fill instead of the scene.
+  const nullColor = nullFill ? new THREE.Color(NULL_FILL) : null;
+  const present = () => {
+    if (nullColor) {
+      renderer.setClearColor(nullColor, 1);
+      renderer.clear();
+      return;
+    }
+    renderer.render(scene, camera);
+  };
+
   const renderOnce = () => {
     if (disposed || contextLost) return;
-    updateFrame(0, performance.now(), prefersReducedMotion);
-    renderer.render(scene, camera);
+    updateFrame(0, clockNow(), prefersReducedMotion || frozen);
+    present();
   };
 
   const maybeRenderOffscreenWarmup = () => {
@@ -1407,13 +1445,17 @@ export async function createAwardsArenaEngine(
       rafId = 0;
     }
     rafScheduledAtMs = 0;
+    tickProbe.setActive(false);
   };
 
   let lastTickDrawMs = 0;
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
     rafScheduledAtMs = 0;
     if (disposed || contextLost || !isVisible || prefersReducedMotion) {
+      tickProbe.setActive(false);
+      tickProbe.end(t0, false);
       return;
     }
     const perfNow = performance.now();
@@ -1424,6 +1466,7 @@ export async function createAwardsArenaEngine(
     ) {
       rafScheduledAtMs = perfNow;
       rafId = scheduleRaf(tick);
+      tickProbe.end(t0, false);
       return;
     }
     const dt = Math.min(0.06, Math.max(0.001, (perfNow - lastFrameTime) / 1000));
@@ -1431,18 +1474,22 @@ export async function createAwardsArenaEngine(
     lastTickDrawMs = perfNow;
 
     const settled = updateFrame(dt, perfNow, false);
-    renderer.render(scene, camera);
+    present();
 
     if (!settled) {
       rafScheduledAtMs = perfNow;
       rafId = scheduleRaf(tick);
+    } else {
+      tickProbe.setActive(false);
     }
+    tickProbe.end(t0, true);
     void now;
   };
 
   const wakeLoop = () => {
     if (disposed || contextLost || !isVisible) return;
-    if (prefersReducedMotion) {
+    // `?freeze` (P0-05): the stones rest at home (static pose), no loop.
+    if (prefersReducedMotion || frozen) {
       renderOnce();
       return;
     }
@@ -1458,6 +1505,7 @@ export async function createAwardsArenaEngine(
       lastTickDrawMs = 0;
       rafScheduledAtMs = perfNow;
       rafId = scheduleRaf(tick);
+      tickProbe.setActive(true);
     }
   };
 
@@ -1696,12 +1744,17 @@ export async function createAwardsArenaEngine(
     const runNextStep = () => {
       synthTimer = null;
       if (disposed || synthesisCompleted) return;
+      const taskT0 = perfTask ? performance.now() : 0;
       if (step === 0) {
         applyLimestoneGrain(synthesizeLimestoneGrain(512));
+        if (perfTask) perfTask("awards-arena:mineral:grain", performance.now() - taskT0);
       } else if (step <= mineralSpecs.length) {
         applyStoneMineralPayload(
           synthesizeStoneMineralAssets(mineralSpecs[step - 1], 1024, 384, 512)
         );
+        if (perfTask) {
+          perfTask(`awards-arena:mineral:${mineralSpecs[step - 1].index}`, performance.now() - taskT0);
+        }
       } else {
         finishSynthesis();
         return;
@@ -1723,6 +1776,7 @@ export async function createAwardsArenaEngine(
         { type: "module" }
       );
       fallbackMineralWorker = mw;
+      options.attachMineralWorker?.(mw);
       mw.onmessage = (event: MessageEvent<AwardsMineralWorkerOut>) => {
         if (disposed) return;
         const msg = event.data;
@@ -1751,6 +1805,8 @@ export async function createAwardsArenaEngine(
         stoneHeight: 384,
         rearSize: 512,
         grainSize: 512,
+        ...(options.perf ? { perf: true } : null),
+        ...hooksField(),
       };
       mw.postMessage(initMsg);
     } catch {
@@ -1774,9 +1830,9 @@ export async function createAwardsArenaEngine(
       isVisible = visible;
       if (isVisible) {
         if (!contextLost) {
-          const settled = updateFrame(0, performance.now(), prefersReducedMotion);
-          renderer.render(scene, camera);
-          if (!settled && !prefersReducedMotion) {
+          const settled = updateFrame(0, clockNow(), prefersReducedMotion || frozen);
+          present();
+          if (!settled && !prefersReducedMotion && !frozen) {
             wakeLoop();
           }
         }
@@ -2200,6 +2256,7 @@ if (isDedicatedWorker) {
   let workerDisposed = false;
   let pendingQueue: AwardsArenaWorkerIn[] = [];
   let initializing = false;
+  let perf: WorkerPerf | null = null;
 
   const dispatchMessage = (msg: AwardsArenaWorkerIn) => {
     if (workerDisposed) {
@@ -2214,8 +2271,22 @@ if (isDedicatedWorker) {
     switch (msg.type) {
       case "init": {
         if (engine || initializing) return;
+        // Replayed through `onmessage` once the switches are installed.
+        if (msg.hooks && holdForHooks(msg.hooks, { data: msg } as MessageEvent)) return;
         initializing = true;
+        if (msg.perf && !perf) {
+          perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
+          perf.setDescribe(() => ({
+            engineReady: engine !== null,
+            initializing,
+            tier: msg.gpuTier ?? "high",
+            cssWidth: msg.width,
+            cssHeight: msg.height,
+            dpr: msg.dpr,
+          }));
+        }
         void createAwardsArenaEngine({
+          ...(perf ? { loopProbe: perf.loopProbe, task: perf.task } : null),
           mode: "worker",
           canvas: msg.canvas,
           width: msg.width,
@@ -2379,6 +2450,7 @@ if (isDedicatedWorker) {
   workerSelf.onmessage = (event: MessageEvent<AwardsArenaWorkerIn>) => {
     const msg = event.data;
     if (!msg) return;
+    if (perf && perf.handle(msg)) return;
     if (msg.type !== "init" && msg.type !== "dispose" && !engine && initializing) {
       pendingQueue.push(msg);
       return;
