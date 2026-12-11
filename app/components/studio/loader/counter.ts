@@ -46,6 +46,9 @@ export class CounterStepper {
     if (next <= this.value) return false;
     this.value = next;
     this.lastStepAt = now;
+    // Caught up. The frame loop sleeps here and calls again only when the target rises, so the
+    // chase must end now: otherwise the wait is banked and the next rise is taken in one jump.
+    if (this.value >= target) this.chaseAt = Number.NaN;
     return true;
   }
 
