@@ -77,12 +77,6 @@
     "layoutRead": 6,
     "hotLayoutRead": 0
   },
-  "app/components/studio/StudioEntryCurtain.tsx": {
-    "raf": 1,
-    "scrollListener": 0,
-    "layoutRead": 0,
-    "hotLayoutRead": 0
-  },
   "app/components/studio/StudioExperienceP3.tsx": {
     "raf": 2,
     "scrollListener": 0,

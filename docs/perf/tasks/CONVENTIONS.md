@@ -54,6 +54,9 @@ All are inert unless present, and none ships a visible change to a normal visit.
 | `?null=1` | With `?only`, the layer draws a flat fill (`#808080`) instead of its content | P0-05 |
 | `?tier=<high\|low\|software>` | Forces the tier | P0-05 |
 | `?loader=<0..1>` | Pins loader progress for screenshots | P3-04 |
+| `?loader=skip\|hold\|full\|short` | No loader; hold on the Hero-background picture until `window.__loader.release()`; force the first-visit or repeat-visit form. Stage 1 of the loader implements `skip`, `hold`, `full`, `short` and the pin above (`docs/perf/loader/READINESS.md`) | Loader stage 1 |
+| `?loaderHold=<ids>` | Extra readiness items that stay open until `window.__loader.finish(id)` or `.fail(id, reason)` | Loader stage 1 |
+| `?notice=<accel-off\|accel-unavailable\|none>` | Forces the loader notice | Loader stage 1 |
 
 ## Registry API
 

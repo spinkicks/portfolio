@@ -19,7 +19,7 @@ Every view mounts the shared `app/components/VersionSwitcher.tsx`: a single trig
 
 ## 2. Vertical Scroll Stack & Color Handoff Seams on `/`
 
-`StudioSite` mounts `StudioEntryCurtain` (line 114) and two root controllers — `SmoothScrollDamper` (`0.75×` vertical wheel scale, exponential damping `DAMP_RATE = 12`, yields immediately on native scrollbar/keyboard/touch/`scrollTo`; fully bypassed on coarse-pointer-only devices and on the `software` tier) and `CustomWindCursor` (C01 WebGL2 wind fluid + C04 hairline crosshair/brackets on fine pointers) — above six stacked scroll zones. The page uses `lvh` units throughout (owner default A5).
+`StudioSite` mounts `StudioLoader` (`loader/`, replaces the old `StudioEntryCurtain`; see `docs/perf/loader/READINESS.md`) and two root controllers — `SmoothScrollDamper` (`0.75×` vertical wheel scale, exponential damping `DAMP_RATE = 12`, yields immediately on native scrollbar/keyboard/touch/`scrollTo`; fully bypassed on coarse-pointer-only devices and on the `software` tier) and `CustomWindCursor` (C01 WebGL2 wind fluid + C04 hairline crosshair/brackets on fine pointers) — above six stacked scroll zones. The page uses `lvh` units throughout (owner default A5).
 
 ```text
 [z-0]  Hero Wrapper (h-[200lvh] bg-[#041315], sticky h-lvh bg-[#C4D4E0], h-[98lvh] sentinel)
@@ -92,7 +92,7 @@ app/
     ├── v0/                                 # v0 Historic 1f3c9bc view (V0Site.tsx, V0SynthMoon.tsx, V0TypingTest.tsx)
     └── studio/                             # v3 Studio view (active production tree)
         ├── StudioSite.tsx                  # Root scroll/overlap compositor, HeroCopyEmail & heroSentinel pause gate
-        ├── StudioEntryCurtain.tsx          # Entry curtain until Hero particles and visuals are ready
+        ├── loader/                         # Loading screen: readiness items, counter, pictures, reveal into the Hero
         ├── gpuTier.ts                      # high / low / software tier detection
         ├── HeroCopyEmail.tsx               # Hero top-left one-click copy-email utility
         ├── StudioSections.tsx              # StudioFeaturedH2 + StudioGalleryBackdrop(ArchiveM3, ExperienceP3, Awards)
