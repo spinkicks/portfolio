@@ -8,6 +8,18 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 
 All agents were stopped. Nothing half-done is on `perf/studio-v3`. Work now goes worst-first, starting with scroll lag; see O14.
 
+In progress (Sonnet 5.5 agents, high effort), each on a local branch until checked:
+
+| Branch | Work |
+| --- | --- |
+| `perf/scroll-diagnosis` | Measured causes of scroll lag (headless traces, then one real-display pass while the owner is away). |
+| `perf/fix-scroll-damper` | Wheel smoothing: frame-rate independent steps, no layout reads per event, prompt settle; `?scroll=native` and `?scroll=wheel` switches for the owner to feel alternatives. |
+| `perf/fix-hero-rerender` | Hero pause no longer re-renders the page; covered Hero layers leave compositing. |
+| `perf/fix-wave-zone2` | Koi and terrarium draw only rows the wave has revealed; no per-frame polygon clip. |
+| `perf/loader` | Loading screen, stage 1 (screen, counter, pictures, reveal, acceleration-off line). The Codex CLI is not installed, so the nature pictures are stand-ins from existing site images until the owner decides how to generate them. |
+
+The scroll code review is merged: `docs/perf/scroll-code-review.md`. Its core finding: desktop scrolling is driven by JavaScript on the main thread, so any main-thread or GPU stall freezes the scroll.
+
 Parked, on local branches only (not pushed, not merged):
 
 | Branch | State |
