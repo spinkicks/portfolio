@@ -482,25 +482,40 @@ export function bakeDistantSwallowSprite(): HTMLCanvasElement {
 }
 
 /* ============================================================================
-   FRAME-CHUNKED PAINT QUEUE & SKY2D SPRITE BANK / FRAME RENDERER
-   Executes strictly 1 paint job per RAF frame and yields during scroll bursts.
+   TIME-BUDGETED PAINT QUEUE & SKY2D SPRITE BANK / FRAME RENDERER
+   Runs paint steps for at most FRAME_BUDGET_MS per frame (at least one step) and
+   yields during scroll bursts. A job is a plain function (one step) or returns a
+   generator that yields between brush strokes (one step per `next()`), so a
+   45 ms pine bake is many sub-millisecond steps. During the warm-up the warm-up
+   scheduler drives the queue step by step (`setDriven`, `runStep`).
    ============================================================================ */
+
+/** A paint job: one synchronous step, or a generator whose every `next()` is one step. */
+export type PaintJob = () => void | Iterator<void, void, void>;
 
 interface PaintTask {
   cancelled: boolean;
-  run: () => void;
+  run: PaintJob;
   /** Layer ID of the job's registry task (`?perf` only); absent means `gallery-mountains`. */
   layer?: string;
 }
 
 export interface PaintQueue {
-  enqueue: (fn: () => void, highPriority?: boolean, layer?: string) => () => void;
+  enqueue: (fn: PaintJob, highPriority?: boolean, layer?: string) => () => void;
   deferFor: (ms: number, maxCapMs?: number) => void;
   hasPending: () => boolean;
   clear: () => void;
+  /**
+   * While driven, the queue never flushes on its own: the caller (the warm-up)
+   * calls `runStep()` between its own yield points. Un-driving re-arms the flush.
+   */
+  setDriven: (driven: boolean) => void;
+  /** Runs one step of the head job. Returns true when more work is pending. */
+  runStep: () => boolean;
 }
 
-export const MAX_CANVAS_PAINTS_PER_FRAME = 1;
+/** Main-thread time one frame may spend on paint steps (one step always runs). */
+export const FRAME_BUDGET_MS = 3;
 export const SKY_MIN_INTERVAL_MS = 15.5;
 
 export function createFramePaintQueue(options?: {
@@ -514,9 +529,60 @@ export function createFramePaintQueue(options?: {
   let deferStartMs = 0;
   const flushProbe = loopProbe({ id: "gallery-mountains:paint-queue", layer: "gallery-mountains" });
   let paintJobIndex = 0;
+  let driven = false;
+  /** The job being run step by step; stays the head until it finishes or is cancelled. */
+  let current: {
+    task: PaintTask;
+    iter: Iterator<void, void, void> | null;
+    started: boolean;
+    ms: number;
+  } | null = null;
 
   const hasLiveQueueItems = () =>
-    priorityQueue.length > 0 || normalQueue.length > 0;
+    priorityQueue.length > 0 ||
+    normalQueue.length > 0 ||
+    (current !== null && !current.task.cancelled);
+
+  /** Runs one step of the head job (starting the next job when there is none). */
+  const stepOnce = (): boolean => {
+    if (current && current.task.cancelled) current = null;
+    if (!current) {
+      const next = popNextLiveTask();
+      if (!next) return false;
+      current = { task: next, iter: null, started: false, ms: 0 };
+    }
+    const c = current;
+    const stepT0 = PERF ? performance.now() : 0;
+    let finished = false;
+    let failure: unknown = null;
+    let failed = false;
+    try {
+      if (!c.started) {
+        c.started = true;
+        const result = c.task.run();
+        if (result && typeof (result as Iterator<void>).next === "function") {
+          c.iter = result as Iterator<void, void, void>;
+        } else {
+          finished = true;
+        }
+      }
+      if (c.iter) {
+        finished = c.iter.next().done === true;
+      }
+    } catch (error) {
+      failed = true;
+      failure = error;
+      finished = true;
+    }
+    if (PERF) c.ms += performance.now() - stepT0;
+    if (finished) {
+      if (PERF) perfTask(`${c.task.layer ?? "gallery-mountains"}:paint:${paintJobIndex++}`, c.ms);
+      current = null;
+    }
+    // A throwing job is dropped (as before, the page still reports the error).
+    if (failed) queueMicrotask(() => { throw failure; });
+    return true;
+  };
 
   const popNextLiveTask = (): PaintTask | null => {
     while (priorityQueue.length > 0) {
@@ -564,25 +630,23 @@ export function createFramePaintQueue(options?: {
       return;
     }
 
-    // Strictly ONE paint job per RAF frame (never batch multiple heavy paints)
-    const task = popNextLiveTask();
-    if (task) {
+    // Paint steps for at most FRAME_BUDGET_MS (one step always runs).
+    let ranStep = false;
+    const frameT0 = performance.now();
+    do {
+      if (!stepOnce()) break;
+      ranStep = true;
       deferStartMs = 0;
-      const jobT0 = PERF ? performance.now() : 0;
-      task.run();
-      if (PERF) {
-        perfTask(`${task.layer ?? "gallery-mountains"}:paint:${paintJobIndex++}`, performance.now() - jobT0);
-      }
-    }
+    } while (hasLiveQueueItems() && performance.now() - frameT0 < FRAME_BUDGET_MS);
 
     if (hasLiveQueueItems()) {
       schedule();
     }
-    flushProbe.end(t0, Boolean(task));
+    flushProbe.end(t0, ranStep);
   };
 
   const schedule = () => {
-    if (rafId || delayTimerId || !hasLiveQueueItems()) {
+    if (driven || rafId || delayTimerId || !hasLiveQueueItems()) {
       return;
     }
     const remaining = pauseUntilMs - performance.now();
@@ -595,7 +659,7 @@ export function createFramePaintQueue(options?: {
   };
 
   return {
-    enqueue(fn: () => void, highPriority = false, layer?: string) {
+    enqueue(fn: PaintJob, highPriority = false, layer?: string) {
       const task: PaintTask = { cancelled: false, run: fn };
       if (layer) task.layer = layer;
       if (highPriority) {
@@ -633,7 +697,29 @@ export function createFramePaintQueue(options?: {
     hasPending() {
       return hasLiveQueueItems();
     },
+    setDriven(next: boolean) {
+      driven = next;
+      if (driven) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+          flushProbe.setActive(false);
+        }
+        if (delayTimerId) {
+          window.clearTimeout(delayTimerId);
+          delayTimerId = 0;
+        }
+      } else {
+        schedule();
+      }
+    },
+    runStep() {
+      stepOnce();
+      return hasLiveQueueItems();
+    },
     clear() {
+      if (current) current.task.cancelled = true;
+      current = null;
       for (let i = 0; i < priorityQueue.length; i++) {
         priorityQueue[i].cancelled = true;
       }

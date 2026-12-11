@@ -13,9 +13,9 @@ import type {
 } from "./awards/arenaTypes";
 import { MINERAL_PALETTES } from "./awards/mineralPalettes";
 import {
-  drawStoneFrontFace,
-  drawStoneRearAlbedoOverlay,
-  drawStoneRearBumpOverlay,
+  drawStoneFrontFaceSteps,
+  drawStoneRearAlbedoOverlaySteps,
+  drawStoneRearBumpOverlaySteps,
   resolveLoadedFonts,
 } from "./awards/medallionTextures";
 import type {
@@ -26,6 +26,27 @@ import type {
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { hooksField } from "./core/testHooksCore";
+import { registerWarmup, type WarmupContext } from "./core/warmup";
+
+/** Warm-up order: the arena is reached at about y 6560, right after the gallery backdrop bake. */
+const AWARDS_WARMUP_ORDER = 40;
+
+/**
+ * How `streamEngravedInlays` waits between its steps. Reaching the section by
+ * scrolling paces it by animation frames (one canvas per frame, as always); the
+ * warm-up paces it with the scheduler's idle slices and also yields inside every
+ * canvas draw, so the main thread is never held for more than about 4 ms.
+ */
+type StreamPace = {
+  /** Between two canvases. */
+  frame: () => Promise<void>;
+  /** Between the layers of one canvas. */
+  slice: () => Promise<void>;
+};
+const RAF_PACE: StreamPace = {
+  frame: () => nextAnimationFrame(),
+  slice: () => Promise.resolve(),
+};
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
@@ -59,6 +80,8 @@ type ArenaWorkerBridge = {
   disposeTimer: ReturnType<typeof setTimeout> | null;
   sentFrontMask: number;
   sentRearMask: number;
+  /** The worker reported "warm" (see `AwardsArenaWorkerOut`). */
+  warm: boolean;
   lastW: number;
   lastH: number;
   lastDpr: number;
@@ -171,6 +194,7 @@ function getOrCreateArenaWorker(
       disposeTimer: null,
       sentFrontMask: 0,
       sentRearMask: 0,
+      warm: false,
       lastW: width,
       lastH: height,
       lastDpr: dpr,
@@ -310,6 +334,16 @@ export default function AwardsThrowableMedallions() {
     let lastNdcY = Number.NaN;
     let fallbackStarted = false;
 
+    // Warm-up bookkeeping. `warmPromise` resolves when the arena worker reports
+    // "warm" (everything applied and drawn once off screen), or when the arena
+    // turned out to run on the main thread (which is not warmed ahead of time).
+    let streamPace: StreamPace = RAF_PACE;
+    let streamDone: Promise<void> | null = null;
+    let markWarm: () => void = () => {};
+    const warmPromise = new Promise<void>((resolve) => {
+      markWarm = resolve;
+    });
+
     const measureSectionInRange = (marginPx: number): boolean => {
       const rect = sectionEl.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return false;
@@ -432,7 +466,10 @@ export default function AwardsThrowableMedallions() {
      * Runs after `document.fonts.ready` so Cormorant Garamond & Geist render razor-sharp
      * and transfers zero-copy ImageBitmaps to the OffscreenCanvas 3D worker (0ms scroll hitch).
      */
-    const streamEngravedInlays = async (mode: "worker" | "fallback") => {
+    const streamEngravedInlays = async (
+      mode: "worker" | "fallback",
+      pace: StreamPace = RAF_PACE
+    ) => {
       if (document.fonts?.ready) {
         try {
           await document.fonts.ready;
@@ -460,6 +497,26 @@ export default function AwardsThrowableMedallions() {
       const isModeAlive = () =>
         !disposed &&
         (mode === "worker" ? activeBridge !== null : fallbackEngine !== null);
+      /** Runs a stepped draw, waiting `pace.slice()` between its steps. */
+      const runDraw = async (
+        steps: Generator<void, void, void>,
+        target: HTMLCanvasElement
+      ) => {
+        for (;;) {
+          if (steps.next().done) return;
+          if (pace !== RAF_PACE) {
+            // Make the browser rasterize what this step recorded now (a 1 px snapshot
+            // needs the canvas up to date), so the raster work is spread over the steps
+            // instead of landing in whichever call reads the canvas at the end.
+            createImageBitmap(target, 0, 0, 1, 1).then(
+              (bitmap) => bitmap.close(),
+              () => {}
+            );
+          }
+          await pace.slice();
+          if (!isModeAlive()) return;
+        }
+      };
 
       try {
         // Phase 1: Front faces (1 canvas per RAF frame — immediately crisp & visible)
@@ -471,16 +528,20 @@ export default function AwardsThrowableMedallions() {
               : Boolean(fallbackFrontMask & bit);
           if (alreadySent) continue;
 
-          await nextAnimationFrame();
+          await pace.frame();
           if (!isModeAlive()) return;
 
-          drawStoneFrontFace(
-            faceCanvas,
-            protoAwards[i],
-            i,
-            STONE_PALETTES[i],
-            fonts
+          await runDraw(
+            drawStoneFrontFaceSteps(
+              faceCanvas,
+              protoAwards[i],
+              i,
+              STONE_PALETTES[i],
+              fonts
+            ),
+            faceCanvas
           );
+          if (!isModeAlive()) return;
 
           if (mode === "worker") {
             const bitmap = await createImageBitmap(faceCanvas, {
@@ -518,17 +579,21 @@ export default function AwardsThrowableMedallions() {
               : Boolean(fallbackRearMask & bit);
           if (alreadySent) continue;
 
-          await nextAnimationFrame();
+          await pace.frame();
           if (!isModeAlive()) return;
 
-          drawStoneRearAlbedoOverlay(
-            faceCanvas,
-            protoAwards[i],
-            i,
-            protoAwards.length,
-            STONE_PALETTES[i],
-            fonts
+          await runDraw(
+            drawStoneRearAlbedoOverlaySteps(
+              faceCanvas,
+              protoAwards[i],
+              i,
+              protoAwards.length,
+              STONE_PALETTES[i],
+              fonts
+            ),
+            faceCanvas
           );
+          if (!isModeAlive()) return;
 
           const albedoSource: ArenaSurfaceSource =
             mode === "worker" || canBitmap
@@ -549,7 +614,7 @@ export default function AwardsThrowableMedallions() {
           if (isSoftware) {
             bumpSource = cloneCanvas(bumpCanvas);
           } else {
-            await nextAnimationFrame();
+            await pace.frame();
             if (!isModeAlive()) {
               if (
                 typeof ImageBitmap !== "undefined" &&
@@ -560,12 +625,15 @@ export default function AwardsThrowableMedallions() {
               return;
             }
 
-            drawStoneRearBumpOverlay(
-              bumpCanvas,
-              protoAwards[i],
-              i,
-              protoAwards.length,
-              fonts
+            await runDraw(
+              drawStoneRearBumpOverlaySteps(
+                bumpCanvas,
+                protoAwards[i],
+                i,
+                protoAwards.length,
+                fonts
+              ),
+              bumpCanvas
             );
 
             bumpSource =
@@ -620,6 +688,7 @@ export default function AwardsThrowableMedallions() {
     const startFallbackArena = async (needsReplacementCanvas: boolean) => {
       if (disposed || fallbackStarted) return;
       fallbackStarted = true;
+      markWarm();
 
       let targetCanvas: HTMLCanvasElement = initialCanvas;
       if (needsReplacementCanvas) {
@@ -735,6 +804,9 @@ export default function AwardsThrowableMedallions() {
             applyInteractiveState(msg.activeIndex, msg.cursorMode);
           } else if (msg.type === "grabState") {
             applyGrabState(msg.grabbing, msg.pointerId);
+          } else if (msg.type === "warm") {
+            bridge.warm = true;
+            markWarm();
           } else if (msg.type === "initError") {
             terminateArenaBridge(initialCanvas, bridge, false);
             activeBridge = null;
@@ -756,9 +828,10 @@ export default function AwardsThrowableMedallions() {
             reducedMotion: reducedMotionQuery.matches,
           });
           postToWorker({ type: "setVisible", visible });
+          if (bridge.warm) markWarm();
         }
 
-        void streamEngravedInlays("worker");
+        streamDone = streamEngravedInlays("worker", streamPace);
       } else {
         void startFallbackArena(false);
       }
@@ -1042,6 +1115,33 @@ export default function AwardsThrowableMedallions() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     reducedMotionQuery.addEventListener("change", onReducedMotionChange);
 
+    // Warm-up: build the arena (workers, shaders, synthesis, inlays, first off-screen
+    // draw) in idle time long before it scrolls into view, so showing it costs nothing.
+    // Scrolling here first still works as before: `initArena` is idempotent and the
+    // scroll-driven triggers below stay in place. The software tier runs the arena on
+    // the main thread and is left to the scroll-driven path.
+    const unregisterWarmup = registerWarmup(
+      "awards-arena",
+      async (ctx: WarmupContext) => {
+        if (disposed || !layerEnabled("awards-arena")) return;
+        if (getClientGpuTier() === "software") return;
+        if (!initialized) {
+          // The main-thread part (the engraved inlays) runs in the scheduler's slices.
+          streamPace = {
+            frame: () => ctx.checkpoint(),
+            slice: () => ctx.checkpoint(),
+          };
+          initArena();
+        }
+        if (!activeBridge) return; // main-thread fallback: nothing to wait for
+        await streamDone;
+        // From here on the work is in the arena and mineral workers and the GPU process.
+        ctx.handoff();
+        await warmPromise;
+      },
+      AWARDS_WARMUP_ORDER
+    );
+
     // Reuse an already-transferred worker canvas immediately on StrictMode remount,
     // or initialize immediately if already within the prewarm/viewport range on mount.
     if (
@@ -1087,6 +1187,8 @@ export default function AwardsThrowableMedallions() {
 
     return () => {
       disposed = true;
+      unregisterWarmup();
+      markWarm();
       prewarmObserver?.disconnect();
       visibilityObserver.disconnect();
       ro.disconnect();

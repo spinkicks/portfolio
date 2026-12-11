@@ -25,6 +25,13 @@ function cubicBezier(
   );
 }
 
+/** Runs a stepped draw to the end (the straight-through form of every `*Steps` function below). */
+function runToEnd(steps: Generator<void, void, void>): void {
+  for (;;) {
+    if (steps.next().done) return;
+  }
+}
+
 export function resolveLoadedFonts(): ResolvedFonts {
   if (typeof window === "undefined") {
     return {
@@ -679,11 +686,40 @@ export function drawStoneFrontFace(
   palette: MineralPalette,
   fonts: ResolvedFonts
 ): void {
+  runToEnd(drawStoneFrontFaceSteps(canvas, award, index, palette, fonts));
+}
+
+/**
+ * `drawStoneFrontFace` as a generator: the same canvas calls in the same order,
+ * with a yield between the layers so a warm-up can spend about 1 ms at a time
+ * (the straight-through form costs 14 to 39 ms in one task).
+ */
+export function* drawStoneFrontFaceSteps(
+  canvas: HTMLCanvasElement,
+  award: ProtoAward,
+  index: number,
+  palette: MineralPalette,
+  fonts: ResolvedFonts
+): Generator<void, void, void> {
   const size = canvas.width;
   const cx = size / 2;
   const cy = size / 2;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
+
+  // First use of a font family in a canvas shapes and caches its glyphs. Do that
+  // here, in its own step, with the exact fonts the title, issuer and year use.
+  ctx.save();
+  for (const font of [
+    `700 130px ${fonts.cormorant}`,
+    `700 60px ${fonts.sans}`,
+    `700 54px ${fonts.mono}`,
+  ]) {
+    ctx.font = font;
+    ctx.measureText(award.title);
+    yield;
+  }
+  ctx.restore();
 
   ctx.clearRect(0, 0, size, size);
   ctx.save();
@@ -702,6 +738,7 @@ export function drawStoneFrontFace(
   baseGrad.addColorStop(1, palette.inlayEdge);
   ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, size, size);
+  yield;
 
   // Subtle organic stone / kozo-linen micro-fibers & natural mineral flecks
   let seed = seedMix(palette.seed * 13 + 79);
@@ -721,6 +758,7 @@ export function drawStoneFrontFace(
     ctx.beginPath();
     ctx.arc(px, py, r, 0, Math.PI * 2);
     ctx.fill();
+    if (i % 130 === 129) yield;
   }
   ctx.restore();
 
@@ -780,8 +818,11 @@ export function drawStoneFrontFace(
     ctx.fill();
   }
 
+  yield;
+
   // 3. Hand-inked pressed botanical specimen emblem at top crown
   drawBotanicalEmblem(ctx, index, palette, cx, 188, 86);
+  yield;
 
   // 4. Razor-sharp upright Cormorant Serif award title fitted to circular chords
   const safeInnerR = 422;
@@ -829,6 +870,7 @@ export function drawStoneFrontFace(
     ctx.strokeText(line, cx, ly);
     ctx.fillText(line, cx, ly);
   });
+  yield;
 
   // 5. Minimal etched botanical leaf-bud divider rule (zero gold!)
   const ruleY = 668;
@@ -848,6 +890,7 @@ export function drawStoneFrontFace(
   ctx.quadraticCurveTo(cx, ruleY + 12, cx - 18, ruleY);
   ctx.closePath();
   ctx.fill();
+  yield;
 
   // 6. Crisp high-contrast Issuer engraving
   const issuerY = 742;
@@ -948,6 +991,20 @@ export function drawStoneRearAlbedoOverlay(
   palette: MineralPalette,
   fonts: ResolvedFonts
 ): void {
+  runToEnd(
+    drawStoneRearAlbedoOverlaySteps(canvas, award, index, totalCount, palette, fonts)
+  );
+}
+
+/** `drawStoneRearAlbedoOverlay` as a generator (same calls, same order, yields between layers). */
+export function* drawStoneRearAlbedoOverlaySteps(
+  canvas: HTMLCanvasElement,
+  award: ProtoAward,
+  index: number,
+  totalCount: number,
+  palette: MineralPalette,
+  fonts: ResolvedFonts
+): Generator<void, void, void> {
   const size = canvas.width;
   const cx = size / 2;
   const cy = size / 2;
@@ -986,6 +1043,7 @@ export function drawStoneRearAlbedoOverlay(
     3.6
   );
   drawRearBotanicalWreath(ctx, cx, cy, 366, palette.rearInk, 3.8);
+  yield;
 
   // Engraved central upright Cormorant `D · O` collector stone hallmark
   ctx.textAlign = "center";
@@ -995,6 +1053,7 @@ export function drawStoneRearAlbedoOverlay(
   ctx.fillText("D \u00B7 O", cx + 3, cy + 3.5);
   ctx.fillStyle = palette.rearInk;
   ctx.fillText("D \u00B7 O", cx, cy);
+  yield;
 
   // Subtle carved botanical seed ornament above and below `D · O`
   for (const oy of [332, 690]) {
@@ -1043,6 +1102,17 @@ export function drawStoneRearBumpOverlay(
   totalCount: number,
   fonts: ResolvedFonts
 ): void {
+  runToEnd(drawStoneRearBumpOverlaySteps(bumpCanvas, award, index, totalCount, fonts));
+}
+
+/** `drawStoneRearBumpOverlay` as a generator (same calls, same order, yields between layers). */
+export function* drawStoneRearBumpOverlaySteps(
+  bumpCanvas: HTMLCanvasElement,
+  award: ProtoAward,
+  index: number,
+  totalCount: number,
+  fonts: ResolvedFonts
+): Generator<void, void, void> {
   const bumpSize = bumpCanvas.width;
   const bCtx = bumpCanvas.getContext("2d");
   if (!bCtx) return;
@@ -1064,6 +1134,7 @@ export function drawStoneRearBumpOverlay(
   bCtx.stroke();
 
   drawRearBotanicalWreath(bCtx, cx, cy, 366, "#343434", 5.2);
+  yield;
 
   bCtx.textAlign = "center";
   bCtx.textBaseline = "middle";
