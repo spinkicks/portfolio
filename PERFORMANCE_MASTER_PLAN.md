@@ -2,6 +2,8 @@
 
 Written 2026-12-11. Execution starts on the owner's go and then runs straight through without check-ins.
 
+> **Status, 2026-12-11 (owner's decision O14 in [`docs/perf/DECISIONS.md`](docs/perf/DECISIONS.md)).** The order of work in Sections 5 and 6 is suspended. About ten hours into the run everything produced was Phase 0 tooling and no fix had landed, and the owner reopened the plan. Work now goes worst-first and lean: one visitor-facing problem at a time, starting with lag while scrolling; each fix is checked for the same look and a better number, then pushed to `perf/studio-v3` for the owner to try. Subagents are Sonnet 5.5 at high effort. The goals in Section 2, the no-quality-reduction rule and the platform invariants still hold. The task briefs stay as reference material for fixes, not as an order of work. Current state: [`docs/perf/RUNLOG.md`](docs/perf/RUNLOG.md).
+
 This file is the master plan: goals, rules, phase order and the task list. Each task has its own brief under [`docs/perf/tasks/`](docs/perf/tasks/INDEX.md). A subagent executing a task reads this file, [`docs/perf/DECISIONS.md`](docs/perf/DECISIONS.md), [`docs/perf/MEASUREMENT.md`](docs/perf/MEASUREMENT.md), [`docs/perf/tasks/CONVENTIONS.md`](docs/perf/tasks/CONVENTIONS.md) and its own brief. Nothing else is required reading.
 
 ---

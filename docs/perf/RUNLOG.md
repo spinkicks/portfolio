@@ -4,6 +4,20 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 
 "Verified" means a second agent re-ran the checks from a clean checkout and tried to break the work.
 
+## 2026-12-11: plan reopened by the owner (decision O14)
+
+All agents were stopped. Nothing half-done is on `perf/studio-v3`. Work now goes worst-first, starting with scroll lag; see O14.
+
+Parked, on local branches only (not pushed, not merged):
+
+| Branch | State |
+| --- | --- |
+| `perf/lane-0-lock` | Lock redesign `90ea812`: verified pass with follow-ups (no wrong-process kills possible; a handoff race costs 3 s; exit code 0 after its helper is killed). On top, unfinished and unverified: fix round and a no-window mode for gates (WIP `88322af`). Every checkout still runs the first lock (`4c9c6cf`), which works. |
+| `perf/lane-0-guards` | Stricter guards `6b0c628`: all checks pass, but hand-edited baseline files are not detected, so ruling O11 is not met as written. On top, unfinished: Tailwind scoped to application sources, old-browser file counted separately (WIP `adfb834`). Round 1 of the guards is merged and working. |
+| `perf/lane-0-harness` | Benchmark tool: reviewed as not yet trustworthy for frame metrics and comparisons; rework under rulings M1 to M8 partly done (WIP `30156ec`). Not needed for worst-first fixes. |
+| `perf/lane-0-registry-2` | Frame recorder follow-up 3, unfinished (WIP `34a5820`). Known open defect on the merged code: a long frame that began before `reset()` is counted after it. |
+| `perf/lane-0-hooks` | Test switches follow-up 3 `4fe4c9b`: committed, never built or run in a browser. |
+
 ## Phase 0
 
 | Task | State | Commits | Verified |
