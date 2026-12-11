@@ -20,6 +20,7 @@ export function loopToJson(s: LoopStats): LoopStatsJson {
     maxCostMs: s.maxCostMs,
     maxIntervalMs: s.maxIntervalMs,
     resumes: s.resumes,
+    rearms: s.rearms,
     lastTickMs: s.lastTickMs,
     prevBeginMs: s.prevBeginMs,
   };

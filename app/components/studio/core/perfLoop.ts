@@ -78,6 +78,7 @@ export function createLoopStats(key: LoopKey): LoopStats {
     wakeMs: 0,
     pendingMs: -1,
     pendingResume: false,
+    rearms: 0,
     resetAtMs: -Infinity,
   };
 }
@@ -101,8 +102,11 @@ export function beginTick(s: LoopStats, nowMs: number): number {
   s.pendingResume = false;
   if (s.prevBeginMs > 0) {
     const wake = s.wakeMs > s.prevEndMs ? s.wakeMs : nowMs;
-    if (!s.slept || wake - s.prevEndMs <= REARM_WINDOW_MS) s.pendingMs = nowMs - s.prevBeginMs;
-    else s.pendingResume = true;
+    if (!s.slept) s.pendingMs = nowMs - s.prevBeginMs;
+    else if (wake - s.prevEndMs <= REARM_WINDOW_MS) {
+      s.pendingMs = nowMs - s.prevBeginMs;
+      s.rearms++;
+    } else s.pendingResume = true;
   }
   return nowMs;
 }
@@ -154,6 +158,7 @@ export function resetLoopStats(s: LoopStats, nowMs: number): void {
   s.maxCostMs = 0;
   s.maxIntervalMs = 0;
   s.resumes = 0;
+  s.rearms = 0;
   s.prevBeginMs = 0;
   s.prevEndMs = 0;
   s.pendingMs = -1;

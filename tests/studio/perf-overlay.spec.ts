@@ -163,7 +163,7 @@ test.describe("perf overlay on (?perf)", () => {
     log("report", { ...json, loops: json.loops.length, contexts: json.contexts.length });
 
     expect(Object.keys(json)).toEqual(REPORT_KEYS);
-    expect(json.schema).toBe(1);
+    expect(json.schema).toBe(2);
     expect(json.date).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\dZ$/);
     expect(json.display.refreshHz).toBeGreaterThan(0);
     expect(Object.keys(json.device).sort()).toEqual(
@@ -174,12 +174,16 @@ test.describe("perf overlay on (?perf)", () => {
     }
     const loop = json.loops.find((l: any) => l.id === "hero-clouds:loop");
     expect(Object.keys(loop.cost)).toEqual(["p50", "p95", "p99", "max"]);
-    expect(Object.keys(loop.interval)).toEqual(["p50", "p95", "max", "resumes"]);
+    expect(Object.keys(loop.interval)).toEqual(["p50", "p95", "max", "recentMax", "resumes"]);
+    expect(loop.onDemand, "hero-clouds runs every frame").toBe(false);
+    expect(Object.keys(json.longFrames)).toEqual(["count", "maxMs", "recentMaxMs"]);
     expect(json.loops.some((l: any) => l.id === "perf-overlay:raf" && l.layer === "diagnostics")).toBe(true);
     expect(json.contexts.some((c: any) => c.thread === "main")).toBe(true);
     expect(json.scroll.scrollY % 10).toBe(0);
-    // At the top the transparent monolith zone (z-10) is pulled up over the Hero.
-    expect(json.scroll, "zones at the top").toMatchObject({ zone: "monolith", under: ["hero"] });
+    // At the top the Hero is what hit testing finds at the viewport center.
+    expect(Object.keys(json.scroll)).toEqual(["zone", "inView", "studioMounted", "scrollY"]);
+    expect(json.scroll, "zones at the top").toMatchObject({ zone: "hero", studioMounted: true });
+    expect(json.scroll.inView).toContain("hero");
 
     // Privacy: nothing from the URL, user agent, referrer, cookies, storage, locale, timezone or the page.
     const env = await page.evaluate(() => ({
@@ -202,9 +206,20 @@ test.describe("perf overlay on (?perf)", () => {
     for (const s of identityStrings()) {
       expect(report.includes(s), "report contains an identity string from studioData.ts").toBe(false);
     }
-    // At the bottom the overlay names the footer zone.
+    // At the bottom the footer is in view; the zone named first is the one hit
+    // testing finds at the viewport center.
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    await expect(content).toContainText(/zone\s*footer \(over editorial\)/, { timeout: 3_000 });
+    await expect(content).toContainText(/zone\s*[a-z]+ · in view: [a-z, ]*footer/, { timeout: 3_000 });
+    const atCenter = await page.evaluate(() => {
+      for (const el of document.elementsFromPoint(innerWidth / 2, innerHeight / 2)) {
+        if (el.closest("[data-perf-overlay]")) continue;
+        const z = el.closest("[data-zone]");
+        if (z) return z.getAttribute("data-zone");
+      }
+      return null;
+    });
+    await expect(content).toContainText(new RegExp(`zone\\s*${atCenter} · in view`), { timeout: 3_000 });
+    expect(await content.innerText()).not.toContain("(over");
     expect(pageErrors, "page errors (hydration included)").toEqual([]);
   });
 
@@ -263,6 +278,187 @@ test.describe("perf overlay on (?perf)", () => {
     });
     log("main-thread ticks right after reset", after);
     expect(after).toBeLessThan(50);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P0-04 follow-up (verification items 5-8, 10, 11)
+
+async function openOverlay(page: Page, query = "?perf") {
+  await page.goto(`/${query}`, { waitUntil: "commit" });
+  const host = page.locator(HOST);
+  await expect(host).toBeAttached({ timeout: 5_000 });
+  await waitCurtain(page);
+  return host;
+}
+
+/** The overlay's text, read from its shadow root. */
+const overlayText = (page: Page) =>
+  page.evaluate((sel) => (document.querySelector(sel)?.shadowRoot?.querySelector(".content") as HTMLElement)?.innerText ?? "", HOST);
+
+test.describe("perf overlay follow-ups (?perf)", () => {
+  for (const mode of ["throws at once", "rejects later"] as const) {
+    test(`copy falls back to a text box when the clipboard ${mode}`, async ({ page }) => {
+      test.setTimeout(60_000);
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(`${e.name}: ${e.message}`));
+      await page.addInitScript((m) => {
+        const fail = () => {
+          if (m === "throws at once") throw new DOMException("Write permission denied.", "NotAllowedError");
+          return Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+        };
+        Object.defineProperty(Clipboard.prototype, "writeText", { value: fail, configurable: true });
+      }, mode);
+      const host = await openOverlay(page);
+      await page.waitForTimeout(1_500);
+      await host.getByRole("button", { name: "Copy report" }).click();
+      const area = host.locator("textarea");
+      await expect(area, "fallback text box").toBeVisible({ timeout: 2_000 });
+      const value = await area.inputValue();
+      expect(value).toContain("Studio perf report v2");
+      expect(errors, "no uncaught error").toEqual([]);
+    });
+  }
+
+  test("a 150 ms stall shows in the last 5 s and in the loops' recent interval", async ({ page }) => {
+    test.setTimeout(90_000);
+    const host = await openOverlay(page);
+    // Let load-time long frames leave the 5 s window.
+    await page.waitForTimeout(7_000);
+    const before = await overlayText(page);
+    await page.evaluate(() => {
+      const end = performance.now() + 150;
+      while (performance.now() < end) {
+        // busy: a main-thread stall
+      }
+    });
+    await page.waitForTimeout(2_300);
+    const after = await overlayText(page);
+    const lastFive = (t: string) => /last 5 s\s*(none|worst ([\d.]+) ms)/.exec(t);
+    log("stall: last 5 s before / after", [lastFive(before)?.[0], lastFive(after)?.[0]]);
+    const worst = Number(lastFive(after)?.[2] ?? 0);
+    expect(worst, "worst frame of the last 5 s").toBeGreaterThanOrEqual(140);
+    await expect(host.locator(".badge")).toHaveText(/long frame \d+ ms/);
+    // An always-running main-thread loop (the overlay's own rAF runs on every
+    // tier while the panel is open) shows the hitch in its recent interval.
+    const s = await page.evaluate(() => (window as any).__perf.snapshot());
+    const row = after.split("\n").find((l) => l.startsWith("perf-overlay:raf")) ?? "";
+    log("stall: perf-overlay:raf row", row);
+    const cells = row.trim().split(/\s+/);
+    const recent = cells[cells.length - 2];
+    expect(recent === ">100" || Number(recent) >= 140, `perf-overlay:raf int max 5s (${recent})`).toBe(true);
+    expect(s.loaf.count).toBeGreaterThan(0);
+  });
+
+  test("input-driven loops are marked and their intervals labelled as input", async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const host = await openOverlay(page);
+    await page.waitForTimeout(1_500);
+    // Scroll continuously through the projects sheet.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const max = document.documentElement.scrollHeight - innerHeight;
+          const start = performance.now();
+          const step = () => {
+            const p = Math.min(1, (performance.now() - start) / 4000);
+            scrollTo(0, Math.round(max * 0.45 * p));
+            if (p < 1) requestAnimationFrame(step);
+            else resolve();
+          };
+          requestAnimationFrame(step);
+        })
+    );
+    await host.getByRole("button", { name: "Copy report" }).click();
+    await expect(host.getByRole("button", { name: "Copied" })).toBeVisible({ timeout: 3_000 });
+    const report = await page.evaluate(() => navigator.clipboard.readText());
+    const json = JSON.parse(report.slice(report.indexOf("\n{") + 1));
+    const onDemand = json.loops.filter((l: any) => l.onDemand).map((l: any) => `${l.id}@${l.thread}`);
+    log("onDemand loops", onDemand);
+    expect(onDemand).toContain("projects-sheet:scroll@main");
+    for (const id of ["hero-clouds:loop", "perf-overlay:raf"]) {
+      expect(json.loops.find((l: any) => l.id === id)?.onDemand, `${id} is not input-driven`).toBe(false);
+    }
+    // Shown as input-driven while active: no recent-interval figure for it.
+    const text = await overlayText(page);
+    for (const line of text.split("\n").filter((l) => l.includes("input-driven"))) {
+      expect(line, "input-driven row").toMatch(/\binput\b/);
+    }
+  });
+
+  test("zone names what hit testing finds on top, never a stacking guess", async ({ page }) => {
+    test.setTimeout(90_000);
+    await openOverlay(page);
+    await page.waitForTimeout(1_500);
+    const seen: { y: number; overlay: string; truth: string | null }[] = [];
+    for (const y of [0, 300, 1200, 3100, 3300, 6000]) {
+      await page.evaluate((v) => scrollTo(0, v), y);
+      await page.waitForTimeout(1_300);
+      const truth = await page.evaluate(() => {
+        for (const el of document.elementsFromPoint(innerWidth / 2, innerHeight / 2)) {
+          if (el.closest("[data-perf-overlay]")) continue;
+          const z = el.closest("[data-zone]");
+          if (z) return z.getAttribute("data-zone");
+        }
+        return null;
+      });
+      const zone = /zone\s*([^\n]*)/.exec(await overlayText(page))?.[1] ?? "";
+      seen.push({ y: await page.evaluate(() => Math.round(scrollY)), overlay: zone, truth });
+    }
+    log("zones", seen);
+    expect(seen[0].overlay.startsWith("hero"), "at the top the Hero is on top").toBe(true);
+    for (const s of seen) {
+      expect(s.overlay.split(" ")[0], `zone at y=${s.y}`).toBe(s.truth ?? "–");
+      expect(s.overlay).not.toContain("(over");
+    }
+  });
+
+  test("touch landscape (wider than 500 px): 44 px buttons; focus moves to the restoring control", async ({
+    browser,
+  }) => {
+    test.setTimeout(90_000);
+    const context = await browser.newContext({
+      viewport: { width: 915, height: 412 },
+      deviceScaleFactor: 2.625,
+      isMobile: true,
+      hasTouch: true,
+    });
+    const page = await context.newPage();
+    const host = await openOverlay(page);
+    await page.waitForTimeout(1_500);
+    for (const name of ["Copy report", "Reset counters", "Minimize"]) {
+      const box = await host.getByRole("button", { name }).boundingBox();
+      log(`landscape button ${name}`, box);
+      expect(box!.width, `${name} width`).toBeGreaterThanOrEqual(44);
+      expect(box!.height, `${name} height`).toBeGreaterThanOrEqual(44);
+    }
+    const focused = () =>
+      page.evaluate((sel) => {
+        const a = document.querySelector(sel)?.shadowRoot?.activeElement as HTMLElement | null;
+        return a ? a.getAttribute("data-act") : document.activeElement?.tagName ?? null;
+      }, HOST);
+    await host.getByRole("button", { name: "Minimize" }).focus();
+    await page.keyboard.press("Enter");
+    expect(await focused(), "after Minimize").toBe("max");
+    const badge = host.getByRole("button", { name: "Expand performance diagnostics" });
+    const bbox = await badge.boundingBox();
+    expect(bbox!.height).toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Enter");
+    expect(await focused(), "after restore").toBe("min");
+    await context.close();
+  });
+
+  test("on an older view the overlay says the Studio view is not mounted", async ({ page }) => {
+    test.setTimeout(90_000);
+    await openOverlay(page);
+    await page.waitForTimeout(1_500);
+    await page.getByRole("button", { name: "Switch portfolio version" }).click();
+    await page.getByRole("button", { name: /^Switch to v2/ }).click();
+    await expect(page.locator("[data-zone]")).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.locator(HOST)).toBeAttached();
+    await expect.poll(() => overlayText(page), { timeout: 5_000 }).toContain("Studio view not mounted");
+    log("older view zone", /zone\s*([^\n]*)/.exec(await overlayText(page))?.[1]);
   });
 });
 

@@ -50,6 +50,11 @@ export interface LoopStats extends LoopKey {
   pendingMs: number;
   /** The tick in progress follows a sleep. Internal. */
   pendingResume: boolean;
+  /**
+   * Ticks begun after a sleep but within REARM_WINDOW_MS of the previous tick's
+   * end (their gap counted as an interval): a loop with any is input-driven.
+   */
+  rearms: number;
   /** Time of the last reset; a tick that began before it is not counted. Internal. */
   resetAtMs: number;
 }
