@@ -9,7 +9,6 @@ import {
   isFrozen,
   layerNull,
   NULL_FILL,
-  type TestHooks,
 } from "./core/testHooks";
 import {
   synthesizeLimestoneGrain,
@@ -2274,7 +2273,7 @@ if (isDedicatedWorker) {
       case "init": {
         if (engine || initializing) return;
         initializing = true;
-        installWorkerHooks((msg as { hooks?: TestHooks }).hooks);
+        installWorkerHooks(msg.hooks);
         if (msg.perf && !perf) {
           perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
           perf.setDescribe(() => ({

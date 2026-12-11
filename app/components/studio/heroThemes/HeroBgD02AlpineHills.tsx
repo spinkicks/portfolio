@@ -10,27 +10,7 @@ import {
 } from "../gpuTier";
 import type { HeroBgProps } from "./types";
 import { loopProbe } from "../core/perfProbe";
-import { frameDt, isFrozen, layerEnabled, layerNull, NULL_FILL, nullDraw } from "../core/testHooks";
-
-/** One Hero plate: the image, nothing (`?without=hero-plates`), or a flat fill (`?null=1`). */
-function Plate({ src }: { src: string }) {
-  if (!layerEnabled("hero-plates")) return null;
-  if (layerNull("hero-plates")) {
-    return <div className="absolute inset-0" style={{ background: NULL_FILL }} />;
-  }
-  return (
-    <Image
-      src={src}
-      alt=""
-      fill
-      unoptimized
-      priority
-      draggable={false}
-      sizes="100vw"
-      className="object-cover object-center"
-    />
-  );
-}
+import { frameDt, isFrozen, layerEnabled, layerNull, nullDraw } from "../core/testHooks";
 
 const FOG_VERT_SRC = `#version 300 es
 precision highp float;
@@ -930,8 +910,22 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <Plate src="/hero/d02/sky-dawn.webp" />
-          {layerEnabled("hero-clouds") && (<div className="pointer-events-none absolute inset-x-0 top-0 h-[70%]">
+          <Image
+            src="/hero/d02/sky-dawn.webp"
+            alt=""
+            fill
+            unoptimized
+            priority
+            draggable={false}
+            sizes="100vw"
+            className="object-cover object-center"
+            data-perf-layer="hero-plates"
+            data-perf-null="hero-plates"
+          />
+          <div
+            className="pointer-events-none absolute inset-x-0 top-0 h-[70%]"
+            data-perf-layer="hero-clouds"
+          >
             <CloudShader
               className="h-full w-full"
               active={!paused}
@@ -946,7 +940,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
               skyBottomColor="#D6DCE1"
               cloudColor="#FBF8F2"
             />
-          </div>)}
+          </div>
         </div>
 
         {/* Layer 2: Distant misty blue-grey alpine mountain range silhouettes (0.65x parallax) */}
@@ -959,7 +953,18 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           }}
         >
           <div className="absolute inset-0 -translate-y-[9%] sm:translate-y-0">
-            <Plate src="/hero/d02/far-mountains.webp" />
+            <Image
+              src="/hero/d02/far-mountains.webp"
+              alt=""
+              fill
+              unoptimized
+              priority
+              draggable={false}
+              sizes="100vw"
+              className="object-cover object-center"
+              data-perf-layer="hero-plates"
+              data-perf-null="hero-plates"
+            />
           </div>
         </div>
 
@@ -973,7 +978,18 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           }}
         >
           <div className="absolute inset-0 scale-[1.06] -translate-y-[8%] sm:scale-100 sm:translate-y-0">
-            <Plate src="/hero/d02/mid-emerald-hills.webp" />
+            <Image
+              src="/hero/d02/mid-emerald-hills.webp"
+              alt=""
+              fill
+              unoptimized
+              priority
+              draggable={false}
+              sizes="100vw"
+              className="object-cover object-center"
+              data-perf-layer="hero-plates"
+              data-perf-null="hero-plates"
+            />
           </div>
         </div>
       </div>
@@ -993,7 +1009,18 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           }}
         >
           <div className="absolute inset-0 scale-[1.12] -translate-y-[10%] sm:scale-100 sm:translate-y-0">
-            <Plate src="/hero/d02/fg-emerald-ridge.webp" />
+            <Image
+              src="/hero/d02/fg-emerald-ridge.webp"
+              alt=""
+              fill
+              unoptimized
+              priority
+              draggable={false}
+              sizes="100vw"
+              className="object-cover object-center"
+              data-perf-layer="hero-plates"
+              data-perf-null="hero-plates"
+            />
           </div>
         </div>
 

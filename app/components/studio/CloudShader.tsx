@@ -7,7 +7,7 @@ import {
   type GpuTier,
 } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, layerNull, nullDraw } from "./core/testHooks";
+import { frameDt, layerEnabled, layerNull, nullDraw } from "./core/testHooks";
 
 export type CloudShaderProps = {
   className?: string;
@@ -710,7 +710,8 @@ export const CloudShader = ({
   useEffect(() => {
     const root = rootRef.current;
     const canvas = canvasRef.current;
-    if (!root || !canvas) return;
+    // `?without=hero-clouds` (P0-05): no context or loop (the element is hidden by the hooks style).
+    if (!root || !canvas || !layerEnabled("hero-clouds")) return;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;

@@ -168,11 +168,6 @@ export function nullDraw(
   }
 }
 
-/** `data-perf-null` attribute value for a DOM layer: `""` under `?null=1`, else absent. */
-export function nullAttr(id: string): "" | undefined {
-  return layerNull(id) ? "" : undefined;
-}
-
 /** `freezeMs ?? performance.now()`. */
 export function clockNow(): number {
   return FREEZE === null ? performance.now() : FREEZE;

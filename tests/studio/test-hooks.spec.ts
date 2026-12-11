@@ -170,6 +170,111 @@ async function decodeStats(browser: Browser, a: Buffer, b: Buffer | null): Promi
   }
 }
 
+/** Two captures at the current position: `freezeCss()`, two `__perf` sync cycles, screenshot. */
+async function twoShots(page: Page): Promise<Buffer[]> {
+  const out: Buffer[] = [];
+  for (let i = 0; i < 2; i += 1) {
+    await page.evaluate(async () => {
+      (window as any).__hooks.freezeCss();
+      const perf = (window as any).__perf;
+      await perf.sync();
+      await perf.sync();
+    });
+    out.push(await page.screenshot());
+  }
+  return out;
+}
+
+type Position = "top" | "awards" | "bottom";
+
+/** One load: two captures each at the top, with the Awards arena centred, and at the bottom. */
+async function captureLoad(browser: Browser, query: string, positions: Position[]): Promise<Record<string, Buffer[]>> {
+  const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  const page = await context.newPage();
+  try {
+    await openStudio(page, query);
+    await waitPerfReady(page);
+    await waitHooks(page);
+    await page.waitForTimeout(1_000);
+    const shots: Record<string, Buffer[]> = {};
+    if (positions.includes("top")) shots.top = await twoShots(page);
+    if (positions.includes("awards")) {
+      const y = await page.evaluate(() => {
+        const el = document.querySelector('section[aria-label^="Recognition"]')!;
+        const r = el.getBoundingClientRect();
+        return Math.round(r.top + window.scrollY - (window.innerHeight - r.height) / 2);
+      });
+      await scrollToY(page, y, 30);
+      // Hardware: wait for the grain and five stones; software: the arena draws on the main thread.
+      await waitForSnapshot(
+        page,
+        (s) =>
+          s.tier === "software" ||
+          (s.tasks as { id: string }[]).filter((t) => t.id.startsWith("awards-arena:mineral:")).length >= 6,
+        30_000
+      );
+      await page.waitForTimeout(2_500);
+      shots.awards = await twoShots(page);
+    }
+    if (positions.includes("bottom")) {
+      const max = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+      await scrollToY(page, max, 20);
+      await page.waitForTimeout(3_000);
+      shots.bottom = await twoShots(page);
+    }
+    return shots;
+  } finally {
+    await context.close();
+  }
+}
+
+/** Polls `sync()` + `snapshot()` until `ok` holds or the time runs out. */
+async function waitForSnapshot(page: Page, ok: (s: Snapshot) => boolean, timeoutMs: number): Promise<Snapshot> {
+  const deadline = Date.now() + timeoutMs;
+  let s = await syncedSnapshot(page);
+  while (!ok(s) && Date.now() < deadline) {
+    await page.waitForTimeout(500);
+    s = await syncedSnapshot(page);
+  }
+  return s;
+}
+
+/** Worst of all pairs among the four captures (two loads x two shots). */
+async function repeatStats(browser: Browser, shots: Buffer[]) {
+  let worst: DiffStats | null = null;
+  for (let i = 0; i < shots.length; i += 1) {
+    for (let j = i + 1; j < shots.length; j += 1) {
+      const s = shots[i].equals(shots[j]) ? null : await decodeStats(browser, shots[i], shots[j]);
+      if (s && (!worst || s.maxDiff > worst.maxDiff || s.over2 > worst.over2)) worst = s;
+    }
+  }
+  return worst
+    ? { identical: false, maxDiff: worst.maxDiff, over2Share: worst.over2 / worst.pixels, over8: worst.over8 }
+    : { identical: true, maxDiff: 0, over2Share: 0, over8: 0 };
+}
+
+/** Console errors and warnings, and page errors, from the first load. */
+function collectProblems(page: Page): string[] {
+  const out: string[] = [];
+  page.on("pageerror", (e) => out.push(`pageerror: ${e.message}`));
+  page.on("console", (m) => {
+    if (m.type() === "error" || m.type() === "warning") {
+      const url = m.location()?.url;
+      out.push(`${m.type()}: ${m.text()}${url ? ` @ ${new URL(url).pathname}` : ""}`);
+    }
+  });
+  return out;
+}
+
+/**
+ * Entries also present at e9a3af3 (before P0-05) with no parameter; listed in
+ * docs/perf/proofs/P0-05.md. Everything else fails the test.
+ */
+const BASELINE_CONSOLE: RegExp[] = [
+  // Vercel Web Analytics script, absent from the local production server.
+  /^error: Failed to load resource: the server responded with a status of 404 \(Not Found\) @ \/_vercel\/insights\/script\.js$/,
+];
+
 test.describe("test hooks off (no parameter)", () => {
   test("no __hooks without a hook parameter, also under ?perf", async ({ page }) => {
     test.setTimeout(60_000);
@@ -328,5 +433,101 @@ test.describe("test hooks on", () => {
     log("koi area", { clip, ...stats });
     expect(stats.uniform!.slice(0, 3), "koi area colour").toEqual([128, 128, 128]);
     expect(stats.maxDiff, "koi area is uniform").toBe(0);
+  });
+});
+
+test.describe("test hooks: hydration and console", () => {
+  for (const query of [
+    "",
+    "?only=hero-clouds",
+    "?only=koi&null=1",
+    "?without=awards-arena",
+    "?tier=software",
+    "?freeze=5000&seed=1",
+  ]) {
+    test(`load ${query || "(no parameter)"}: no page error, no console error or warning`, async ({ page }) => {
+      test.setTimeout(60_000);
+      const problems = collectProblems(page);
+      await openStudio(page, query);
+      await page.waitForTimeout(4_000);
+      if (query) expect(await page.evaluate(() => "__hooks" in window), "__hooks defined").toBe(true);
+      const unexpected = problems.filter((p) => !BASELINE_CONSOLE.some((re) => re.test(p)));
+      log(`console ${query || "(none)"}`, problems);
+      expect(unexpected).toEqual([]);
+    });
+  }
+});
+
+test.describe("test hooks: repeat beyond the monolith (?freeze=5000)", () => {
+  for (const tier of ["", "&tier=software"]) {
+    test(`top, awards and bottom repeat${tier ? " (software tier)" : ""}`, async ({ browser }) => {
+      test.setTimeout(300_000);
+      const query = `?freeze=5000&seed=1&perf=headless${tier}`;
+      const positions: Position[] = ["top", "awards", "bottom"];
+      const loads = [await captureLoad(browser, query, positions), await captureLoad(browser, query, positions)];
+      for (const pos of positions) {
+        const stats = await repeatStats(browser, [...loads[0][pos], ...loads[1][pos]]);
+        log(`repeat ${tier ? "software" : "hardware"} ${pos}`, stats);
+        // MEASUREMENT.md tolerance (as in the monolith check).
+        expect(stats.over8, `${pos}: pixels differing by more than 8/255`).toBe(0);
+        expect(stats.over2Share, `${pos}: share differing by more than 2/255`).toBeLessThanOrEqual(0.001);
+      }
+    });
+  }
+
+  test("?seed=2 at the top repeats and differs from ?seed=1", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const s1 = await captureLoad(browser, "?freeze=5000&seed=1&perf=headless", ["top"]);
+    const s2a = await captureLoad(browser, "?freeze=5000&seed=2&perf=headless", ["top"]);
+    const s2b = await captureLoad(browser, "?freeze=5000&seed=2&perf=headless", ["top"]);
+    const self2 = await repeatStats(browser, [...s2a.top, ...s2b.top]);
+    const vs1 = await decodeStats(browser, s1.top[0], s2a.top[0]);
+    log("repeat seed=2 top", self2);
+    log("seed=1 vs seed=2 top", { maxDiff: vs1.maxDiff, over2Share: vs1.over2 / vs1.pixels });
+    expect(self2.over8, "?seed=2 repeats").toBe(0);
+    expect(self2.over2Share).toBeLessThanOrEqual(0.001);
+    expect(vs1.maxDiff, "?seed=2 changes the picture").toBeGreaterThan(0);
+  });
+});
+
+test.describe("test hooks: disabled one-time work", () => {
+  test("?without=gallery-sky skips the sky sprite bakes in the shared paint queue", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const paintJobs = async (query: string) => {
+      const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const page = await context.newPage();
+      try {
+        await openStudio(page, query);
+        await waitPerfReady(page);
+        const y = await page.evaluate(() => {
+          const el = document.querySelector('section[aria-label^="Recognition"]')!;
+          return Math.round(el.getBoundingClientRect().top + window.scrollY - window.innerHeight * 0.3);
+        });
+        await scrollToY(page, y, 30);
+        // Wait until the queue has drained (count stable for 2 s).
+        let last = -1;
+        let s = await syncedSnapshot(page);
+        for (let i = 0; i < 20; i += 1) {
+          const n = (s.tasks as { id: string }[]).filter((t) => t.id.startsWith("gallery-mountains:paint:")).length;
+          if (n === last && n > 0) break;
+          last = n;
+          await page.waitForTimeout(2_000);
+          s = await syncedSnapshot(page);
+        }
+        const skyTicks = (s.loops as LoopJson[]).filter((l) => l.id === "gallery-sky:tick").reduce((n, l) => n + l.ticks, 0);
+        return { jobs: last, skyTicks, main2d: s.contexts.main.created["2d"] as number };
+      } finally {
+        await context.close();
+      }
+    };
+    const withSky = await paintJobs("?perf=headless");
+    const withoutSky = await paintJobs("?without=gallery-sky&perf=headless");
+    log("paint-queue jobs", { withSky, withoutSky });
+    expect(withSky.skyTicks, "sky ticks with the layer on").toBeGreaterThan(0);
+    expect(withoutSky.skyTicks, "sky ticks with the layer off").toBe(0);
+    // Paint-job counts also include timing-dependent repaints, so they are logged only.
+    // Every sky bake creates one 2D canvas: 3 ribbon sprites, 2 pollen, 1 swallow;
+    // plus the sky canvas's own context = 7 main-thread 2D contexts.
+    expect(withSky.main2d - withoutSky.main2d, "2D contexts not created without the sky").toBe(7);
   });
 });

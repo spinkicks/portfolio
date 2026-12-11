@@ -10,7 +10,7 @@ import React, {
 } from "react";
 import { protoExperiences, type ProtoExperience } from "./studioData";
 import { loopProbe } from "./core/perfProbe";
-import { isFrozen, layerEnabled, nullAttr } from "./core/testHooks";
+import { isFrozen, layerEnabled } from "./core/testHooks";
 
 const physicsProbeKey = { id: "experience-deck:physics", layer: "experience-deck" };
 
@@ -1292,7 +1292,7 @@ export default function StudioExperienceP3() {
                       ref={(el) => {
                         cardRefs.current[idx] = el;
                       }}
-                      data-perf-null={nullAttr("experience-deck")}
+                      data-perf-null="experience-deck"
                       role="button"
                       tabIndex={isFront ? 0 : -1}
                       aria-label={

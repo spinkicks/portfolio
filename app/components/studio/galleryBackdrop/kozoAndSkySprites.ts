@@ -703,6 +703,8 @@ export function enqueueKozoAndSkySprites(opts: {
       }
     });
   }, true);
+  // `?without=gallery-sky` (P0-05): only the paper tile; no sky sprite bakes.
+  if (!layerEnabled("gallery-sky")) return cancelKozo;
 
   const uniqueRibbonPairs: Array<readonly [RibbonVariant, RibbonPalette]> = [];
   const seenKeys = new Set<RibbonSpriteKey>();

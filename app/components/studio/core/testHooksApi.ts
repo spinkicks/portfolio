@@ -3,11 +3,22 @@
  * a hook parameter is in the URL, so none of it ships in the initial JS.
  *
  * - logs each invalid or ignored parameter once with `console.warn`;
- * - under `?null=1`, injects the style that flattens `data-perf-null` DOM layers;
+ * - injects the layer style: elements marked `data-perf-layer="<id>"` of a
+ *   disabled layer get `display: none` (their effects already created
+ *   nothing), and under `?null=1` elements marked `data-perf-null="<id>"` get
+ *   a flat fill with their content hidden. Applying this after hydration keeps
+ *   the first client render identical to the server HTML;
  * - defines `window.__hooks` = `{ hooks, freezeCss?, nullUnsupported? }`.
  */
 
-import { HOOKS, HOOKS_ACTIVE, NULL_FILL, type TestHooks } from "./testHooks";
+import {
+  HOOKS,
+  HOOKS_ACTIVE,
+  layerEnabled,
+  layerNull,
+  NULL_FILL,
+  type TestHooks,
+} from "./testHooks";
 
 /** Layer IDs from `docs/perf/tasks/CONVENTIONS.md`. */
 const LAYER_IDS =
@@ -68,10 +79,18 @@ function freezeCssAt(freezeMs: number): number {
 function installHooksApi(h: TestHooks): void {
   warnInvalid(new URLSearchParams(location.search), h);
   if (!HOOKS_ACTIVE) return;
-  if (h.nullFill && typeof document !== "undefined") {
-    // DOM layers under `?null=1` carry `data-perf-null`: content hidden, flat fill.
+  let css = "";
+  for (const id of LAYER_IDS) {
+    if (!layerEnabled(id)) css += `[data-perf-layer="${id}"]{display:none!important}`;
+    if (layerNull(id)) {
+      const sel = `[data-perf-null="${id}"]`;
+      // Images: their own content is pushed out of the box so only the fill shows.
+      css += `${sel}{background:${NULL_FILL}!important}${sel} *{visibility:hidden!important}img${sel}{object-position:-100000px 0!important}`;
+    }
+  }
+  if (css && typeof document !== "undefined") {
     const style = document.createElement("style");
-    style.textContent = `[data-perf-null]{background:${NULL_FILL}!important}[data-perf-null] *{visibility:hidden!important}`;
+    style.textContent = css;
     document.head.appendChild(style);
   }
   const api: Record<string, unknown> = { hooks: h };

@@ -24,7 +24,7 @@ import type {
   MineralWorkerSpec,
 } from "./awardsMineralWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
-import { hooksWire, layerEnabled, type TestHooks } from "./core/testHooks";
+import { hooksWire, layerEnabled } from "./core/testHooks";
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
@@ -176,7 +176,7 @@ function getOrCreateArenaWorker(
     };
 
     // `hooks` (P0-05) is sent only when a test parameter is set.
-    const initMsg: AwardsArenaWorkerIn & { hooks?: TestHooks } = {
+    const initMsg: AwardsArenaWorkerIn = {
       hooks: hooksWire(),
       type: "init",
       canvas: offscreen,

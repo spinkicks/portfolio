@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { archiveWorks, type ProtoProject } from "./studioData";
 import { loopProbe } from "./core/perfProbe";
-import { isFrozen, layerEnabled, nullAttr } from "./core/testHooks";
+import { isFrozen, layerEnabled } from "./core/testHooks";
 
 const springProbeKey = { id: "archive-preview:spring", layer: "archive-preview" };
 
@@ -758,7 +758,7 @@ export default function StudioArchiveM3() {
       >
         <div
           ref={previewFrameRef}
-          data-perf-null={nullAttr("archive-preview")}
+          data-perf-null="archive-preview"
           className={`inline-block rounded-[6px] border border-black/[0.09] bg-white p-[5px] shadow-[0_22px_54px_rgba(17,18,21,0.14),0_4px_14px_rgba(17,18,21,0.06)] transition-[opacity,transform] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isPreviewVisible
               ? "scale-100 opacity-100"

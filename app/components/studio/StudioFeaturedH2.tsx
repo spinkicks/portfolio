@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, isFrozen, layerEnabled, layerNull, nullAttr, nullDraw } from "./core/testHooks";
+import { frameDt, isFrozen, layerEnabled, layerNull, nullDraw } from "./core/testHooks";
 import {
   ATMOS_MIN_INTERVAL_MS,
   ATMOS_RENDER_SCALE,
@@ -65,7 +65,9 @@ export default function StudioFeaturedH2() {
   const whisperRefs = useRef<(HTMLParagraphElement | null)[]>([]);
 
   useEffect(() => {
-    if (warmImages) return;
+    // `?without=projects-sheet` (P0-05): no warm-up, effects or loops; the
+    // section is hidden by the hooks style after hydration.
+    if (warmImages || !layerEnabled("projects-sheet")) return;
     let warmRaf = 0;
     if (typeof window !== "undefined" && window.scrollY > 400) {
       warmRaf = window.requestAnimationFrame(() => setWarmImages(true));
@@ -83,7 +85,14 @@ export default function StudioFeaturedH2() {
     const sheetEl = sheetRef.current;
     const atmosCanvas = atmosCanvasRef.current;
     const trackEl = trackRef.current;
-    if (!sectionEl || !viewportEl || !sheetEl || !atmosCanvas || !trackEl) {
+    if (
+      !sectionEl ||
+      !viewportEl ||
+      !sheetEl ||
+      !atmosCanvas ||
+      !trackEl ||
+      !layerEnabled("projects-sheet")
+    ) {
       return;
     }
 
@@ -1053,6 +1062,7 @@ export default function StudioFeaturedH2() {
       ref={sectionRef}
       data-no-nested-scroll="true"
       data-zone="featured"
+      data-perf-layer="projects-sheet"
       aria-label="Projects"
       className="pointer-events-none relative z-0 min-h-[max(190lvh,calc(92lvh+480px))] w-full bg-transparent text-[#13202E] md:min-h-[480lvh]"
     >
@@ -1064,7 +1074,7 @@ export default function StudioFeaturedH2() {
         {/* 1:1 thelinestudio.com +15deg slanted Dawn Sky -> Kozo Washi paper sheet rising OVER the pinned Koi Pond */}
         <div
           ref={sheetRef}
-          data-perf-null={nullAttr("projects-sheet")}
+          data-perf-null="projects-sheet"
           className="relative flex h-auto w-full origin-top-left flex-col justify-start md:h-full md:justify-center"
           style={{
             transform: "translate3d(15%, 110lvh, 0) rotate(15deg)",

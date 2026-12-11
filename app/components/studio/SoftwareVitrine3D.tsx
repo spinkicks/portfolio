@@ -3,7 +3,7 @@
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, isFrozen, nullAttr } from "./core/testHooks";
+import { frameDt, isFrozen } from "./core/testHooks";
 
 export type SoftwareVitrineController = {
   setTargetAngle: (rad: number) => void;
@@ -287,7 +287,7 @@ export default function SoftwareVitrine3D({
   return (
     <div
       aria-label="Interactive spinning 3D optical crystal botanical terrarium"
-      data-perf-null={nullAttr("terrarium")}
+      data-perf-null="terrarium"
       className="relative z-20 flex h-[min(86svh,780px)] w-[min(94vw,780px)] items-center justify-center select-none"
       style={
         {

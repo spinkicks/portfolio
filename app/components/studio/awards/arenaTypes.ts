@@ -5,6 +5,7 @@ import type {
   StoneMineralPayload,
 } from "../awardsMineralWorker";
 import type { GpuTier } from "../gpuTier";
+import type { TestHooks } from "../core/testHooks";
 
 export type { MineralPattern, RGB };
 
@@ -59,6 +60,8 @@ export type AwardsArenaWorkerIn =
       gpuTier?: GpuTier;
       /** Frame registry (P0-03): sent only under `?perf`. */
       perf?: boolean;
+      /** Test hooks (P0-05): sent only when a hook parameter is present. */
+      hooks?: TestHooks;
     }
   | {
       type: "resize";

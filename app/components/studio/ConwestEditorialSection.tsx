@@ -3,7 +3,7 @@
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
-import { layerEnabled, nullAttr } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
 
 const HEADLINE_WORDS = [
   "Real",
@@ -377,7 +377,7 @@ export default function ConwestEditorialSection({
       }
     >
       <div
-        data-perf-null={nullAttr("editorial")}
+        data-perf-null="editorial"
         className="sticky top-0 grid h-lvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]"
       >
         {/* Background Editorial Headline (z-1) */}
