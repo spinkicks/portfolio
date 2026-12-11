@@ -1074,7 +1074,7 @@ export default function StudioFeaturedH2() {
             </div>
 
             {/* Horizontal Editorial Track (native touch swipe on < 768px, kinetic velocity-skew runway on desktop) */}
-            <div className="relative z-10 w-full overflow-x-auto snap-x snap-mandatory touch-pan-x [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible md:pt-[52px] md:snap-none md:touch-auto">
+            <div className="relative z-10 w-full overflow-x-auto overflow-y-hidden overscroll-x-contain snap-x snap-mandatory touch-auto py-1 -my-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:overflow-visible md:overscroll-auto md:py-0 md:my-0 md:pt-[52px] md:snap-none">
               <div
                 ref={trackRef}
                 className="relative flex w-max items-center gap-5 px-[clamp(1.5rem,6.5vw,6.5rem)] md:gap-[7vw]"

@@ -76,7 +76,7 @@ export default function HeroCopyEmail() {
           : `Copy email ${identity.email}`
       }
       title={copied ? "Copied" : `Copy ${identity.email}`}
-      className="inline-flex min-h-10 cursor-pointer items-center gap-2 border border-black/15 bg-white/85 px-2.5 font-mono text-xs text-[#0A0B0F]/75 backdrop-blur-sm transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:px-3"
+      className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 bg-transparent px-1 font-mono text-xs tracking-[-0.01em] text-[#0A0B0F]/80 transition-colors hover:text-[#0A0B0F] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-[#0A0B0F]/60 sm:min-h-9"
     >
       <span aria-live="polite">
         {copied ? "Copied" : identity.email}

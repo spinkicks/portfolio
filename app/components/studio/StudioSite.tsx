@@ -124,7 +124,7 @@ export default function StudioSite({
         />
         <section className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]">
           {/* Top-left copy-email + GitHub utility & top-right unified "v" switcher — anchored inside Hero so they vanish cleanly under the rising liquid wave */}
-          <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2 sm:left-6 sm:top-6">
+          <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2.5 sm:left-6 sm:top-6">
             <HeroCopyEmail />
             <a
               href={GITHUB_HREF}
@@ -132,11 +132,11 @@ export default function StudioSite({
               rel="noopener noreferrer"
               aria-label="GitHub profile"
               title="GitHub"
-              className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-black/15 bg-white/85 px-2.5 font-mono text-xs text-[#0A0B0F]/75 backdrop-blur-sm transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:px-3"
+              className="inline-flex min-h-10 min-w-9 cursor-pointer items-center justify-center bg-transparent text-[#0A0B0F]/75 transition-colors hover:text-[#0A0B0F] focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-4 focus-visible:outline-[#0A0B0F]/60 sm:min-h-9 sm:min-w-8"
             >
               <span
                 aria-hidden="true"
-                className="h-3.5 w-3.5 shrink-0 bg-current"
+                className="h-4 w-4 shrink-0 bg-current"
                 style={{
                   maskImage: 'url("/icons/github.svg")',
                   WebkitMaskImage: 'url("/icons/github.svg")',
@@ -148,7 +148,6 @@ export default function StudioSite({
                   WebkitMaskPosition: "center",
                 }}
               />
-              <span className="hidden min-[380px]:inline">GitHub</span>
             </a>
           </div>
           <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-40 sm:right-6 sm:top-6">
