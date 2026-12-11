@@ -50,6 +50,10 @@ export function VersionSwitcher({
   }, [open]);
 
   const isV0Current = current === "v0";
+  const isDarkSurface = current !== "v3";
+  const focusOutlineClass = isDarkSurface
+    ? "focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-white/60"
+    : "focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[#0A0B0F]/60";
 
   return (
     <div
@@ -70,7 +74,9 @@ export function VersionSwitcher({
           fontFamily:
             'var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace',
         }}
-        className="absolute right-0 top-0 flex w-10 flex-col border border-black/15 bg-white/88 text-[#0A0B0F] shadow-[0_2px_10px_rgba(0,0,0,0.06)] backdrop-blur-sm sm:w-9"
+        className={`absolute right-0 top-0 flex w-10 flex-col bg-transparent sm:w-9 ${
+          isDarkSurface ? "text-white" : "text-[#0A0B0F]"
+        }`}
       >
         <button
           type="button"
@@ -99,12 +105,18 @@ export function VersionSwitcher({
               onSelect("v0");
             }
           }}
-          className={`inline-flex min-h-10 w-full cursor-pointer items-center justify-center text-xs transition-colors sm:min-h-9 ${
+          className={`inline-flex min-h-10 w-full cursor-pointer items-center justify-center bg-transparent text-xs transition-colors sm:min-h-9 ${focusOutlineClass} ${
             open
               ? isV0Current
-                ? "bg-black/[0.07] font-semibold text-[#0A0B0F]"
-                : "text-[#0A0B0F]/70 hover:bg-black/[0.04] hover:text-[#0A0B0F]"
-              : "font-medium text-[#0A0B0F]/80 hover:text-[#0A0B0F]"
+                ? isDarkSurface
+                  ? "font-semibold text-white"
+                  : "font-semibold text-[#0A0B0F]"
+                : isDarkSurface
+                  ? "text-white/55 hover:text-white"
+                  : "text-[#0A0B0F]/55 hover:text-[#0A0B0F]"
+              : isDarkSurface
+                ? "font-medium text-white/80 hover:text-white"
+                : "font-medium text-[#0A0B0F]/80 hover:text-[#0A0B0F]"
           }`}
         >
           <span className="inline-flex items-center justify-center">
@@ -150,10 +162,14 @@ export function VersionSwitcher({
                       onSelect(id);
                     }
                   }}
-                  className={`inline-flex min-h-10 w-full cursor-pointer items-center justify-center border-t border-black/10 text-xs transition-colors sm:min-h-9 ${
+                  className={`inline-flex min-h-9 w-full cursor-pointer items-center justify-center bg-transparent text-xs transition-colors sm:min-h-8 ${focusOutlineClass} ${
                     isCurrent
-                      ? "bg-black/[0.07] font-semibold text-[#0A0B0F]"
-                      : "text-[#0A0B0F]/65 hover:bg-black/[0.04] hover:text-[#0A0B0F]"
+                      ? isDarkSurface
+                        ? "font-semibold text-white"
+                        : "font-semibold text-[#0A0B0F]"
+                      : isDarkSurface
+                        ? "text-white/55 hover:text-white"
+                        : "text-[#0A0B0F]/55 hover:text-[#0A0B0F]"
                   }`}
                 >
                   {id}
