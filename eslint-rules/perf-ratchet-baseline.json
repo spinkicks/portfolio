@@ -1,0 +1,176 @@
+{
+  "app/components/studio/AsciiKoiPondCanvas.tsx": {
+    "raf": 0,
+    "scrollListener": 0,
+    "layoutRead": 2,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/AwardsThrowableMedallions.tsx": {
+    "raf": 1,
+    "scrollListener": 0,
+    "layoutRead": 3,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/CloudShader.tsx": {
+    "raf": 7,
+    "scrollListener": 1,
+    "layoutRead": 8,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/ConwestEditorialSection.tsx": {
+    "raf": 1,
+    "scrollListener": 1,
+    "layoutRead": 1,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/CustomWindCursor.tsx": {
+    "raf": 6,
+    "scrollListener": 1,
+    "layoutRead": 4,
+    "hotLayoutRead": 2
+  },
+  "app/components/studio/FaceParticleStage.tsx": {
+    "raf": 5,
+    "scrollListener": 0,
+    "layoutRead": 12,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/MonumentRidgelineFooter.tsx": {
+    "raf": 1,
+    "scrollListener": 1,
+    "layoutRead": 4,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/NovapharmWaveOverlay.tsx": {
+    "raf": 3,
+    "scrollListener": 1,
+    "layoutRead": 4,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/RidgelineDitherFooter.tsx": {
+    "raf": 2,
+    "scrollListener": 0,
+    "layoutRead": 2,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/ScrollMonolithSection.tsx": {
+    "raf": 3,
+    "scrollListener": 2,
+    "layoutRead": 10,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/SmoothScrollDamper.tsx": {
+    "raf": 2,
+    "scrollListener": 1,
+    "layoutRead": 7,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/SoftwareVitrine3D.tsx": {
+    "raf": 2,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/StudioArchiveM3.tsx": {
+    "raf": 2,
+    "scrollListener": 1,
+    "layoutRead": 6,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/StudioEntryCurtain.tsx": {
+    "raf": 1,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/StudioExperienceP3.tsx": {
+    "raf": 2,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/StudioFeaturedH2.tsx": {
+    "raf": 7,
+    "scrollListener": 1,
+    "layoutRead": 10,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/StudioGalleryBackdrop.tsx": {
+    "raf": 3,
+    "scrollListener": 2,
+    "layoutRead": 3,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/asciiKoiPondWorker.ts": {
+    "raf": 3,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/awards/medallionTextures.ts": {
+    "raf": 0,
+    "scrollListener": 0,
+    "layoutRead": 1,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/awards/softwareMineralArena.ts": {
+    "raf": 2,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/awardsArenaWorker.ts": {
+    "raf": 3,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/galleryBackdrop/kozoAndSkySprites.ts": {
+    "raf": 5,
+    "scrollListener": 1,
+    "layoutRead": 4,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/galleryBackdrop/watercolorMountains.ts": {
+    "raf": 0,
+    "scrollListener": 0,
+    "layoutRead": 3,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/heroThemes/HeroBgD02AlpineHills.tsx": {
+    "raf": 8,
+    "scrollListener": 2,
+    "layoutRead": 1,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/monolithWorker.ts": {
+    "raf": 4,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/softwareFaceWorker.ts": {
+    "raf": 3,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/softwareKoiPond.ts": {
+    "raf": 3,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/windFluidWorker.ts": {
+    "raf": 1,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/worker.ts": {
+    "raf": 6,
+    "scrollListener": 0,
+    "layoutRead": 0,
+    "hotLayoutRead": 0
+  }
+}
