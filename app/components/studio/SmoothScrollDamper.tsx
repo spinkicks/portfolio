@@ -5,29 +5,39 @@ import { getClientGpuTier } from "./gpuTier";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
 import { loopProbe } from "./core/perfProbe";
+import {
+  parseScrollMode,
+  visibleStep,
+  WheelClassifier,
+  WheelSmoother,
+  WHEEL_SCALE,
+} from "./scrollDamperCore";
 
 /**
  * Global wheel damper that slows vertical wheel scrolling by 25% (0.75x)
  * with frame-rate-independent exponential smoothing and zero React re-renders.
+ * The stepping maths lives in `scrollDamperCore.ts` (unit-tested at 60, 120 and
+ * 240 Hz); this file is the DOM glue.
  *
  * Yields immediately and resyncs whenever native scrollbar drags, keyboard
  * navigation, touch gestures, or programmatic scrollTo calls move window.scrollY,
- * and auto-sleeps at 0% CPU once settled.
+ * and sleeps once the remaining distance is under one device pixel.
  *
  * Performance architecture:
- * - Zero layout reads (`scrollHeight` / `innerHeight`) inside the 120Hz RAF loop;
- *   `maxScroll` is cached via ResizeObserver(html, body), window.resize, and a
- *   500ms lazy staleness check on wheel events.
- * - Two-level `hasScrollableAncestor` cache (250ms last-target fast path +
- *   300ms per-Element WeakMap + non-scrollable tag fast-skip) eliminates >95%
- *   of `getComputedStyle()` calls during scrolling.
+ * - Zero layout reads in the wheel handler and the frame loop. `maxScroll` and
+ *   the device pixel ratio are cached and refreshed only in
+ *   ResizeObserver(html, body) and window.resize. The one `window.scrollY` read
+ *   per frame (external-scroll detection) is the only read left; there is no
+ *   read-back after the write.
+ * - Scrollable-ancestor checks never read geometry for an unknown element: the
+ *   element is handed to a ResizeObserver, which classifies it after layout
+ *   (observer callbacks are where geometry reads belong) and caches the answer.
+ * - `?scroll=native` (damper off) and `?scroll=wheel` (only mouse-wheel notches
+ *   are smoothed, touchpad streams stay native) are test switches for feeling
+ *   alternatives; with no parameter nothing differs.
  */
-const WHEEL_SCALE = 0.75;
-const DAMP_RATE = 12;
-const SETTLE_EPSILON = 0.35;
-const EXTERNAL_SCROLL_EPSILON = 0.5;
+const EXTERNAL_SCROLL_EPSILON = 1;
 const LINE_HEIGHT_PX = 16;
-const MAX_SCROLL_STALE_MS = 5000;
 const LAST_TARGET_CACHE_TTL_MS = 15000;
 const NODE_SCROLLABLE_CACHE_TTL_MS = 15000;
 
@@ -98,7 +108,17 @@ function canElementScrollInDirection(node: Element, deltaY: number): boolean {
   return node.scrollTop + node.clientHeight < node.scrollHeight - 1;
 }
 
-function isScrollableContainer(node: Element, now: number): boolean {
+/**
+ * Whether `node` is a vertical scroll container, from the cache only. An
+ * unknown node is reported as not scrollable and handed to `onMiss`, which
+ * classifies it later from an observer callback (no geometry or style read
+ * on the wheel path).
+ */
+function isScrollableContainer(
+  node: Element,
+  now: number,
+  onMiss: (node: Element) => void
+): boolean {
   if (NON_SCROLLABLE_TAGS.has(node.tagName)) {
     return false;
   }
@@ -108,18 +128,20 @@ function isScrollableContainer(node: Element, now: number): boolean {
     return cached.scrollable;
   }
 
-  let scrollable = false;
+  onMiss(node);
+  return false;
+}
+
+/** Geometry and style read; call only from an observer callback. */
+function measureScrollableContainer(node: Element): boolean {
   // Fast geometric check before touching getComputedStyle (avoids RecalcStyle on non-overflowing nodes)
   if (node.clientHeight > 0 && node.scrollHeight > node.clientHeight + 1) {
     const overflowY = window.getComputedStyle(node).overflowY;
-    scrollable =
-      overflowY === "auto" ||
-      overflowY === "scroll" ||
-      overflowY === "overlay";
+    return (
+      overflowY === "auto" || overflowY === "scroll" || overflowY === "overlay"
+    );
   }
-
-  nodeScrollableCache.set(node, { scrollable, ts: now });
-  return scrollable;
+  return false;
 }
 
 export default function SmoothScrollDamper() {
@@ -132,21 +154,25 @@ export default function SmoothScrollDamper() {
     }
     // `?without=damper` (P0-05): native scrolling, no listener or loop.
     if (!layerEnabled("damper")) return;
+    // `?scroll=native`: the same, to feel native scrolling next to the damper.
+    const scrollMode = parseScrollMode(window.location.search);
+    if (scrollMode === "native") return;
+    // `?scroll=wheel`: classify each gesture; touchpad streams pass through.
+    const classifier = scrollMode === "wheel" ? new WheelClassifier() : null;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
 
     let rafId = 0;
-    let active = false;
-    let currentY = window.scrollY;
-    let targetY = window.scrollY;
-    let lastWrittenY = window.scrollY;
-    let lastTime = 0;
+    const smoother = new WheelSmoother();
+    smoother.sync(window.scrollY);
 
-    // Cached scroll bounds — NEVER read document.documentElement.scrollHeight inside RAF tick()
+    // Cached geometry, refreshed only in ResizeObserver / resize.
     let cachedInnerHeight = window.innerHeight;
     let cachedMaxScroll = 0;
-    let lastMaxScrollMeasureMs = 0;
+    // One device pixel in CSS px: the smallest visible step and the settle distance.
+    let devicePx = visibleStep(window.devicePixelRatio);
+    let cachedDpr = window.devicePixelRatio || 1;
 
     // Level-1 fast cache for consecutive wheel events sharing the same target
     let lastWheelTarget: EventTarget | null = null;
@@ -154,13 +180,37 @@ export default function SmoothScrollDamper() {
     let lastWheelScrollableNode: Element | null = null;
     let lastWheelCheckMs = 0;
 
-    const measureMaxScroll = (now = performance.now()) => {
+    const measureMaxScroll = () => {
       cachedInnerHeight = window.innerHeight;
+      cachedDpr = window.devicePixelRatio || 1;
+      devicePx = visibleStep(cachedDpr);
       cachedMaxScroll = Math.max(
         0,
         document.documentElement.scrollHeight - cachedInnerHeight
       );
-      lastMaxScrollMeasureMs = now;
+    };
+
+    // Unknown ancestors are classified here, after layout, then dropped from
+    // the observer; the answer is cached for NODE_SCROLLABLE_CACHE_TTL_MS.
+    const pendingNodes = new Set<Element>();
+    const classifyObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver((entries) => {
+            const now = performance.now();
+            for (const entry of entries) {
+              const el = entry.target;
+              classifyObserver?.unobserve(el);
+              pendingNodes.delete(el);
+              const scrollable = measureScrollableContainer(el);
+              nodeScrollableCache.set(el, { scrollable, ts: now });
+              if (scrollable) lastWheelTarget = null;
+            }
+          })
+        : null;
+    const queueClassify = (node: Element) => {
+      if (!classifyObserver || pendingNodes.has(node)) return;
+      pendingNodes.add(node);
+      classifyObserver.observe(node);
     };
 
     const hasScrollableAncestor = (
@@ -214,8 +264,10 @@ export default function SmoothScrollDamper() {
         if (i <= noNestedScrollIdx && !isExplicitScrollableNode(cur)) {
           continue;
         }
+        // Geometry is read only for a node already classified as a scroll
+        // container (none in the production Studio DOM).
         if (
-          isScrollableContainer(cur, now) &&
+          isScrollableContainer(cur, now, queueClassify) &&
           canElementScrollInDirection(cur, deltaY)
         ) {
           foundScrollableNode = cur;
@@ -237,6 +289,10 @@ export default function SmoothScrollDamper() {
     const origScrollTo = window.scrollTo;
     let isDamperWrite = false;
 
+    // One write per frame, and no read-back: `scrollTo` already brings layout
+    // up to date to clamp the offset, and the next frame's single `scrollY`
+    // read (external-scroll detection) tolerates the browser snapping the value
+    // to a device pixel (EXTERNAL_SCROLL_EPSILON).
     const writeScrollY = (y: number) => {
       isDamperWrite = true;
       try {
@@ -246,7 +302,6 @@ export default function SmoothScrollDamper() {
       } finally {
         isDamperWrite = false;
       }
-      lastWrittenY = window.scrollY;
     };
 
     const tickProbe = loopProbe({ id: "damper:tick", layer: "damper" });
@@ -256,19 +311,14 @@ export default function SmoothScrollDamper() {
         rafId = 0;
       }
       tickProbe.setActive(false);
-      active = false;
-      lastTime = 0;
-      const y = window.scrollY;
-      currentY = y;
-      targetY = y;
-      lastWrittenY = y;
+      smoother.sync(window.scrollY);
     };
 
     // Yield immediately before external programmatic window.scrollTo calls (including smooth scrollTo(0, 0))
     const patchedScrollTo: typeof window.scrollTo = function (
       ...args: unknown[]
     ) {
-      if (!isDamperWrite && active) {
+      if (!isDamperWrite && smoother.active) {
         stopAndSync();
       }
       Reflect.apply(origScrollTo, window, args);
@@ -278,44 +328,31 @@ export default function SmoothScrollDamper() {
     const tick = (now: number) => {
       const t0 = tickProbe.begin();
       rafId = 0;
-      if (!active || reduceMotion) {
+      if (!smoother.active || reduceMotion) {
         stopAndSync();
         tickProbe.end(t0, false);
         return;
       }
 
       // Immediately yield if scrollbar drag, keyboard, touch, or programmatic scrollTo moved the page
-      if (Math.abs(window.scrollY - lastWrittenY) > EXTERNAL_SCROLL_EPSILON) {
+      if (Math.abs(window.scrollY - smoother.written) > EXTERNAL_SCROLL_EPSILON) {
         stopAndSync();
         tickProbe.end(t0, false);
         return;
       }
 
-      const dt =
-        lastTime === 0
-          ? 1 / 60
-          : Math.min(Math.max((now - lastTime) * 0.001, 0.001), 0.05);
-      lastTime = now;
-
-      // Uses cached maxScroll — ZERO documentElement.scrollHeight reads inside RAF
-      if (targetY < 0) targetY = 0;
-      else if (targetY > cachedMaxScroll) targetY = cachedMaxScroll;
+      // Uses cached maxScroll — no document.documentElement.scrollHeight read inside RAF
+      smoother.clamp(cachedMaxScroll);
 
       // `?freeze` (P0-05): snap to the target (kinematics only).
-      const alpha = isFrozen() ? 1 : 1 - Math.exp(-dt * DAMP_RATE);
-      currentY += (targetY - currentY) * alpha;
-
-      if (Math.abs(targetY - currentY) < SETTLE_EPSILON) {
-        currentY = targetY;
-        writeScrollY(currentY);
-        active = false;
-        lastTime = 0;
+      const r = smoother.step(now, devicePx, isFrozen());
+      if (r.write) writeScrollY(r.y);
+      if (r.done) {
         tickProbe.setActive(false);
         tickProbe.end(t0, true);
         return;
       }
 
-      writeScrollY(currentY);
       rafId = requestAnimationFrame(tick);
       tickProbe.end(t0, true);
     };
@@ -327,15 +364,18 @@ export default function SmoothScrollDamper() {
       if (e.deltaY === 0 || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
 
       const now = performance.now();
+      // `?scroll=wheel`: a touchpad stream is left to the browser (no
+      // preventDefault); a running damper yields to it.
+      if (
+        classifier !== null &&
+        classifier.classify(e.deltaMode, e.deltaY, cachedDpr, now) === "touchpad"
+      ) {
+        if (smoother.active) stopAndSync();
+        return;
+      }
       if (hasScrollableAncestor(e.target, e.deltaY, now)) return;
 
-      // Lazily refresh cached maxScroll only when stale (>500ms) or still unmeasured
-      if (
-        cachedMaxScroll <= 0 ||
-        now - lastMaxScrollMeasureMs > MAX_SCROLL_STALE_MS
-      ) {
-        measureMaxScroll(now);
-      }
+      // maxScroll comes from the cache (ResizeObserver / resize), never a read here
       if (cachedMaxScroll <= 0) return;
 
       let deltaY = e.deltaY;
@@ -347,40 +387,28 @@ export default function SmoothScrollDamper() {
 
       e.preventDefault();
 
-      // Resync if idle or if external scroll moved window.scrollY since our last write
+      // The event's own timestamp (same clock as the rAF timestamps), so the
+      // first step of a gesture measures the real time since the input. A
+      // missing or implausible stamp falls back to now.
+      const stamp = e.timeStamp;
+      const eventMs = stamp <= now && stamp > now - 250 ? stamp : now;
       if (
-        !active ||
-        Math.abs(window.scrollY - lastWrittenY) > EXTERNAL_SCROLL_EPSILON
+        smoother.push(deltaY * WHEEL_SCALE, cachedMaxScroll, devicePx, eventMs)
       ) {
-        const y = window.scrollY;
-        currentY = y;
-        targetY = y;
-        lastWrittenY = y;
-      }
-
-      targetY = Math.min(
-        cachedMaxScroll,
-        Math.max(0, targetY + deltaY * WHEEL_SCALE)
-      );
-
-      if (Math.abs(targetY - currentY) < SETTLE_EPSILON) {
-        return;
-      }
-
-      if (!active) {
-        active = true;
-        lastTime = 0;
         rafId = requestAnimationFrame(tick);
         tickProbe.setActive(true);
       }
     };
 
+    // Idle only: the position moved without us (keyboard, scrollbar, anchor,
+    // restored scroll), so re-anchor the idle state. While the loop runs, the
+    // tick already detects external scrolls, so this reads nothing.
     const onScroll = () => {
       if (
-        active &&
-        Math.abs(window.scrollY - lastWrittenY) > EXTERNAL_SCROLL_EPSILON
+        !smoother.active &&
+        Math.abs(window.scrollY - smoother.written) > EXTERNAL_SCROLL_EPSILON
       ) {
-        stopAndSync();
+        smoother.sync(window.scrollY);
       }
     };
 
@@ -397,17 +425,17 @@ export default function SmoothScrollDamper() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (active && SCROLL_KEYS.has(e.key)) {
+      if (smoother.active && SCROLL_KEYS.has(e.key)) {
         stopAndSync();
       }
     };
 
     const onPointerDown = () => {
-      if (active) stopAndSync();
+      if (smoother.active) stopAndSync();
     };
 
     const onTouchStart = () => {
-      if (active) stopAndSync();
+      if (smoother.active) stopAndSync();
     };
 
     const onMotionChange = (e: MediaQueryListEvent) => {
@@ -438,6 +466,8 @@ export default function SmoothScrollDamper() {
       if (rafId) cancelAnimationFrame(rafId);
       tickProbe.setActive(false);
       docResizeObserver?.disconnect();
+      classifyObserver?.disconnect();
+      pendingNodes.clear();
       resetScrollableCache();
       ancestorPath.length = 0;
       if (window.scrollTo === patchedScrollTo) {
