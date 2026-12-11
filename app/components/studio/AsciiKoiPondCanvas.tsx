@@ -13,6 +13,7 @@ import type {
 } from "./asciiKoiPondWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 import { hooksField } from "./core/testHooksCore";
+import { isWarmMessage, type WarmResult } from "./core/warmMessage";
 
 const MAX_DPR = 1.5;
 const POINTER_THROTTLE_MS = 8;
@@ -24,6 +25,9 @@ type KoiPondBridge = {
   lastHeight: number;
   lastDpr: number;
   lastActive: boolean;
+  /** The worker's warm report (once it has come) and who wants it. */
+  warm: WarmResult | null;
+  onWarm: ((result: WarmResult) => void) | null;
 };
 
 const koiPondBridges = new WeakMap<HTMLCanvasElement, KoiPondBridge>();
@@ -85,7 +89,20 @@ function getOrCreateKoiPondWorker(
       lastHeight: cssHeight,
       lastDpr: dpr,
       lastActive: initialActive,
+      warm: null,
+      onWarm: null,
     };
+    worker.addEventListener("message", (event: MessageEvent) => {
+      if (!isWarmMessage(event.data, "koi")) return;
+      bridge.warm = event.data.ok ? { ok: true } : { ok: false, reason: event.data.reason };
+      bridge.onWarm?.(bridge.warm);
+    });
+    worker.addEventListener("error", (event: ErrorEvent) => {
+      // The worker script failed to load or threw: nothing will ever warm.
+      if (bridge.warm) return;
+      bridge.warm = { ok: false, reason: `koi worker error: ${event.message || "unknown"}` };
+      bridge.onWarm?.(bridge.warm);
+    });
 
     const initMsg: KoiPondWorkerIn = {
       type: "init",
@@ -116,10 +133,17 @@ export default function AsciiKoiPondCanvas({
   ready = true,
   className = "pointer-events-none absolute inset-0 h-full w-full select-none",
   revealRef,
+  onWarm,
 }: {
   active?: boolean;
   ready?: boolean;
   className?: string;
+  /**
+   * Hardware tiers: called when the pond's one-time GPU work is finished (shaders
+   * linked, textures uploaded, a real draw forced to completion), or has failed. The
+   * pond warms while hidden, before the first visible row. Not called on the software tier.
+   */
+  onWarm?: (result: WarmResult) => void;
   /**
    * Hardware tiers: when given, the pond draws only the rows the owner reveals through
    * the setter (CSS px from the canvas bottom, 0 = none, "all"), starting with none.
@@ -130,6 +154,10 @@ export default function AsciiKoiPondCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeRef = useRef(active);
   const syncActiveRef = useRef<(() => void) | null>(null);
+  const onWarmRef = useRef(onWarm);
+  useEffect(() => {
+    onWarmRef.current = onWarm;
+  }, [onWarm]);
 
   // Immediately forward `active` prop changes to the offscreen worker (0ms pause latency)
   useEffect(() => {
@@ -218,6 +246,16 @@ export default function AsciiKoiPondCanvas({
     );
     let fallbackEngine: AsciiKoiPondEngine | null = null;
     let fallbackLastActive = initialEffectiveActive;
+
+    const deliverWarm = (result: WarmResult) => onWarmRef.current?.(result);
+    if (bridge) {
+      bridge.onWarm = deliverWarm;
+      // A reused bridge (StrictMode remount) may be warm already.
+      if (bridge.warm) deliverWarm(bridge.warm);
+    } else if (typeof Worker !== "undefined" && typeof canvas.transferControlToOffscreen === "function") {
+      // The worker could not be created at all: nothing will ever warm.
+      deliverWarm({ ok: false, reason: "koi worker could not be created" });
+    }
 
     const setReveal: KoiRevealSetter = (next) => {
       if (disposed || next === revealPx) return;
@@ -328,12 +366,14 @@ export default function AsciiKoiPondCanvas({
             gpuTier,
             revealPx,
             scissorProbe: scissorProbeRequested(),
+            onWarm: deliverWarm,
             ...(PERF ? { loopProbe, task } : null),
           });
           syncPointerListener(effectiveActive);
         })
         .catch(() => {
           // Graceful no-op; deep-pond CSS backdrop remains visible
+          deliverWarm({ ok: false, reason: "koi engine failed to load" });
         });
     }
 
@@ -362,6 +402,7 @@ export default function AsciiKoiPondCanvas({
       syncPointerListener(false);
 
       if (bridge) {
+        if (bridge.onWarm === deliverWarm) bridge.onWarm = null;
         if (bridge.lastActive) {
           bridge.lastActive = false;
           const pauseMsg: KoiPondWorkerIn = { type: "setActive", active: false };

@@ -14,6 +14,7 @@ import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import { frameDt, frameTime, isFrozen, layerNull, NULL_FILL, type TestHooks } from "./core/testHooksCore";
 import { holdForHooks } from "./core/testHooksWorker";
+import { warmMessage, type WarmResult } from "./core/warmMessage";
 
 export type MonolithWorkerIn =
   | {
@@ -66,6 +67,13 @@ export type MonolithWorkerIn =
       /** Rows the wave has revealed: CSS px from the canvas bottom, 0 = none, "all" = every row. */
       type: "reveal";
       revealPx: number | "all";
+    }
+  | {
+      /**
+       * The page has sent every texture bitmap it ever will (or gave up on them):
+       * once those are applied and drawn, the worker can report warm.
+       */
+      type: "assetsSettled";
     }
   | {
       type: "dispose";
@@ -179,6 +187,12 @@ const cloudTextures: THREE.Texture[] = [];
 
 let canvasRef: OffscreenCanvas | null = null;
 let sceneCompiled = false;
+/** Chambers 1 to 3 are built, compiled and drawn once (`stageRemainingChambers` finished). */
+let chambersStaged = false;
+/** The page has sent all the texture bitmaps it will send. */
+let assetsSettled = false;
+let warmReported = false;
+const warmPixel = new Uint8Array(4);
 let contextLost = false;
 let initGen = 0;
 let pendingTextBitmaps: ImageBitmap[] | null = null;
@@ -250,6 +264,42 @@ function presentRevealed(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera
 function renderOnce() {
   if (!renderer || !scene || !camera || !sceneCompiled || contextLost) return;
   present(renderer, scene, camera);
+}
+
+function reportWarm(result: WarmResult) {
+  if (warmReported) return;
+  warmReported = true;
+  self.postMessage(warmMessage("terrarium", result));
+}
+
+/**
+ * Warm means: scene and all four chambers compiled, every texture the page sends
+ * uploaded, a real draw submitted and forced to completion (a one-pixel read), so
+ * the driver's lazy first-use work is over before the loader reports ready. Once.
+ */
+function tryWarm() {
+  if (
+    warmReported ||
+    disposed ||
+    contextLost ||
+    !renderer ||
+    !scene ||
+    !camera ||
+    !sceneCompiled ||
+    !chambersStaged ||
+    !assetsSettled ||
+    pendingTextBitmaps ||
+    pendingCloudBitmaps
+  ) {
+    return;
+  }
+  const t0 = perf ? performance.now() : 0;
+  renderOnce();
+  const gl = renderer.getContext();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, warmPixel);
+  if (perf) perf.task("terrarium:warm-finish", performance.now() - t0);
+  reportWarm({ ok: true });
 }
 
 function updateCameraDistance() {
@@ -375,6 +425,8 @@ function onContextLost(e: Event) {
   e.preventDefault();
   contextLost = true;
   stopLoop();
+  // Before the first warm draw nothing will ever finish: let the loader go on and log it.
+  reportWarm({ ok: false, reason: "WebGL context lost" });
 }
 
 function onContextRestored() {
@@ -417,6 +469,9 @@ async function stageRemainingChambers(gen: number) {
       renderOnce();
     }
   }
+  if (disposed || gen !== initGen) return;
+  chambersStaged = true;
+  tryWarm();
 }
 
 function cleanupSceneResources() {
@@ -468,6 +523,7 @@ async function initScene(
   canvasH = Math.max(1, height);
   canvasDpr = dpr;
   sceneCompiled = false;
+  chambersStaged = false;
 
   try {
     canvas.removeEventListener("webglcontextlost", onContextLost);
@@ -578,10 +634,17 @@ async function initScene(
     }
 
     // Phase 2: stage Chambers 1, 2, 3 across non-blocking background frames
-    void stageRemainingChambers(gen);
-  } catch {
+    stageRemainingChambers(gen).catch((error: unknown) => {
+      reportWarm({ ok: false, reason: `chamber build failed: ${describeError(error)}` });
+    });
+  } catch (error) {
     sceneCompiled = false;
+    reportWarm({ ok: false, reason: `scene build failed: ${describeError(error)}` });
   }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function applyTextOverlays(bitmaps: ImageBitmap[]) {
@@ -716,9 +779,15 @@ if (isDedicatedWorker) {
         break;
       case "textures":
         applyTextOverlays(msg.bitmaps);
+        tryWarm();
         break;
       case "cloudTextures":
         applyCloudTextures(msg.bitmaps);
+        tryWarm();
+        break;
+      case "assetsSettled":
+        assetsSettled = true;
+        tryWarm();
         break;
       case "resize":
         canvasW = Math.max(1, msg.width);

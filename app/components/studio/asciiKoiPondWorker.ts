@@ -5,6 +5,7 @@ import { frameDt, layerNull, NULL_RGB, type TestHooks } from "./core/testHooksCo
 import { holdForHooks } from "./core/testHooksWorker";
 import { NOOP_PROBE, type LoopProbe, type LoopProbeFactory } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import { warmMessage, type WarmResult } from "./core/warmMessage";
 
 // ============================================================================
 // DEDICATED OFFSCREENCANVAS WEBGL2 WORKER — HYBRID PAINTERLY-TO-ASCII KOI POND
@@ -1270,53 +1271,71 @@ function createWovenGlyphAtlas(): OffscreenCanvas | HTMLCanvasElement {
   return atlas;
 }
 
-function compileShader(
-  gl: WebGL2RenderingContext,
-  type: number,
-  source: string
-): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    console.error("AsciiKoiPond shader compile error:", gl.getShaderInfoLog(shader));
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
+/** `KHR_parallel_shader_compile`: compile and link on driver threads; completion is polled, never waited for. */
+interface ParallelCompileExt {
+  readonly COMPLETION_STATUS_KHR: number;
 }
 
-function createProgram(
+/** Shaders and program handed to the driver; nothing has been read back yet. */
+interface PendingProgram {
+  program: WebGLProgram;
+  vs: WebGLShader;
+  fs: WebGLShader;
+  label: string;
+}
+
+/**
+ * Starts compiling and linking. No status is read here (a status query makes the
+ * call wait for the driver); `isProgramComplete` polls, `finishProgram` reads the result.
+ */
+function startProgram(
   gl: WebGL2RenderingContext,
   vsSrc: string,
-  fsSrc: string
-): WebGLProgram | null {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-  if (!vs || !fs) {
+  fsSrc: string,
+  label: string
+): PendingProgram | null {
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
     if (vs) gl.deleteShader(vs);
     if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
     return null;
   }
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return null;
-  }
+  gl.shaderSource(vs, vsSrc);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, fsSrc);
+  gl.compileShader(fs);
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
+  return { program, vs, fs, label };
+}
 
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error("AsciiKoiPond program link error:", gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
+function isProgramComplete(
+  gl: WebGL2RenderingContext,
+  p: PendingProgram,
+  ext: ParallelCompileExt | null
+): boolean {
+  return !ext || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR) === true;
+}
+
+/** Reads the link result. Null on success; otherwise the error text (logged), with everything deleted. */
+function finishProgram(gl: WebGL2RenderingContext, p: PendingProgram): string | null {
+  const ok = gl.getProgramParameter(p.program, gl.LINK_STATUS) === true;
+  let error: string | null = null;
+  if (!ok) {
+    const vsLog = gl.getShaderInfoLog(p.vs) ?? "";
+    const fsLog = gl.getShaderInfoLog(p.fs) ?? "";
+    const programLog = gl.getProgramInfoLog(p.program) ?? "";
+    error = `${p.label} link failed: ${[vsLog, fsLog, programLog].filter(Boolean).join(" | ") || "no log"}`;
+    console.error(`AsciiKoiPond ${error}`);
+    gl.deleteProgram(p.program);
   }
-  return program;
+  gl.deleteShader(p.vs);
+  gl.deleteShader(p.fs);
+  return error;
 }
 
 function createPlaceholderTexture(
@@ -1364,6 +1383,12 @@ export interface AsciiKoiPondEngineOptions {
   /** Frame registry hooks (P0-03); absent unless `?perf`. */
   loopProbe?: LoopProbeFactory;
   task?: (id: string, ms: number) => void;
+  /**
+   * Called once: the one-time GPU work is finished (programs linked, the six
+   * textures uploaded, a real draw submitted and forced to completion), or it
+   * never will be (no context, link error, context lost).
+   */
+  onWarm?: (result: WarmResult) => void;
 }
 
 /**
@@ -1375,8 +1400,15 @@ export class AsciiKoiPondEngine {
   private readonly canvas: OffscreenCanvas | HTMLCanvasElement;
   private readonly origin: string;
   private gl: WebGL2RenderingContext | null = null;
+  /** Set only once both programs have linked (the loop and every draw wait for them). */
   private sceneProgram: WebGLProgram | null = null;
   private compProgram: WebGLProgram | null = null;
+  private pendingPrograms: PendingProgram[] | null = null;
+  private parallelCompile: ParallelCompileExt | null = null;
+  private programPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private warmReported = false;
+  private readonly onWarm: ((result: WarmResult) => void) | null;
+  private readonly warmPixel = new Uint8Array(4);
   private vao: WebGLVertexArrayObject | null = null;
   private assetTextures: (WebGLTexture | null)[] = [];
   private atlasTex: WebGLTexture | null = null;
@@ -1441,7 +1473,10 @@ export class AsciiKoiPondEngine {
     this.contextLost = true;
     this.stopLoop();
     this.clearIdleUploadTimer();
+    this.clearProgramPoll();
     this.flushPendingUploads();
+    // Before the first warm draw nothing will ever finish: let the loader go on and log it.
+    this.reportWarm({ ok: false, reason: "WebGL context lost" });
   };
 
   private readonly onContextRestored = () => {
@@ -1507,6 +1542,7 @@ export class AsciiKoiPondEngine {
       ? options.loopProbe({ id: "koi:frame", layer: "koi" })
       : NOOP_PROBE;
     this.task = options.task ?? null;
+    this.onWarm = options.onWarm ?? null;
 
     for (let i = 0; i < 6; i++) {
       const s = KOI_SPECS[i];
@@ -1528,7 +1564,10 @@ export class AsciiKoiPondEngine {
       preserveDrawingBuffer: false,
     }) as WebGL2RenderingContext | null;
 
-    if (!this.gl) return;
+    if (!this.gl) {
+      this.reportWarm({ ok: false, reason: "no WebGL2 context" });
+      return;
+    }
     const detected = detectGpuTierFromContext(this.gl);
     if (
       detected === "software" ||
@@ -1537,7 +1576,10 @@ export class AsciiKoiPondEngine {
       this.gpuTier = detected;
       this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
     }
-    if (!this.initGLResources()) return;
+    if (!this.initGLResources()) {
+      this.reportWarm({ ok: false, reason: "shader program could not be created" });
+      return;
+    }
 
     this.applyResize();
     this.startAssetLoads();
@@ -1551,20 +1593,32 @@ export class AsciiKoiPondEngine {
     const gl = this.gl;
     if (!gl || this.contextLost) return false;
 
-    const sceneProgram = createProgram(gl, VERTEX_SHADER_SRC, SCENE_FRAGMENT_SHADER_SRC);
-    const compProgram = createProgram(
+    // Both programs are handed to the driver now and polled for completion
+    // (`awaitPrograms`); nothing below needs them linked, and `sceneProgram` /
+    // `compProgram` stay null (no loop, no draw) until `completePrograms`.
+    this.sceneProgram = null;
+    this.compProgram = null;
+    this.clearProgramPoll();
+    this.parallelCompile = gl.getExtension(
+      "KHR_parallel_shader_compile"
+    ) as ParallelCompileExt | null;
+    const sceneStart = startProgram(gl, VERTEX_SHADER_SRC, SCENE_FRAGMENT_SHADER_SRC, "scene");
+    const compStart = startProgram(
       gl,
       VERTEX_SHADER_SRC,
-      ASCII_COMPOSITE_FRAGMENT_SHADER_SRC
+      ASCII_COMPOSITE_FRAGMENT_SHADER_SRC,
+      "composite"
     );
-    if (!sceneProgram || !compProgram) {
-      if (sceneProgram) gl.deleteProgram(sceneProgram);
-      if (compProgram) gl.deleteProgram(compProgram);
+    if (!sceneStart || !compStart) {
+      for (const p of [sceneStart, compStart]) {
+        if (!p) continue;
+        gl.deleteProgram(p.program);
+        gl.deleteShader(p.vs);
+        gl.deleteShader(p.fs);
+      }
       return false;
     }
-
-    this.sceneProgram = sceneProgram;
-    this.compProgram = compProgram;
+    this.pendingPrograms = [sceneStart, compStart];
 
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -1608,6 +1662,52 @@ export class AsciiKoiPondEngine {
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
+    this.awaitPrograms();
+    return true;
+  }
+
+  private clearProgramPoll(): void {
+    if (this.programPollTimer !== null) {
+      clearTimeout(this.programPollTimer);
+      this.programPollTimer = null;
+    }
+  }
+
+  /**
+   * Waits for both programs to finish linking, without blocking the worker when
+   * `KHR_parallel_shader_compile` exists (polled every few ms); without it the
+   * first status read waits, as it always did.
+   */
+  private awaitPrograms(): void {
+    const gl = this.gl;
+    const pending = this.pendingPrograms;
+    if (!gl || !pending || this.disposed || this.contextLost) return;
+    if (!pending.every((p) => isProgramComplete(gl, p, this.parallelCompile))) {
+      this.programPollTimer = setTimeout(() => {
+        this.programPollTimer = null;
+        this.awaitPrograms();
+      }, 2);
+      return;
+    }
+    this.pendingPrograms = null;
+    this.completePrograms(pending);
+  }
+
+  /** Both programs have finished linking: read the result, cache locations, start drawing. */
+  private completePrograms(pending: PendingProgram[]): void {
+    const gl = this.gl;
+    if (!gl || this.disposed || this.contextLost) return;
+    const errors = pending.map((p) => finishProgram(gl, p));
+    if (errors.some((e) => e !== null)) {
+      for (const [i, p] of pending.entries()) if (errors[i] === null) gl.deleteProgram(p.program);
+      this.reportWarm({ ok: false, reason: errors.filter(Boolean).join("; ") });
+      return;
+    }
+    const sceneProgram = pending[0].program;
+    const compProgram = pending[1].program;
+    this.sceneProgram = sceneProgram;
+    this.compProgram = compProgram;
+
     // Cache uniform locations
     this.locSceneSize = gl.getUniformLocation(sceneProgram, "u_sceneSize");
     this.locViewportSize = gl.getUniformLocation(sceneProgram, "u_viewportSize");
@@ -1635,7 +1735,12 @@ export class AsciiKoiPondEngine {
     gl.uniform1i(gl.getUniformLocation(compProgram, "u_atlasTex"), 7);
     gl.uniform1i(gl.getUniformLocation(compProgram, "u_sceneTex"), 8);
 
-    return true;
+    if (this.isLooping()) {
+      this.startLoop();
+    } else if (this.pendingUploads.length === 0 && this.settledLoads >= ASSET_MANIFEST.length) {
+      // Everything else arrived while the programs linked: the warm-up frame is due now.
+      this.renderPass(0);
+    }
   }
 
   private resolveUrl(path: string): string {
@@ -1723,6 +1828,13 @@ export class AsciiKoiPondEngine {
         img.onerror = () => {
           if (gen === this.uploadGeneration && !this.disposed) {
             this.settledLoads += 1;
+            if (
+              !this.isLooping() &&
+              this.pendingUploads.length === 0 &&
+              this.settledLoads >= ASSET_MANIFEST.length
+            ) {
+              this.renderPass(0);
+            }
           }
         };
         img.src = fullUrl;
@@ -1921,7 +2033,14 @@ export class AsciiKoiPondEngine {
   }
 
   private startLoop(): void {
-    if (this.disposed || this.contextLost || !this.isLooping() || !this.gl || this.rafId) {
+    if (
+      this.disposed ||
+      this.contextLost ||
+      !this.isLooping() ||
+      !this.gl ||
+      !this.sceneProgram ||
+      this.rafId
+    ) {
       return;
     }
     this.lastNow = 0;
@@ -1981,6 +2100,7 @@ export class AsciiKoiPondEngine {
       gl.clearColor(NULL_RGB, NULL_RGB, NULL_RGB, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       this.hasRenderedOnce = true;
+      this.warmIfSettled(gl);
       return;
     }
 
@@ -2071,6 +2191,34 @@ export class AsciiKoiPondEngine {
     if (scissored) gl.disable(gl.SCISSOR_TEST);
 
     this.hasRenderedOnce = true;
+    this.warmIfSettled(gl);
+  }
+
+  /**
+   * After a real draw with the linked programs and all six textures uploaded
+   * (or failed): force every queued GPU command to finish with a one-pixel
+   * read, so the driver's lazy first-use work (pipeline state, texture
+   * residency, mipmaps) is over before the loader reports ready. Once.
+   */
+  private warmIfSettled(gl: WebGL2RenderingContext): void {
+    if (
+      this.warmReported ||
+      this.pendingUploads.length > 0 ||
+      this.settledLoads < ASSET_MANIFEST.length
+    ) {
+      return;
+    }
+    const t0 = this.task ? performance.now() : 0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.warmPixel);
+    if (this.task) this.task("koi:warm-finish", performance.now() - t0);
+    this.reportWarm({ ok: true });
+  }
+
+  private reportWarm(result: WarmResult): void {
+    if (this.warmReported) return;
+    this.warmReported = true;
+    this.onWarm?.(result);
   }
 
   public dispose(): void {
@@ -2079,6 +2227,7 @@ export class AsciiKoiPondEngine {
     this.uploadGeneration += 1;
     this.stopLoop();
     this.clearIdleUploadTimer();
+    this.clearProgramPoll();
     this.flushPendingUploads();
 
     this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
@@ -2086,6 +2235,11 @@ export class AsciiKoiPondEngine {
 
     const gl = this.gl;
     if (gl && !this.contextLost) {
+      for (const pending of this.pendingPrograms ?? []) {
+        gl.deleteProgram(pending.program);
+        gl.deleteShader(pending.vs);
+        gl.deleteShader(pending.fs);
+      }
       if (this.sceneFbo) gl.deleteFramebuffer(this.sceneFbo);
       if (this.sceneTex) gl.deleteTexture(this.sceneTex);
       if (this.atlasTex) gl.deleteTexture(this.atlasTex);
@@ -2104,6 +2258,7 @@ export class AsciiKoiPondEngine {
     this.vao = null;
     this.sceneProgram = null;
     this.compProgram = null;
+    this.pendingPrograms = null;
     this.gl = null;
   }
 }
@@ -2140,6 +2295,7 @@ if (isWorkerScope) {
           gpuTier: msg.gpuTier,
           revealPx: msg.revealPx,
           scissorProbe: msg.scissorProbe,
+          onWarm: (result) => self.postMessage(warmMessage("koi", result)),
           ...(perf ? { loopProbe: perf.loopProbe, task: perf.task } : null),
         });
         break;

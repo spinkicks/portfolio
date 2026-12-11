@@ -6,7 +6,7 @@ Code: `app/components/studio/loader/`. The screen is described in [`DESIGN.md`](
 
 `readiness.ts` is the orchestrator. Each *item* has a name and a weight. An item reports `done()` or `fail(reason)` (and may report a fraction first). Progress is the weight-averaged fraction of all items; it never decreases, even when an item is added late.
 
-- The counter shows `floor(60 * progress)`, at most 59 until the loader is *ready*, then 60. It steps one whole number at a time, at most once per displayed frame and at most 90 times a second (`counter.ts`).
+- The counter shows `floor(60 * progress)`, at most 59 until the loader is *ready*, then 60. It steps one whole number at a time, at most once per displayed frame and at most 90 times a second at 60 frames per second and above; below 60 frames per second it takes the steps wall-clock time calls for (60 a second, one step of slack) so a slow browser does not count slowly (`counter.ts`).
 - *Ready* means two things: the set was sealed (`seal()`, once the manifest and the first mount's items are registered) and every item is done or failed.
 - The reveal starts only when the counter reads 60. There is no timeout and no cap anywhere. A failed item counts as complete so the loader can finish; it is logged with `console.warn("[loader] readiness item \"<id>\" failed: <reason>")` and kept in `snapshot().failures`. It is never hidden.
 
@@ -18,8 +18,21 @@ Code: `app/components/studio/loader/`. The screen is described in [`DESIGN.md`](
 | `hero-plate-sky`, `-far`, `-mid`, `-ridge` | 90 each | the plate is decoded (`img.decode()`); `?without=hero-plates` counts them done |
 | `hero-particles` | 560 | `FaceParticleStage` calls `onReady` (StudioSite forwards it to `reportHeroParticlesReady()`) |
 | `loader-picture-1` | 20 | the first loader picture (the one in the server HTML) is decoded |
+| `koi` | 2200 | the koi pond worker reports warm (see "Pipelines that warm up") |
+| `terrarium` | 1800 | the terrarium worker reports warm |
 
-Not waited for yet (stage 2): Hero clouds and Hero fog (no signal is exposed), the Novapharm wave, the koi pond, the terrarium, Projects (sheet and sky), the Archive preview images, the Gallery (sky, mountains, fog), Awards, Editorial portraits, the footer ridgeline, and the wind cursor. Loader pictures 2 and later are best-effort (they are fetched while waiting and a picture that is not decoded in time is skipped); they are not items.
+Not waited for yet (stage 2): Hero clouds and Hero fog (no signal is exposed), the Novapharm wave, Projects (sheet and sky), the Archive preview images, the Gallery (sky, mountains, fog), Awards, Editorial portraits, the footer ridgeline, and the wind cursor. Loader pictures 2 and later are best-effort (they are fetched while waiting and a picture that is not decoded in time is skipped); they are not items.
+
+### Pipelines that warm up (koi pond, terrarium)
+
+Both run in workers and used to start only after the Hero intro (`ScrollMonolithSection`, `canInit`), so their first-time GPU work (shader compile and link, texture upload, first draw) stalled every frame of the page during the reveal. Under the loader (not `?loader=skip`) the hardware tiers now start them at mount, while the loader is up. Each worker reports warm with a `{ type: "warm", layer, ok }` message (`core/warmMessage.ts`) only when:
+
+- the programs have linked (`KHR_parallel_shader_compile` is polled, never waited on; the terrarium uses Three's `compileAsync`, which does the same),
+- all textures are uploaded (koi: the six pond textures; terrarium: the four chambers plus the face texts and cloud textures the page sends, closed by an `assetsSettled` message),
+- a real draw was submitted after that (the loop is still off and the sheet hidden: nothing visible is drawn and nothing ticks),
+- and a one-pixel `readPixels` forced the GPU to finish it.
+
+A compile or link error, a lost context or a worker error reports `ok: false`: the loader logs it and goes on. The page forwards the report with `reportPipelineWarm("koi" | "terrarium", result)` (`loader/items.ts`), which also remembers it so a cycle that begins later (Studio entered again) hears it. `?without=koi` / `?without=terrarium` report done at once. **Software tier**: the pond is a Canvas 2D drawing and the terrarium a CSS 3D vitrine, with no shader compile or texture upload, and they start on real scroll, which the loader locks; both items report done at mount and keep their start on first scroll. Weights are the measured seconds of a cold-cache first visit (about 2.2 s and 1.8 s after the Hero particles), so the counter keeps climbing while they warm; a repeat visit (warm shader cache) finishes them in well under a second.
 
 ## Adding an item (stage 2)
 
@@ -58,7 +71,7 @@ All are inert without the parameter, and `window.__loader` exists only when a `l
 | `?loader=hold` | Runs normally and cuts to the Hero background at 60, then waits there until `window.__loader.release()` |
 | `?loader=<0..1>` | Pins progress: the counter shows `floor(60 * p)` (at most 59), no stepping, never reveals. `?loader=1` shows 60, cuts to the Hero background and holds like `hold` |
 | `?loader=full` / `?loader=short` | Force the first-visit or the repeat-visit form |
-| `?loaderHold=a,b` | Registers extra items `a` and `b` that stay open until `window.__loader.finish("a")` or `.fail("b", "why")` |
+| `?loaderHold=a,b` | Registers extra items `a` and `b` that stay open until `window.__loader.finish("a")` or `.fail("b", "why")`. Naming `koi` or `terrarium` holds that real item: its own report is kept back until `finish` / `fail` |
 | `?notice=accel-off\|accel-unavailable\|none` | Forces the acceleration notice (or none) |
 
 `window.__loader`: `phase` (`loading`, `cut`, `expanding`, `done`), `form`, `display()` (counter on screen), `progress()`, `snapshot()` (items, failures), `release()`, `finish(id)`, `fail(id, reason)`. `performance.getEntriesByName("loader:start" | "loader:sixty" | "loader:cut" | "loader:expand-start" | "loader:end")` carry the timeline of every visit.

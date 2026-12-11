@@ -63,6 +63,29 @@ async function counterValues(page: Page): Promise<number[]> {
   return log.map((e) => Number(e.v));
 }
 
+async function counterLog(page: Page): Promise<{ v: number; t: number }[]> {
+  const log = await page.evaluate(
+    () => (window as any).__counterLog as { v: string; t: number }[]
+  );
+  return log.map((e) => ({ v: Number(e.v), t: e.t }));
+}
+
+/**
+ * A climbing sequence of whole numbers starting at 0: one at a time at 60 frames per second and above;
+ * a frame that arrived late (a slow browser) may take the steps wall-clock time calls for (60 a second).
+ */
+function expectPacedCounter(log: { v: number; t: number }[]): number[] {
+  const values = log.map((e) => e.v);
+  expect(values[0]).toBe(0);
+  for (let i = 1; i < values.length; i++) {
+    const gapMs = log[i].t - log[i - 1].t;
+    const allowed = Math.max(1, Math.floor((gapMs * 60) / 1000) + 1);
+    expect(values[i] - values[i - 1], `step ${i} of ${values.join(",")}`).toBeGreaterThanOrEqual(1);
+    expect(values[i] - values[i - 1], `step ${i} (gap ${Math.round(gapMs)} ms) of ${values.join(",")}`).toBeLessThanOrEqual(allowed);
+  }
+  return values;
+}
+
 async function decodeStats(browser: Browser, a: Buffer, b: Buffer) {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -154,16 +177,89 @@ test.describe("loader", () => {
     expect(marks.expand! - marks.sixty!).toBeLessThan(100);
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
-    const values = await counterValues(page);
-    // A climbing sequence of consecutive whole numbers starting at 0.
-    expect(values[0]).toBe(0);
-    for (let i = 1; i < values.length; i++) {
-      expect(values[i] - values[i - 1], `step ${i} of ${values.join(",")}`).toBe(1);
-    }
+    const values = expectPacedCounter(await counterLog(page));
     expect(values[values.length - 1]).toBe(60);
     expect(values.filter((v) => v === 60).length).toBe(1);
     // Nothing failed, so nothing was logged by the loader.
     expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
+  });
+
+  test("koi and terrarium are readiness items: the reveal does not start while either is open", async ({ page }) => {
+    test.setTimeout(120_000);
+    await open(page, "?loader=full&loaderHold=koi");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    const ids = await page.evaluate(() => (window as any).__loader.snapshot().items.map((i: { id: string }) => i.id));
+    expect(ids).toEqual(expect.arrayContaining(["koi", "terrarium"]));
+    // Everything else settles; koi is held back.
+    await waitFor(
+      page,
+      () => {
+        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+        return items.filter((i) => i.id !== "koi").every((i) => i.status !== "pending");
+      },
+      "the other items to settle"
+    );
+    const start = Date.now();
+    while (Date.now() - start < 6_000) {
+      const s = await loaderState(page);
+      expect(s.phase, "still loading while koi is open").toBe("loading");
+      expect(s.display).toBeLessThanOrEqual(59);
+      await page.waitForTimeout(500);
+    }
+    await page.evaluate(() => (window as any).__loader.finish("koi"));
+    await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
+    expect((await loaderState(page)).display).toBe(60);
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+
+    // The same for the terrarium.
+    await open(page, "?loader=full&loaderHold=terrarium");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitFor(
+      page,
+      () => {
+        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+        return items.filter((i) => i.id !== "terrarium").every((i) => i.status !== "pending");
+      },
+      "the other items to settle"
+    );
+    await page.waitForTimeout(4_000);
+    expect((await loaderState(page)).phase).toBe("loading");
+    await page.evaluate(() => (window as any).__loader.finish("terrarium"));
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
+  });
+
+  test("a failed koi or terrarium does not hang the loader, and the failure is logged", async ({ page }) => {
+    test.setTimeout(90_000);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=full&loaderHold=koi,terrarium");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await page.evaluate(() => {
+      const l = (window as any).__loader;
+      l.fail("koi", "simulated context lost");
+      l.fail("terrarium", "simulated compile error");
+    });
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
+    expect(warnings.some((w) => w.includes('readiness item "koi" failed: simulated context lost'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "terrarium" failed: simulated compile error'))).toBe(true);
+  });
+
+  test("koi and terrarium report on their own: both are done, none failed, by the time the counter reads 60", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await open(page, "?loader=hold");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitPhase(page, "cut", 90_000);
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.failures).toEqual([]);
+    for (const id of ["koi", "terrarium"]) {
+      expect(snap.items.find((i: { id: string }) => i.id === id)?.status, id).toBe("done");
+    }
+    await page.evaluate(() => (window as any).__loader.release());
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
   });
 
   test("a failed item does not hang the loader, and the failure is logged", async ({ page }) => {
@@ -331,10 +427,8 @@ test.describe("loader", () => {
       expect(heroTransforms.every((t) => t === "")).toBe(true);
       expect(await page.locator("[data-loader-cut]").count()).toBe(0);
       expect(await page.locator(".studio-loader-pic").count()).toBe(0); // gone with the loader
-      const values = await counterValues(page);
-      expect(values[0]).toBe(0);
+      const values = expectPacedCounter(await counterLog(page));
       expect(values[values.length - 1]).toBe(60);
-      for (let i = 1; i < values.length; i++) expect(values[i] - values[i - 1]).toBe(1);
       const marks = await page.evaluate(() => ({
         cut: performance.getEntriesByName("loader:cut").length,
         expand: performance.getEntriesByName("loader:expand-start").length,

@@ -13,6 +13,7 @@
  */
 
 import { layerEnabled } from "../core/testHooks";
+import type { WarmResult } from "../core/warmMessage";
 import { Readiness } from "./readiness";
 
 export interface ManifestEntry {
@@ -32,13 +33,38 @@ export const MANIFEST: readonly ManifestEntry[] = [
   ...HERO_PLATE_URLS.map((p) => ({ id: p.id, weight: 90 })),
   { id: "hero-particles", weight: 560 },
   { id: "loader-picture-1", weight: 20 },
+  // The pond and the terrarium report when their one-time GPU work is finished (shaders linked,
+  // textures uploaded, a first draw forced to completion): see `reportPipelineWarm`.
+  { id: "koi", weight: 2200 },
+  { id: "terrarium", weight: 1800 },
 ];
 
 let current: Readiness | null = null;
 
+/**
+ * What the pipelines have reported since their section mounted. A cycle that begins after a
+ * pipeline already reported (Studio entered again: the section's effects run before the
+ * loader's) still hears it.
+ */
+const pipelineReports = new Map<string, WarmResult>();
+
+/**
+ * `?loaderHold=koi` (test switch): a pipeline item named in it keeps its own report back
+ * until `window.__loader.finish("koi")` or `.fail("koi", "why")`.
+ */
+const heldPipelines = new Set<string>();
+
+function applyReport(r: Readiness, id: string, result: WarmResult): void {
+  if (result.ok) r.done(id);
+  else r.fail(id, result.reason);
+}
+
 function newCycle(): Readiness {
   const r = new Readiness();
   for (const entry of MANIFEST) r.register(entry.id, entry.weight);
+  for (const [id, result] of pipelineReports) {
+    if (!heldPipelines.has(id)) applyReport(r, id, result);
+  }
   return r;
 }
 
@@ -55,6 +81,21 @@ export function getReadiness(): Readiness {
 export function beginReadinessCycle(): Readiness {
   if (current?.isReady()) current = newCycle();
   return getReadiness();
+}
+
+/**
+ * A GPU pipeline (`koi`, `terrarium`) reports that its one-time GPU work is finished, or that
+ * it failed (the failure is logged by the orchestrator and the loader goes on). Safe to call
+ * more than once and before the loader exists.
+ */
+export function reportPipelineWarm(id: "koi" | "terrarium", result: WarmResult): void {
+  pipelineReports.set(id, result);
+  if (!heldPipelines.has(id)) applyReport(getReadiness(), id, result);
+}
+
+/** The section that owns the pipeline unmounted: the next mount reports afresh. */
+export function clearPipelineWarm(id: "koi" | "terrarium"): void {
+  pipelineReports.delete(id);
 }
 
 /** `FaceParticleStage`'s `onReady`: the Hero particle pipeline reports ready. */
@@ -119,7 +160,12 @@ export function startStage1Items(r: Readiness, extraItems: readonly string[]): (
     );
   }
 
-  for (const id of extraItems) r.register(id, 100);
+  heldPipelines.clear();
+  for (const id of extraItems) {
+    // A manifest id (koi, terrarium) is held, not added: its real report waits for `finish`.
+    if (MANIFEST.some((entry) => entry.id === id)) heldPipelines.add(id);
+    else r.register(id, 100);
+  }
 
   return () => {
     cancelled = true;

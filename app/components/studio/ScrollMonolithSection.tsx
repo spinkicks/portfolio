@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AsciiKoiPondCanvas, { type KoiRevealSetter } from "./AsciiKoiPondCanvas";
 import SoftwareVitrine3D, {
   type SoftwareVitrineController,
@@ -14,6 +14,8 @@ import type { MonolithWorkerIn } from "./monolithWorker";
 import { attachWorker, PERF } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { hooksField } from "./core/testHooksCore";
+import { isWarmMessage, type WarmResult } from "./core/warmMessage";
+import { clearPipelineWarm, reportPipelineWarm } from "./loader/items";
 
 type FaceTextSpec = {
   id: number;
@@ -72,6 +74,9 @@ type MonolithBridge = {
   lastW: number;
   lastH: number;
   lastDpr: number;
+  /** The worker's warm report (once it has come) and who wants it. */
+  warm: WarmResult | null;
+  onWarm: ((result: WarmResult) => void) | null;
 };
 
 const monolithBridges = new WeakMap<HTMLCanvasElement, MonolithBridge>();
@@ -117,7 +122,20 @@ function getOrCreateMonolithWorker(
       lastW: width,
       lastH: height,
       lastDpr: dpr,
+      warm: null,
+      onWarm: null,
     };
+    worker.addEventListener("message", (event: MessageEvent) => {
+      if (!isWarmMessage(event.data, "terrarium")) return;
+      bridge.warm = event.data.ok ? { ok: true } : { ok: false, reason: event.data.reason };
+      bridge.onWarm?.(bridge.warm);
+    });
+    worker.addEventListener("error", (event: ErrorEvent) => {
+      // The worker script failed to load or threw: nothing will ever warm.
+      if (bridge.warm) return;
+      bridge.warm = { ok: false, reason: `terrarium worker error: ${event.message || "unknown"}` };
+      bridge.onWarm?.(bridge.warm);
+    });
 
     const initMsg: MonolithWorkerIn = {
       type: "init",
@@ -336,10 +354,20 @@ const noopSubscribe = () => () => {};
 const getIsSoftwareClient = () => getClientGpuTier() === "software";
 const getIsSoftwareServer = () => false;
 
+const OK: WarmResult = { ok: true };
+
 export default function ScrollMonolithSection({
   heroSettled = true,
+  loaderUp = false,
 }: {
   heroSettled?: boolean;
+  /**
+   * The loading screen is up (and not skipped). On the hardware tiers the koi pond and the
+   * terrarium then start at mount, so their one-time GPU work (shader compile and link,
+   * texture upload, first draw) is done before the loader lets go, not during the reveal.
+   * Without it they start as before: after the Hero intro, on the first scroll, or after 2.6 s.
+   */
+  loaderUp?: boolean;
 }) {
   const runwayRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -355,8 +383,36 @@ export default function ScrollMonolithSection({
   const [earlyScrolled, setEarlyScrolled] = useState(false);
   const swVitrineRef = useRef<SoftwareVitrineController | null>(null);
   const koiRevealRef = useRef<KoiRevealSetter | null>(null);
+  const [startedUnderLoader, setStartedUnderLoader] = useState(false);
 
-  const canInit = isSoftware ? earlyScrolled : heroSettled || earlyScrolled;
+  // Latched: the loader going away must not tear the pipelines down again. The software tier
+  // (main-thread canvas and CSS, no GPU one-time work) keeps its start on real scroll.
+  if (loaderUp && !startedUnderLoader && getClientGpuTier() !== "software") {
+    setStartedUnderLoader(true);
+  }
+
+  // Loader readiness items "koi" and "terrarium" (loader/items.ts). A pipeline reports when its
+  // one-time GPU work is finished; these cases have nothing to warm and report at once.
+  useEffect(() => {
+    if (getClientGpuTier() === "software") {
+      // Canvas 2D pond and CSS 3D vitrine: no shader compile or texture upload to wait for, and
+      // they start on real scroll, which the loader locks. Nothing to wait for.
+      reportPipelineWarm("koi", OK);
+      reportPipelineWarm("terrarium", OK);
+    } else {
+      // `?without=koi` / `?without=terrarium`: no worker, no context, nothing to warm.
+      if (!layerEnabled("koi")) reportPipelineWarm("koi", OK);
+      if (!layerEnabled("terrarium")) reportPipelineWarm("terrarium", OK);
+    }
+    return () => {
+      clearPipelineWarm("koi");
+      clearPipelineWarm("terrarium");
+    };
+  }, []);
+
+  const handleKoiWarm = useCallback((result: WarmResult) => reportPipelineWarm("koi", result), []);
+
+  const canInit = isSoftware ? earlyScrolled : heroSettled || earlyScrolled || startedUnderLoader;
 
   useEffect(() => {
     if (canInit) return;
@@ -408,6 +464,7 @@ export default function ScrollMonolithSection({
 
     let cancelled = false;
     let bridge: MonolithBridge | null = null;
+    let removeWarmListener: (() => void) | null = null;
     let idleTextHandle: number | null = null;
     let idleTextTimer: number | null = null;
     let assetRafHandle = 0;
@@ -423,9 +480,10 @@ export default function ScrollMonolithSection({
 
     const startDeferredAssets = (targetBridge: MonolithBridge) => {
       if (cancelled) return;
+      const settled: Promise<unknown>[] = [];
 
       if (!targetBridge.texturesSent) {
-        buildTransferableTextBitmaps(() => cancelled)
+        const texts = buildTransferableTextBitmaps(() => cancelled)
           .then((bitmaps) => {
             if (cancelled) {
               for (const b of bitmaps) b.close();
@@ -437,10 +495,11 @@ export default function ScrollMonolithSection({
             }
           })
           .catch(() => {});
+        settled.push(texts);
       }
 
       if (!targetBridge.cloudsSent) {
-        buildTransferableCloudBitmaps()
+        const clouds = buildTransferableCloudBitmaps()
           .then((cloudBitmaps) => {
             if (cancelled) {
               for (const b of cloudBitmaps) b.close();
@@ -455,7 +514,13 @@ export default function ScrollMonolithSection({
             }
           })
           .catch(() => {});
+        settled.push(clouds);
       }
+
+      // Everything the worker will be sent has been sent (or given up on): it can report warm.
+      void Promise.all(settled).then(() => {
+        if (!cancelled) sendToWorker({ type: "assetsSettled" });
+      });
     };
 
     const initHardwareWorker = () => {
@@ -463,8 +528,19 @@ export default function ScrollMonolithSection({
       // `?without=terrarium` (P0-05): no worker, context or loop.
       if (!layerEnabled("terrarium")) return;
       const b = getOrCreateMonolithWorker(canvas, gpuTier);
-      if (!b) return;
+      if (!b) {
+        // No Worker or OffscreenCanvas on this device: there is no terrarium to warm.
+        reportPipelineWarm("terrarium", OK);
+        return;
+      }
       bridge = b;
+      const deliver = (result: WarmResult) => reportPipelineWarm("terrarium", result);
+      b.onWarm = deliver;
+      removeWarmListener = () => {
+        if (b.onWarm === deliver) b.onWarm = null;
+      };
+      // A reused bridge (a remount) may be warm already.
+      if (b.warm) deliver(b.warm);
 
       if (!b.texturesSent || !b.cloudsSent) {
         if (window.scrollY >= 1) {
@@ -486,6 +562,8 @@ export default function ScrollMonolithSection({
             startDeferredAssets(b);
           }, 120);
         }
+      } else {
+        sendToWorker({ type: "assetsSettled" });
       }
     };
 
@@ -780,6 +858,7 @@ export default function ScrollMonolithSection({
 
     return () => {
       cancelled = true;
+      removeWarmListener?.();
       if (relaxTimer !== null) {
         clearTimeout(relaxTimer);
         relaxTimer = null;
@@ -860,6 +939,7 @@ export default function ScrollMonolithSection({
               active={pondActive}
               ready={canInit && layerEnabled("koi")}
               revealRef={koiRevealRef}
+              onWarm={handleKoiWarm}
               className="pointer-events-none absolute inset-0 h-full w-full select-none"
             />
           </div>
