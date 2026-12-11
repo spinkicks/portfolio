@@ -1,16 +1,12 @@
 import { useCallback, useSyncExternalStore } from "react";
 
 /**
- * Per-mount store for the four Hero flags that used to be `useState` at the top
+ * Per-mount store for the Hero flags that used to be `useState` at the top
  * of `StudioSite`. A flip re-renders only the components that subscribe to that
  * flag (`useHeroSignal`), never the whole Studio tree. Non-React consumers read
  * `get` / `subscribe` directly.
  */
-export type HeroSignalName =
-  | "visualsReady"
-  | "particlesReady"
-  | "settled"
-  | "paused";
+export type HeroSignalName = "settled" | "paused";
 
 export interface HeroSignals {
   get(name: HeroSignalName): boolean;
@@ -22,14 +18,10 @@ export interface HeroSignals {
 /** A fresh store, all flags false. `StudioSite` creates one per mount. */
 export function createHeroSignals(): HeroSignals {
   const values: Record<HeroSignalName, boolean> = {
-    visualsReady: false,
-    particlesReady: false,
     settled: false,
     paused: false,
   };
   const listeners: Record<HeroSignalName, Set<() => void>> = {
-    visualsReady: new Set(),
-    particlesReady: new Set(),
     settled: new Set(),
     paused: new Set(),
   };

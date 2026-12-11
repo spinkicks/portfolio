@@ -54,6 +54,9 @@ All are inert unless present, and none ships a visible change to a normal visit.
 | `?null=1` | With `?only`, the layer draws a flat fill (`#808080`) instead of its content | P0-05 |
 | `?tier=<high\|low\|software>` | Forces the tier | P0-05 |
 | `?loader=<0..1>` | Pins loader progress for screenshots | P3-04 |
+| `?loader=skip\|hold\|full\|short` | No loader; hold on the Hero-background picture until `window.__loader.release()`; force the first-visit or repeat-visit form. Stage 1 of the loader implements `skip`, `hold`, `full`, `short` and the pin above (`docs/perf/loader/READINESS.md`) | Loader stage 1 |
+| `?loaderHold=<ids>` | Extra readiness items that stay open until `window.__loader.finish(id)` or `.fail(id, reason)` | Loader stage 1 |
+| `?notice=<accel-off\|accel-unavailable\|none>` | Forces the loader notice | Loader stage 1 |
 
 ## Registry API
 
@@ -208,6 +211,7 @@ The briefs define these beyond the tables above. Each is created by the task nam
 | `?wasm=0\|1` | Chooses WASM or JS kernels | P5-02 |
 | `?precision=mediump` | Tests shader precision | P5-04 |
 | `?sda=0\|1` | Scroll-driven animations on or off | P5-06 |
+| `?scroll=native\|wheel` | Test-only feel switch for the wheel damper. `native`: damper off, wheel events are not intercepted. `wheel`: mouse-wheel notches are smoothed, touchpad streams (pixel mode, first event of a gesture under 75 device px) pass through natively. Parsed in `SmoothScrollDamper.tsx` with `parseScrollMode`; no parameter, no change | scroll damper fix |
 
 ### Registry and test hooks
 

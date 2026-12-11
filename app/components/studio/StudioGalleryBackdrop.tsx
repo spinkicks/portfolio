@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { startTransition, useEffect, useRef, useState } from "react";
 import {
   clamp,
   createFramePaintQueue,
@@ -26,6 +26,10 @@ import {
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
+import { registerWarmup } from "./core/warmup";
+
+/** Warm-up order (the order the visitor reaches the pipelines): the backdrop bake is at about y 6500. */
+const GALLERY_BACKDROP_WARMUP_ORDER = 30;
 
 /* ============================================================================
    LAZY WATERCOLOR RIDGE & SEAMLESS DRIFTING VALLEY FOG SUBCOMPONENTS
@@ -198,6 +202,8 @@ export default function StudioGalleryBackdrop({
   const [assetsReady, setAssetsReady] = useState(false);
   const backdropInViewRef = useRef(false);
   const lastWheelAtRef = useRef(0);
+  /** True once the visitor is near enough that the queue must run on its own (not paced by the warm-up). */
+  const approachedRef = useRef(false);
 
   // Cancel any remaining queued paints on unmount
   useEffect(() => () => paintQueue.clear(), [paintQueue]);
@@ -213,6 +219,9 @@ export default function StudioGalleryBackdrop({
     const approachIo = new IntersectionObserver(
       (entries) => {
         if (entries[0]?.isIntersecting) {
+          approachedRef.current = true;
+          // The visitor is here: stop pacing the bake with the warm-up and let the queue run itself.
+          paintQueue.setDriven(false);
           setAssetsReady(true);
           approachIo.disconnect();
         }
@@ -221,7 +230,41 @@ export default function StudioGalleryBackdrop({
     );
     approachIo.observe(rootEl);
     return () => approachIo.disconnect();
-  }, []);
+  }, [paintQueue]);
+
+  // Warm-up: mount and bake the whole backdrop (20 canvases, paper tile, sky sprites) in idle
+  // slices long before the visitor scrolls here, so the entry costs no bake. The queue is
+  // driven step by step from the scheduler's slices; if the visitor arrives first, the
+  // approach observer above hands the queue back to its own frame loop.
+  useEffect(() => {
+    if (!layerEnabled("gallery-mountains") && !layerEnabled("gallery-fog") && !layerEnabled("gallery-sky")) {
+      return;
+    }
+    return registerWarmup(
+      "gallery-backdrop",
+      async (ctx) => {
+        if (!approachedRef.current) paintQueue.setDriven(true);
+        // A transition: React renders the 20 canvases in interruptible 5 ms pieces.
+        startTransition(() => setAssetsReady(true));
+        // React commits the state and the effects enqueue the bake jobs within a few frames.
+        for (let i = 0; i < 40 && !paintQueue.hasPending(); i++) {
+          await ctx.checkpoint();
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 16));
+        }
+        while (paintQueue.hasPending() && !approachedRef.current) {
+          await ctx.checkpoint();
+          if (approachedRef.current) break;
+          paintQueue.runStep();
+        }
+        if (!approachedRef.current) paintQueue.setDriven(false);
+        // Arrived mid-bake: the queue now runs itself; the warm-up is done when it empties.
+        while (paintQueue.hasPending()) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
+        }
+      },
+      GALLERY_BACKDROP_WARMUP_ORDER
+    );
+  }, [paintQueue]);
 
   // Pause queued backdrop canvas flushes briefly (~95ms) during active wheel bursts
   // so Zone 4 (StudioFeaturedH2 horizontal runway) sees zero mid-scroll flush LoAFs.

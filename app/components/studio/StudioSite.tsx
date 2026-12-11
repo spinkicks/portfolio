@@ -5,7 +5,6 @@ import ConwestEditorialSection from "./ConwestEditorialSection";
 import CustomWindCursor from "./CustomWindCursor";
 import FaceParticleStage from "./FaceParticleStage";
 import {
-  CurtainBinding,
   DavidBinding,
   HeroBgBinding,
   MonolithBinding,
@@ -16,24 +15,18 @@ import MonumentRidgelineFooter, {
   MONUMENT_FOOTER_RUNWAY_DVH,
 } from "./MonumentRidgelineFooter";
 import SmoothScrollDamper from "./SmoothScrollDamper";
+import StudioLoader from "./loader/StudioLoader";
+import { reportHeroParticlesReady } from "./loader/items";
 import StudioSections from "./StudioSections";
 import { identity } from "./studioData";
 import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
 import { installPerf, markReady, PERF } from "./core/perfProbe";
-import { layerEnabled } from "./core/testHooks";
 
 if (PERF) installPerf();
 
 const GITHUB_HREF =
   identity.links.find((l) => l.label === "GitHub")?.href ??
   "https://github.com/spinkicks";
-
-const HERO_D02_URLS = [
-  "/hero/d02/sky-dawn.webp",
-  "/hero/d02/far-mountains.webp",
-  "/hero/d02/mid-emerald-hills.webp",
-  "/hero/d02/fg-emerald-ridge.webp",
-] as const;
 
 export default function StudioSite({
   onToSynthwave,
@@ -44,10 +37,14 @@ export default function StudioSite({
   onToTerminal: () => void;
   onToV0: () => void;
 }) {
-  // Hero flags live in a per-mount store (not state): a flip re-renders only the
+  // Hero pause and settle live in a per-mount store (not state): a flip re-renders only the
   // bindings that read it, never this component or the sections below.
   const [hero] = useState(createHeroSignals);
-  const handleHeroReady = useCallback(() => hero.set("particlesReady", true), [hero]);
+  // Loader: "active" until its expansion ends, then "released" while the withheld Hero parts
+  // fade in, then "settled" (no loader state left on the page).
+  const [loaderState, setLoaderState] = useState<"active" | "released" | "settled">("active");
+  const handleHeroReady = useCallback(() => reportHeroParticlesReady(), []);
+  const handleLoaderRelease = useCallback(() => setLoaderState("released"), []);
   const handleSettled = useCallback(() => {
     hero.set("settled", true);
     if (PERF) markReady();
@@ -55,39 +52,12 @@ export default function StudioSite({
   const heroSentinelRef = useRef<HTMLDivElement>(null);
   const heroZoneRef = useRef<HTMLDivElement>(null);
 
-  // Decode fonts & Hero alpine imagery cleanly before lifting entry curtain
+  // Fonts and the Hero plates are readiness items of the loader (loader/items.ts).
   useEffect(() => {
-    let cancelled = false;
-    const decodeImg = (src: string) =>
-      new Promise<void>((resolve) => {
-        const img = new window.Image();
-        img.src = src;
-        if (typeof img.decode === "function") {
-          img.decode().then(resolve, resolve);
-        } else if (img.complete) {
-          resolve();
-        } else {
-          img.onload = () => resolve();
-          img.onerror = () => resolve();
-        }
-      });
-
-    const fontsP = document.fonts?.ready ?? Promise.resolve();
-    // `?without=hero-plates` (P0-05): disabled plates count as decoded.
-    const plates = layerEnabled("hero-plates") ? HERO_D02_URLS.map(decodeImg) : [];
-    Promise.all([fontsP, ...plates]).then(
-      () => {
-        if (!cancelled) hero.set("visualsReady", true);
-      },
-      () => {
-        if (!cancelled) hero.set("visualsReady", true);
-      }
-    );
-
-    return () => {
-      cancelled = true;
-    };
-  }, [hero]);
+    if (loaderState !== "released") return;
+    const timer = window.setTimeout(() => setLoaderState("settled"), 700);
+    return () => window.clearTimeout(timer);
+  }, [loaderState]);
 
   // Pause Hero parallax & valley fog GPU loops at 0% the instant the liquid wave covers the Hero or tab hides
   useEffect(() => {
@@ -142,9 +112,15 @@ export default function StudioSite({
   return (
     <div
       data-no-nested-scroll="true"
+      data-loader-state={
+        loaderState === "active" ? "hold" : loaderState === "released" ? "release" : undefined
+      }
       className="relative min-h-screen w-full overflow-x-clip bg-[#F7F4EC] text-[#0A0B0F]"
     >
-      <CurtainBinding hero={hero} />
+      {loaderState === "active" ? <StudioLoader onRelease={handleLoaderRelease} /> : null}
+      <p role="status" data-loader-keep="" className="sr-only">
+        {loaderState === "active" ? "Loading" : "Loaded"}
+      </p>
       <SmoothScrollDamper />
       <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
@@ -155,9 +131,15 @@ export default function StudioSite({
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-[98lvh]"
         />
-        <section className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]">
+        <section
+          data-hero-stage=""
+          className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]"
+        >
           {/* Top-left copy-email + GitHub utility & top-right unified "v" switcher — anchored inside Hero so they vanish cleanly under the rising liquid wave */}
-          <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2.5 sm:left-6 sm:top-6">
+          <div
+            data-loader-withhold=""
+            className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2.5 sm:left-6 sm:top-6"
+          >
             <HeroCopyEmail />
             <a
               href={GITHUB_HREF}
@@ -183,7 +165,10 @@ export default function StudioSite({
               />
             </a>
           </div>
-          <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-40 sm:right-6 sm:top-6">
+          <div
+            data-loader-withhold=""
+            className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-40 sm:right-6 sm:top-6"
+          >
             <VersionSwitcher
               current="v3"
               onSelect={(v: PortfolioVersion) => {
@@ -195,7 +180,7 @@ export default function StudioSite({
           </div>
 
           <HeroBgBinding hero={hero} />
-          <DavidBinding hero={hero} />
+          <DavidBinding hero={hero} loaderReleased={loaderState !== "active"} />
           <FaceParticleStage
             onReady={handleHeroReady}
             onSettled={handleSettled}

@@ -11,11 +11,25 @@ import {
    Painted once on mount/resize; GPU-composited via translate3d only on scroll.
    ============================================================================ */
 
+/**
+ * A painter draws one canvas. It may be a generator that yields between brush
+ * strokes: the paint queue runs every `next()` as one step inside a time budget,
+ * so the whole bake never lands as one long task. Yielding changes no draw call
+ * or draw order, so the pixels are the same as running it straight through.
+ */
 export type WatercolorCanvasPainter = (
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-) => void;
+) => void | Generator<void, void, void>;
+
+/** Runs a stepped painter to completion (used where a synchronous paint is wanted). */
+export function runToEnd<T>(gen: Generator<void, T, void>): T {
+  for (;;) {
+    const n = gen.next();
+    if (n.done) return n.value;
+  }
+}
 
 export interface WatercolorRidgeOptions {
   anchors: readonly (readonly [number, number])[];
@@ -70,6 +84,16 @@ export function paintWatercolorRidge(
   h: number,
   opts: WatercolorRidgeOptions,
 ): (x: number) => number {
+  return runToEnd(paintWatercolorRidgeSteps(ctx, w, h, opts));
+}
+
+/** `paintWatercolorRidge` as a generator: a yield after every glaze and bloom pass. */
+export function* paintWatercolorRidgeSteps(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  opts: WatercolorRidgeOptions,
+): Generator<void, (x: number) => number, void> {
   const {
     anchors,
     rgb: [r, g, b],
@@ -110,6 +134,7 @@ export function paintWatercolorRidge(
     if (y < minY) minY = y;
   }
   const gradBottom = Math.min(h, minY + h * dissolveSpan);
+  yield;
 
   // 3 soft overlapping watercolor glaze passes (wet-on-wet feathering)
   const glazes = [
@@ -145,6 +170,7 @@ export function paintWatercolorRidge(
     grad.addColorStop(1.0, `rgba(${r}, ${g}, ${b}, 0)`);
     sctx.fillStyle = grad;
     sctx.fill();
+    yield;
   }
 
   // Delicate capillary watercolor pigment pooling right along the ridge silhouette
@@ -163,6 +189,7 @@ export function paintWatercolorRidge(
     sctx.lineJoin = "round";
     sctx.stroke();
     sctx.restore();
+    yield;
   }
 
   // Soft watercolor paper granulation / wet-in-wet tonal blooms inside the ridge wash
@@ -194,8 +221,10 @@ export function paintWatercolorRidge(
     sctx.arc(0, 0, rx, 0, Math.PI * 2);
     sctx.fill();
     sctx.restore();
+    if (i % 4 === 3) yield;
   }
   sctx.restore();
+  yield;
 
   // Optional lateral feathering for outer-margin hillside spurs
   if (lateralMask) {
@@ -223,6 +252,7 @@ export function paintWatercolorRidge(
   sctx.fillStyle = mistLift;
   sctx.fillRect(0, h * 0.55, w, h * 0.46);
   sctx.restore();
+  yield;
 
   ctx.save();
   ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -407,6 +437,22 @@ export function paintPineGroves(
   seed: number,
   lateralMask?: (u: number) => number,
 ): void {
+  runToEnd(
+    paintPineGrovesSteps(ctx, w, crestYAt, groves, rgb, baseOpacity, seed, lateralMask),
+  );
+}
+
+/** `paintPineGroves` as a generator: one yield after every pine. */
+export function* paintPineGrovesSteps(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  crestYAt: (x: number) => number,
+  groves: readonly PineGroveSpec[],
+  rgb: readonly [number, number, number],
+  baseOpacity: number,
+  seed: number,
+  lateralMask?: (u: number) => number,
+): Generator<void, void, void> {
   const rng = createRng(seed);
 
   for (let gi = 0; gi < groves.length; gi++) {
@@ -442,6 +488,7 @@ export function paintPineGroves(
         alpha,
         seed + gi * 997 + i * 37,
       );
+      yield;
     }
   }
 }
@@ -482,7 +529,8 @@ export function mountStaticWatercolorCanvas(
   let timerId = 0;
   let cancelQueued: (() => void) | null = null;
 
-  const renderNow = () => {
+  /** One paint of the canvas as paint-queue steps (see `WatercolorCanvasPainter`). */
+  const renderSteps = function* (): Generator<void, void, void> {
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 2 || rect.height < 2) return;
     const cssW = Math.max(320, Math.round(rect.width));
@@ -505,7 +553,9 @@ export function mountStaticWatercolorCanvas(
     if (!ctx) return;
     ctx.setTransform(backingW / cssW, 0, 0, backingH / cssH, 0, 0);
     ctx.clearRect(0, 0, cssW, cssH);
-    paint(ctx, cssW, cssH);
+    yield;
+    const painted = paint(ctx, cssW, cssH);
+    if (painted) yield* painted;
     applyBottomMistFeather(ctx, cssW, cssH);
   };
 
@@ -513,7 +563,7 @@ export function mountStaticWatercolorCanvas(
     cancelQueued?.();
     cancelQueued = paintQueue.enqueue(() => {
       cancelQueued = null;
-      renderNow();
+      return renderSteps();
     });
   };
 
@@ -617,6 +667,18 @@ export function paintSeamlessFogStrip(
   tileW = FOG_BAND_MAX_WIDTH / 2,
   tileH = FOG_BAND_MAX_HEIGHT,
 ): void {
+  runToEnd(paintSeamlessFogStripSteps(canvas, seed, density, tint, tileW, tileH));
+}
+
+/** `paintSeamlessFogStrip` as a generator: a yield after every 9 puffs. */
+export function* paintSeamlessFogStripSteps(
+  canvas: HTMLCanvasElement,
+  seed: number,
+  density: number,
+  tint: readonly [number, number, number],
+  tileW = FOG_BAND_MAX_WIDTH / 2,
+  tileH = FOG_BAND_MAX_HEIGHT,
+): Generator<void, void, void> {
   const clampedTileW = Math.min(
     Math.floor(FOG_BAND_MAX_WIDTH / 2),
     Math.max(120, Math.round(tileW)),
@@ -676,6 +738,7 @@ export function paintSeamlessFogStrip(
       tctx.fill();
       tctx.restore();
     }
+    if (i % 9 === 8) yield;
   }
 
   // Feather top & bottom borders smoothly to zero so zero horizontal seam exists
@@ -750,7 +813,7 @@ export function mountDriftingFogBand(
           }
           lastBroadW = dims.tileW;
           lastBroadH = dims.tileH;
-          paintSeamlessFogStrip(
+          return paintSeamlessFogStripSteps(
             broadCanvas,
             seed,
             density,
@@ -774,7 +837,7 @@ export function mountDriftingFogBand(
           }
           lastWispW = dims.tileW;
           lastWispH = dims.tileH;
-          paintSeamlessFogStrip(
+          return paintSeamlessFogStripSteps(
             wispCanvas,
             seed + 421,
             density * 0.72,
@@ -813,12 +876,12 @@ export function mountDriftingFogBand(
    ============================================================================ */
 
 /** Seam 1 (~24%): Far panoramic D02-echoing alpine blue-slate ridge */
-export function paintSeam1FarRidge(
+export function* paintSeam1FarRidge(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
-  paintWatercolorRidge(ctx, w, h, {
+): Generator<void, void, void> {
+  yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.39],
       [0.14, 0.27],
@@ -841,12 +904,12 @@ export function paintSeam1FarRidge(
 }
 
 /** Seam 1 (~24%): Mid mineral-sage ridge with soft feathery distant pines */
-export function paintSeam1MidRidge(
+export function* paintSeam1MidRidge(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
-  const crestYAt = paintWatercolorRidge(ctx, w, h, {
+): Generator<void, void, void> {
+  const crestYAt = yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.49],
       [0.12, 0.37],
@@ -866,7 +929,7 @@ export function paintSeam1MidRidge(
     crestRim: true,
   });
 
-  paintPineGroves(
+  yield* paintPineGrovesSteps(
     ctx,
     w,
     crestYAt,
@@ -883,18 +946,18 @@ export function paintSeam1MidRidge(
 }
 
 /** Seam 1 (~24%): Closer outer-flank sumi-e pine spurs opening a luminous center pass */
-export function paintSeam1NearFlanks(
+export function* paintSeam1NearFlanks(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
+): Generator<void, void, void> {
   const flankMask = (u: number) => {
     const left = clamp(1 - (u - 0.1) / 0.18, 0, 1);
     const right = clamp((u - 0.72) / 0.18, 0, 1);
     return Math.max(left, right);
   };
 
-  const crestYAt = paintWatercolorRidge(ctx, w, h, {
+  const crestYAt = yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.5],
       [0.11, 0.57],
@@ -914,7 +977,7 @@ export function paintSeam1NearFlanks(
     crestRim: false,
   });
 
-  paintPineGroves(
+  yield* paintPineGrovesSteps(
     ctx,
     w,
     crestYAt,
@@ -933,18 +996,18 @@ export function paintSeam1NearFlanks(
  * Experience outer-flank far plane (~25%–61%):
  * Strictly tucked inside the outer left/right 16% margins so centered text stays 100% open.
  */
-export function paintExperienceMarginFar(
+export function* paintExperienceMarginFar(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
+): Generator<void, void, void> {
   const outerMarginMask = (u: number) => {
     const left = clamp(1 - (u - 0.03) / 0.13, 0, 1);
     const right = clamp((u - 0.84) / 0.13, 0, 1);
     return Math.max(left, right);
   };
 
-  const crestYAt = paintWatercolorRidge(ctx, w, h, {
+  const crestYAt = yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.42],
       [0.09, 0.53],
@@ -964,7 +1027,7 @@ export function paintExperienceMarginFar(
     crestRim: false,
   });
 
-  paintPineGroves(
+  yield* paintPineGrovesSteps(
     ctx,
     w,
     crestYAt,
@@ -983,18 +1046,18 @@ export function paintExperienceMarginFar(
  * Experience outer-flank near plane (~25%–61%):
  * Delicate feathered sumi-e pine silhouettes strictly within outer 15% margins.
  */
-export function paintExperienceMarginNear(
+export function* paintExperienceMarginNear(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
+): Generator<void, void, void> {
   const outerMarginMask = (u: number) => {
     const left = clamp(1 - (u - 0.02) / 0.13, 0, 1);
     const right = clamp((u - 0.85) / 0.13, 0, 1);
     return Math.max(left, right);
   };
 
-  const crestYAt = paintWatercolorRidge(ctx, w, h, {
+  const crestYAt = yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.52],
       [0.08, 0.61],
@@ -1014,7 +1077,7 @@ export function paintExperienceMarginNear(
     crestRim: false,
   });
 
-  paintPineGroves(
+  yield* paintPineGrovesSteps(
     ctx,
     w,
     crestYAt,
@@ -1030,12 +1093,12 @@ export function paintExperienceMarginNear(
 }
 
 /** Lower Mountain Horizon (~60%–98%): Far Prussian-slate alpine ridge */
-export function paintBottomFarRidge(
+export function* paintBottomFarRidge(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
-  paintWatercolorRidge(ctx, w, h, {
+): Generator<void, void, void> {
+  yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.31],
       [0.16, 0.21],
@@ -1057,12 +1120,12 @@ export function paintBottomFarRidge(
 }
 
 /** Lower Mountain Horizon (~60%–98%): Mid mineral-sage pine-crested ridge */
-export function paintBottomMidRidge(
+export function* paintBottomMidRidge(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
-  const crestYAt = paintWatercolorRidge(ctx, w, h, {
+): Generator<void, void, void> {
+  const crestYAt = yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.44],
       [0.14, 0.36],
@@ -1081,7 +1144,7 @@ export function paintBottomMidRidge(
     crestRim: true,
   });
 
-  paintPineGroves(
+  yield* paintPineGrovesSteps(
     ctx,
     w,
     crestYAt,
@@ -1098,18 +1161,18 @@ export function paintBottomMidRidge(
 }
 
 /** Lower Mountain Horizon (~60%–98%): Near outer-margin sumi-e pine silhouettes */
-export function paintBottomNearPines(
+export function* paintBottomNearPines(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-): void {
+): Generator<void, void, void> {
   const widePassMask = (u: number) => {
     const left = clamp(1 - (u - 0.14) / 0.22, 0, 1);
     const right = clamp((u - 0.64) / 0.22, 0, 1);
     return Math.max(left, right);
   };
 
-  const crestYAt = paintWatercolorRidge(ctx, w, h, {
+  const crestYAt = yield* paintWatercolorRidgeSteps(ctx, w, h, {
     anchors: [
       [0.0, 0.53],
       [0.15, 0.61],
@@ -1129,7 +1192,7 @@ export function paintBottomNearPines(
     crestRim: false,
   });
 
-  paintPineGroves(
+  yield* paintPineGrovesSteps(
     ctx,
     w,
     crestYAt,

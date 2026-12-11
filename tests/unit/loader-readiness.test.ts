@@ -1,0 +1,185 @@
+import { expect, test } from "@playwright/test";
+import { CounterStepper, twoDigits } from "../../app/components/studio/loader/counter";
+import { Readiness } from "../../app/components/studio/loader/readiness";
+import { parseLoaderParams } from "../../app/components/studio/loader/params";
+
+// Loader readiness orchestrator, counter stepper and test switches (loader stage 1).
+
+const quiet = () => {};
+
+function randomOrder(n: number, seed: number): number[] {
+  let a = seed >>> 0;
+  const rnd = () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const order = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+test("progress never decreases and the target reads 60 only when ready, over 500 random orders", () => {
+  // Violations are collected and asserted once: Playwright's expect is slow in a hot loop.
+  const violations: string[] = [];
+  for (let seed = 1; seed <= 500; seed++) {
+    const r = new Readiness(quiet);
+    const n = 3 + (seed % 9);
+    const ids = Array.from({ length: n }, (_, i) => `item-${i}`);
+    ids.forEach((id, i) => r.register(id, 10 + ((i * 37) % 200)));
+    r.seal();
+    let last = 0;
+    let lastTarget = 0;
+    const order = randomOrder(n, seed);
+    order.forEach((k, step) => {
+      const id = ids[k];
+      if (seed % 3 === 0) r.report(id, 0.5);
+      if (seed % 5 === 0) r.fail(id, "boom");
+      else r.done(id);
+      const p = r.progress();
+      const t = r.counterTarget();
+      if (p < last) violations.push(`seed ${seed} step ${step}: progress fell ${last} -> ${p}`);
+      if (t < lastTarget) violations.push(`seed ${seed} step ${step}: target fell ${lastTarget} -> ${t}`);
+      last = p;
+      lastTarget = t;
+      if (step < n - 1 && (r.isReady() || t > 59 || p >= 1)) {
+        violations.push(`seed ${seed} step ${step}: ready or 60 too early (ready ${r.isReady()}, target ${t}, progress ${p})`);
+      }
+    });
+    if (!r.isReady() || r.counterTarget() !== 60 || r.progress() !== 1) {
+      violations.push(`seed ${seed}: not 60 at the end`);
+    }
+  }
+  expect(violations).toEqual([]);
+});
+
+test("not ready before seal, however many items are done", () => {
+  const r = new Readiness(quiet);
+  r.register("a", 1);
+  r.done("a");
+  expect(r.isReady()).toBe(false);
+  expect(r.counterTarget()).toBe(59);
+  r.seal();
+  expect(r.isReady()).toBe(true);
+  expect(r.counterTarget()).toBe(60);
+});
+
+test("an item added late never lowers progress", () => {
+  const r = new Readiness(quiet);
+  r.register("a", 100);
+  r.seal();
+  r.done("a" );
+  // ready already: a late item is ignored with a warning
+  const logs: string[] = [];
+  const r2 = new Readiness((m) => logs.push(m));
+  r2.register("a", 100);
+  r2.register("b", 100);
+  r2.report("a", 1);
+  const p1 = r2.progress();
+  r2.register("c", 400);
+  expect(r2.progress()).toBeGreaterThanOrEqual(p1);
+  r2.register("d", 100);
+  r2.seal();
+  r2.done("a");
+  r2.done("b");
+  r2.done("c");
+  expect(r2.isReady()).toBe(false);
+  r2.done("d");
+  expect(r2.isReady()).toBe(true);
+  r2.register("late", 10);
+  expect(logs.some((l) => l.includes("late"))).toBe(true);
+});
+
+test("a failed item completes the loader and is logged", async () => {
+  const logs: string[] = [];
+  const r = new Readiness((m) => logs.push(m));
+  const a = r.register("a", 100);
+  const b = r.register("b", 100);
+  r.seal();
+  a.done();
+  expect(r.isReady()).toBe(false);
+  b.fail("network down");
+  expect(r.isReady()).toBe(true);
+  expect(logs).toEqual(['[loader] readiness item "b" failed: network down']);
+  const report = await r.whenReady();
+  expect(report.failures).toEqual([{ id: "b", reason: "network down" }]);
+});
+
+test("a held item keeps it open indefinitely; there is no timer", async () => {
+  const r = new Readiness(quiet);
+  r.register("a", 10);
+  const held = r.register("held", 10);
+  r.seal();
+  r.done("a");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(r.isReady()).toBe(false);
+  expect(r.counterTarget()).toBeLessThanOrEqual(59);
+  held.done();
+  expect(r.isReady()).toBe(true);
+});
+
+test("subscribers hear every change, whenReady resolves once", async () => {
+  const r = new Readiness(quiet);
+  let calls = 0;
+  const off = r.subscribe(() => calls++);
+  const a = r.register("a", 1);
+  r.seal();
+  a.report(0.4);
+  a.done();
+  expect(calls).toBeGreaterThanOrEqual(3);
+  const before = calls;
+  off();
+  r.register("x");
+  expect(calls).toBe(before);
+  expect((await r.whenReady()).ready).toBe(true);
+});
+
+test("the stepper never skips, never goes down, one step per call, at most 90 per second", () => {
+  const s = new CounterStepper();
+  const seen: number[] = [0];
+  let t = 0;
+  // 240 Hz frames (4.17 ms), target jumps straight to 60
+  for (let frame = 0; frame < 2000 && s.value < 60; frame++) {
+    t += 1000 / 240;
+    const before = s.value;
+    if (s.step(t, 60)) seen.push(s.value);
+    expect(s.value - before).toBeLessThanOrEqual(1);
+  }
+  expect(seen).toEqual(Array.from({ length: 61 }, (_, i) => i));
+  // 60 steps at no more than 90/s take at least 59 gaps of 1000/90 ms
+  expect(t).toBeGreaterThanOrEqual((59 * 1000) / 90);
+
+  const s60 = new CounterStepper();
+  let t60 = 0;
+  let steps = 0;
+  while (s60.value < 60) {
+    t60 += 1000 / 60;
+    if (s60.step(t60, 60)) steps++;
+  }
+  expect(steps).toBe(60);
+  expect(t60).toBeLessThan(1100); // one second on a 60 Hz screen
+  expect(s60.step(t60 + 100, 10)).toBe(false); // a lower target never lowers it
+  expect(s60.value).toBe(60);
+});
+
+test("two-digit text", () => {
+  expect([0, 4, 37, 60].map(twoDigits)).toEqual(["00", "04", "37", "60"]);
+});
+
+test("loader switches parse", () => {
+  expect(parseLoaderParams("")).toMatchObject({ active: false, skip: false, pin: null });
+  expect(parseLoaderParams("?loader=skip")).toMatchObject({ active: true, skip: true });
+  expect(parseLoaderParams("?loader=hold")).toMatchObject({ hold: true, pin: null });
+  expect(parseLoaderParams("?loader=0.5")).toMatchObject({ pin: 0.5, hold: false });
+  expect(parseLoaderParams("?loader=1")).toMatchObject({ pin: 1, hold: true });
+  expect(parseLoaderParams("?loader=7")).toMatchObject({ pin: null, skip: false });
+  expect(parseLoaderParams("?loader=short")).toMatchObject({ form: "short" });
+  expect(parseLoaderParams("?loader=full")).toMatchObject({ form: "full" });
+  expect(parseLoaderParams("?x=1&loaderHold=a,b")).toMatchObject({ extraItems: ["a", "b"] });
+  expect(parseLoaderParams("?notice=accel-off")).toMatchObject({ notice: "accel-off" });
+  expect(parseLoaderParams("?freeze=5000&seed=1").active).toBe(false);
+});

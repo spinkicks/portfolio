@@ -8,6 +8,19 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 
 All agents were stopped. Nothing half-done is on `perf/studio-v3`. Work now goes worst-first, starting with scroll lag; see O14.
 
+In progress (Sonnet 5.5 agents, high effort), each on a local branch until checked:
+
+| Branch | Work |
+| --- | --- |
+| `perf/scroll-diagnosis` | Measured causes of scroll lag (headless traces, then one real-display pass while the owner is away). |
+| `perf/fix-scroll-damper` | Wheel smoothing: frame-rate independent steps, no layout reads per event, prompt settle; `?scroll=native` and `?scroll=wheel` switches for the owner to feel alternatives. |
+| `perf/fix-hero-rerender` | Hero pause no longer re-renders the page; covered Hero layers leave compositing. |
+| `perf/fix-wave-zone2` | Koi and terrarium draw only rows the wave has revealed; no per-frame polygon clip. |
+| `perf/loader` | Loading screen, stage 1 (screen, counter, pictures, reveal, acceleration-off line): merged into `perf/studio-v3`, not on `main`. Measured on a first visit with a fresh browser profile: the koi pond and terrarium compile their shaders during the reveal and stop all frames for 5 to 6.5 s mid-expansion; with `?without=koi,terrarium` the reveal is clean. Stage 2 (`perf/loader-stage2`) starts them under the loader and waits for them before revealing. |
+| `perf/loader-pictures` | Sixteen loader pictures generated with the Codex CLI (merged). The loop set is one list in `app/components/studio/loader/pictures.ts`. The CLI is on the PATH saved in Windows; a session started before the install has a stale PATH. |
+
+The scroll code review is merged: `docs/perf/scroll-code-review.md`. Its core finding: desktop scrolling is driven by JavaScript on the main thread, so any main-thread or GPU stall freezes the scroll.
+
 Parked, on local branches only (not pushed, not merged):
 
 | Branch | State |

@@ -4,6 +4,11 @@ import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
+import { registerWarmup } from "./core/warmup";
+import { getClientGpuTier } from "./gpuTier";
+
+/** Warm-up order: the three film stills are decoded when the section is 800 px away, at about y 7600. */
+const EDITORIAL_IMAGES_WARMUP_ORDER = 50;
 
 const HEADLINE_WORDS = [
   "Real",
@@ -81,6 +86,35 @@ export default function ConwestEditorialSection({
   const rowRef = useRef<HTMLDivElement | null>(null);
   const cardRefs = useRef<(HTMLElement | null)[]>([]);
   const imgParallaxRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  // Warm-up: fetch and decode the three film stills (1.6 MP each, about 120 to 160 ms
+  // of image decode apiece) ahead of the scroll, instead of while the section
+  // approaches the viewport. `decode()` on the page's own <img> puts the decoded
+  // image where the compositor will look for it when it paints the card.
+  useEffect(() => {
+    const rowEl = rowRef.current;
+    if (!rowEl || !layerEnabled("editorial")) return;
+    // Software tier: a decode kept at full size rasterizes downscaled stills with slightly
+    // different resampling than the lazily decoded ones, so it is left as it was.
+    if (getClientGpuTier() === "software") return;
+    return registerWarmup(
+      "editorial-images",
+      async (ctx) => {
+        const imgs = Array.from(rowEl.querySelectorAll("img"));
+        for (const img of imgs) {
+          await ctx.checkpoint();
+          if (img.loading === "lazy") img.loading = "eager";
+          ctx.handoff();
+          try {
+            await img.decode();
+          } catch {
+            // A failed decode only means the browser decodes it later, as before.
+          }
+        }
+      },
+      EDITORIAL_IMAGES_WARMUP_ORDER
+    );
+  }, []);
 
   useEffect(() => {
     const sectionEl = sectionRef.current;

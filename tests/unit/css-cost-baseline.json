@@ -50,13 +50,6 @@
       "filterBlur": 0,
       "infiniteAnimation": 0
     },
-    "app/components/studio/StudioEntryCurtain.tsx": {
-      "willChange": 0,
-      "mask": 0,
-      "backdrop": 0,
-      "filterBlur": 0,
-      "infiniteAnimation": 1
-    },
     "app/components/studio/StudioExperienceP3.tsx": {
       "willChange": 1,
       "mask": 0,

@@ -1,0 +1,194 @@
+/*
+ * Studio loader (stage 1). Imported by StudioLoader.tsx.
+ * No will-change, no mask, no backdrop-filter, no blur, no infinite animation:
+ * everything that moves is a transform or opacity Web Animation started from
+ * reveal.ts, so it runs on the compositor.
+ */
+
+.studio-loader {
+  --ldr-w: clamp(240px, 22vw, 420px);
+  --ldr-h: calc(var(--ldr-w) * 9 / 16);
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+@media (max-width: 767px) {
+  .studio-loader {
+    --ldr-w: min(64vw, 320px);
+  }
+}
+
+/* The page cannot scroll while the loader is up. Scrollbars are hidden
+   site-wide, so this changes no width. */
+html:has(.studio-loader) {
+  overflow: hidden;
+}
+
+/* Four paper panels leave a 16:9 opening; the Hero shows through it. */
+.studio-loader-panel {
+  position: absolute;
+  background: #f7f4ec;
+}
+.studio-loader-panel[data-loader-panel="top"] {
+  left: 0;
+  right: 0;
+  height: 100%;
+  bottom: calc(50% + var(--ldr-h) / 2);
+}
+.studio-loader-panel[data-loader-panel="bottom"] {
+  left: 0;
+  right: 0;
+  height: 100%;
+  top: calc(50% + var(--ldr-h) / 2);
+}
+.studio-loader-panel[data-loader-panel="left"] {
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  right: calc(50% + var(--ldr-w) / 2);
+}
+.studio-loader-panel[data-loader-panel="right"] {
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  left: calc(50% + var(--ldr-w) / 2);
+}
+
+.studio-loader-window {
+  position: absolute;
+  left: calc(50% - var(--ldr-w) / 2);
+  top: calc(50% - var(--ldr-h) / 2);
+  width: var(--ldr-w);
+  height: var(--ldr-h);
+}
+
+/* Pictures sit over a paper ground (the repository plates carry transparency). */
+.studio-loader-content {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #f7f4ec;
+}
+.studio-loader-pic {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+/* A picture that is not the current one. The current one inherits, so hiding the window content hides it too. */
+.studio-loader-pic[data-on="false"] {
+  visibility: hidden;
+}
+.studio-loader-pic > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* After the final cut the window shows the live Hero behind it. */
+.studio-loader[data-loader-cut] .studio-loader-content {
+  visibility: hidden;
+}
+
+.studio-loader-text {
+  position: absolute;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: rgb(19 32 46 / 0.72);
+  white-space: nowrap;
+}
+@media (max-width: 767px) {
+  .studio-loader-text,
+  .studio-loader-notice {
+    font-size: 10px;
+  }
+}
+.studio-loader-label {
+  left: calc(50% - var(--ldr-w) / 2);
+  bottom: calc(50% + var(--ldr-h) / 2 + 10px);
+}
+.studio-loader-count {
+  right: calc(50% - var(--ldr-w) / 2);
+  bottom: calc(50% + var(--ldr-h) / 2 + 10px);
+  font-variant-numeric: tabular-nums;
+}
+/* Only the two digits change; their box never changes size. */
+.studio-loader-digits {
+  display: inline-block;
+  width: 2ch;
+  text-align: right;
+  contain: layout;
+}
+
+/* Notice (D9): one line below the window, same type as the label. */
+.studio-loader-notice {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--ldr-h) / 2 + 12px);
+  transform: translateX(-50%);
+  width: max(var(--ldr-w), min(92vw, 360px));
+  text-align: center;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  font-size: 11px;
+  line-height: 1.55;
+  letter-spacing: 0.08em;
+  color: rgb(19 32 46 / 0.72);
+}
+.studio-loader-notice p {
+  margin: 0;
+}
+.studio-loader-notice-actions {
+  margin-top: 6px;
+}
+.studio-loader-notice button {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.studio-loader-notice button:focus-visible {
+  outline: 1px solid rgb(19 32 46 / 0.6);
+  outline-offset: 3px;
+}
+.studio-loader-notice ol {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  text-align: left;
+}
+.studio-loader-notice li {
+  margin-top: 4px;
+}
+
+/*
+ * Held back until the expansion ends: the particle face, the email and GitHub
+ * group and the version switcher (elements carry `data-loader-withhold`).
+ * `DAVID` is held by StudioSite (its `revealed` prop).
+ */
+[data-loader-state="hold"] [data-loader-withhold] {
+  opacity: 0;
+  visibility: hidden;
+}
+[data-loader-state="release"] [data-loader-withhold] {
+  animation: studio-loader-arrive 500ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes studio-loader-arrive {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
