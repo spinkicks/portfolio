@@ -238,6 +238,15 @@ The briefs define these beyond the tables above. Each is created by the task nam
 | Generated guard files (regenerate by tool after merging the latest branch; never hand-edit or hand-merge) | `eslint-rules/perf-ratchet-baseline.json`, `tests/unit/css-cost-baseline.json`, `tests/studio/__snapshots__/*.json` | P0-08, P0-09 |
 | Environment variables | `STUDIO_CHROME_ARGS`, `PERF_SERVE_SKIP_BUILD`, `STRUCTURAL_UPDATE`, `VISUAL_UPDATE`, `VISUAL_ANCHORS`, `VISUAL_PROFILE` | P0-02, P0-07, P0-08 |
 | Extra profile names | `software-swiftshader`, `weak-gpu@2x`, `weak-gpu@4x` | P0-06 |
+| Machine-lock API | `tests/perf/machine-lock.mjs` exports `acquire`, `release`, `acquireUnlessHeld(label)` (use this one in the `perf:*` and `test:visual:update` scripts), `lockHeldByParent`, `readLock`, `isPidAlive`, `LOCK_PATH`, `LOCK_FILE_NAME`, `LOCK_HELD_ENV` | P0-02 |
+| Process helpers | `tests/perf/process-utils.mjs` exports `REPO_ROOT`, `NEXT_BIN`, `killTree` (stop a process this script started, by PID) | P0-02 |
+| View helpers | `tests/support/views.ts` exports `ViewId`, `openView`, `versionTrigger`, `versionMenuItem`, `viewMarker`, `openVersionMenu`, `switchView` | P0-02 |
+| Zone helpers | `tests/support/zones.ts` exports `ZONE_IDS`, `ZoneId`, `zoneLocator`; each zone root carries `data-zone="<zone id>"` | P0-02 |
+| Network helpers | `tests/support/network.ts` exports `IGNORED_REQUEST_PATTERNS`, `isIgnoredRequest` (the analytics script request is ignored, ruling O4) | P0-02 |
+| Legacy Playwright project | `dev` in `playwright.config.ts` (dev server on port 8422, views v0 to v2) | P0-02 |
+| Entry curtain selector | `[data-entry-curtain]` | P0-02 |
+| Gates skip rule | `npm run gates` skips a step whose implementation file has not landed yet; the map is `SCRIPT_REQUIRES` in `tests/perf/gates.mjs` | P0-02 |
+| Project listing | `npx playwright test -c playwright.studio.config.ts --list --reporter=json` lists all six projects; plain `--list` shows only projects that have tests | P0-02 |
 
 ### Modules
 
