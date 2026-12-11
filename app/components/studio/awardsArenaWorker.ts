@@ -2,17 +2,12 @@
 
 import * as THREE from "three";
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
-import {
-  clockNow,
-  hooksWire,
-  installWorkerHooks,
-  isFrozen,
-  layerNull,
-  NULL_FILL,
-} from "./core/testHooks";
+import { clockNow, hooksField, isFrozen, layerNull, NULL_FILL, seedMix } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 import {
   synthesizeLimestoneGrain,
   synthesizeStoneMineralAssets,
+  setMineralSeedMix,
   type AwardsMineralWorkerIn,
   type AwardsMineralWorkerOut,
   type LimestoneGrainPayload,
@@ -47,6 +42,10 @@ import {
   createSoftStoneShadowTexture,
   createSolidDataTexture,
 } from "./awards/cabochonGeometry";
+
+// The in-thread synthesis (no external mineral worker) mixes `?seed` with this
+// realm's switches (P0-05).
+setMineralSeedMix(seedMix);
 
 export type {
   ArenaSurfaceSource,
@@ -1807,7 +1806,7 @@ export async function createAwardsArenaEngine(
         rearSize: 512,
         grainSize: 512,
         ...(options.perf ? { perf: true } : null),
-        hooks: hooksWire(),
+        ...hooksField(),
       };
       mw.postMessage(initMsg);
     } catch {
@@ -2272,8 +2271,9 @@ if (isDedicatedWorker) {
     switch (msg.type) {
       case "init": {
         if (engine || initializing) return;
+        // Replayed through `onmessage` once the switches are installed.
+        if (msg.hooks && holdForHooks(msg.hooks, { data: msg } as MessageEvent)) return;
         initializing = true;
-        installWorkerHooks(msg.hooks);
         if (msg.perf && !perf) {
           perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
           perf.setDescribe(() => ({

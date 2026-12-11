@@ -1,4 +1,4 @@
-import { seedMix } from "../core/testHooks";
+import { seedMix } from "../core/testHooksCore";
 
 /* ============================================================================
    B6 UPPER SKY ATMOSPHERE — SHARED KOZO WASHI TILE, PRE-BAKED SPRITES & TYPES

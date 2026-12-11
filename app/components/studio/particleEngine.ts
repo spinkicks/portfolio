@@ -12,7 +12,7 @@
  */
 
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
-import { layerNull, NULL_RGB, seedMix } from "./core/testHooks";
+import { layerNull, NULL_RGB, seedMix } from "./core/testHooksCore";
 import { generateIntroTextTargets } from "./introTextTargets";
 
 export type PointCloudData = {

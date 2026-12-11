@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { archiveWorks, type ProtoProject } from "./studioData";
 import { loopProbe } from "./core/perfProbe";
-import { isFrozen, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
 
 const springProbeKey = { id: "archive-preview:spring", layer: "archive-preview" };
 

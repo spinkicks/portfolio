@@ -10,7 +10,8 @@ import {
 } from "../gpuTier";
 import type { HeroBgProps } from "./types";
 import { loopProbe } from "../core/perfProbe";
-import { frameDt, isFrozen, layerEnabled, layerNull, nullDraw } from "../core/testHooks";
+import { layerEnabled, nullDraw } from "../core/testHooks";
+import { frameDt, isFrozen, layerNull } from "../core/testHooksCore";
 
 const FOG_VERT_SRC = `#version 300 es
 precision highp float;

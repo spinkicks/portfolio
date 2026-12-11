@@ -3,7 +3,8 @@
 import React, { useEffect, useRef } from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
-import { frameTime, layerEnabled, layerNull, nullDraw } from "./core/testHooks";
+import { layerEnabled, nullDraw } from "./core/testHooks";
+import { frameTime, layerNull } from "./core/testHooksCore";
 
 /** Number of horizontal wave segments (49 vertices along the crest curve for smooth, compact clip-path). */
 export const NOVAPHARM_WAVE_SAMPLES = 48;

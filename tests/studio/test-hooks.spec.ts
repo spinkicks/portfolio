@@ -444,6 +444,9 @@ test.describe("test hooks: hydration and console", () => {
     "?without=awards-arena",
     "?tier=software",
     "?freeze=5000&seed=1",
+    "?only=projects-sky",
+    "?without=projects-sky",
+    "?seed=0",
   ]) {
     test(`load ${query || "(no parameter)"}: no page error, no console error or warning`, async ({ page }) => {
       test.setTimeout(60_000);
@@ -529,5 +532,222 @@ test.describe("test hooks: disabled one-time work", () => {
     // Every sky bake creates one 2D canvas: 3 ribbon sprites, 2 pollen, 1 swallow;
     // plus the sky canvas's own context = 7 main-thread 2D contexts.
     expect(withSky.main2d - withoutSky.main2d, "2D contexts not created without the sky").toBe(7);
+  });
+});
+
+/** Scrolls so that the Projects section is pinned, `fraction` viewport heights past its top. */
+async function scrollToProjects(page: Page, fraction: number) {
+  const y = await page.evaluate((f) => {
+    const el = document.querySelector('section[data-zone="featured"]')!;
+    return Math.round(el.getBoundingClientRect().top + window.scrollY + window.innerHeight * f);
+  }, fraction);
+  await scrollToY(page, y, 20);
+  await page.waitForTimeout(2_000);
+}
+
+function tasksOutside(s: Snapshot, prefix: string): string[] {
+  return (s.tasks as { id: string }[]).map((t) => t.id).filter((id) => !id.startsWith(prefix));
+}
+
+test.describe("test hooks: isolation of the remaining layers", () => {
+  for (const layer of ["archive-preview", "experience-deck"] as const) {
+    test(`?only=${layer}: only its own loops, no context, worker or foreign task to the footer`, async ({ page }) => {
+      test.setTimeout(150_000);
+      await openStudio(page, `?only=${layer}&perf=headless`);
+      await waitPerfReady(page);
+      await waitHooks(page);
+      await scrollToFooter(page);
+      // Bring the layer into view and hover it, so its own loop has a reason to run.
+      const target =
+        layer === "archive-preview" ? "[data-directory-item]" : '[data-deck-card][data-deck-depth="0"]';
+      const el = page.locator(target).first();
+      await el.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(800);
+      const box = (await el.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+      for (let i = 1; i <= 10; i += 1) {
+        await page.mouse.move(box.x + box.width * (0.3 + i * 0.03), box.y + box.height * 0.5);
+        await page.waitForTimeout(30);
+      }
+      await page.waitForTimeout(1_000);
+      const s = await syncedSnapshot(page);
+      log(`only=${layer} tier`, s.tier);
+      log(`only=${layer} loops`, loopSummary(s));
+      log(`only=${layer} workers`, Object.keys(s.workers));
+      log(`only=${layer} contexts`, { main: s.contexts.main.created, totals: s.totals });
+      log(`only=${layer} tasks`, (s.tasks as { id: string }[]).map((t) => t.id));
+      const ran = ranLoops(s).map((l) => l.id);
+      expect(ran.filter((id) => !id.startsWith(`${layer}:`)), "loops that ran outside the layer").toEqual([]);
+      expect(ran.some((id) => id.startsWith(`${layer}:`)), `a ${layer} loop ran`).toBe(true);
+      expect(Object.keys(s.workers), "workers").toEqual([]);
+      expect(tasksOutside(s, `${layer}:`), "tasks outside the layer").toEqual([]);
+      expect(s.contexts.main.created["2d"], "main-thread 2D contexts created").toBe(0);
+      expect(s.totals.liveWebgl, "live WebGL contexts").toBe(0);
+      expect(s.totals.live2d, "live 2D contexts").toBe(0);
+    });
+  }
+
+  test("?only=hero-clouds: no gallery paint task and no stray 2D canvas to the footer", async ({ page }) => {
+    test.setTimeout(150_000);
+    await openStudio(page, "?only=hero-clouds&perf=headless");
+    await waitPerfReady(page);
+    await scrollToFooter(page);
+    const s = await syncedSnapshot(page);
+    const tasks = (s.tasks as { id: string }[]).map((t) => t.id);
+    log("only=hero-clouds (footer) tier", s.tier);
+    log("only=hero-clouds (footer) tasks", tasks);
+    log("only=hero-clouds (footer) main contexts created", s.contexts.main.created);
+    expect(tasks.filter((id) => id.startsWith("gallery-")), "gallery paint tasks").toEqual([]);
+    expect(tasks.filter((id) => !id.startsWith("hero-clouds:")), "tasks outside hero-clouds").toEqual([]);
+    // Software tier: the clouds themselves draw on one 2D canvas.
+    expect(s.contexts.main.created["2d"], "main-thread 2D contexts").toBe(s.tier === "software" ? 1 : 0);
+  });
+
+  test("?only=projects-sky: the sky runs alone, without the sheet's own work", async ({ page }) => {
+    test.setTimeout(150_000);
+    await openStudio(page, "?only=projects-sky&perf=headless");
+    await waitPerfReady(page);
+    await waitHooks(page);
+    await scrollToProjects(page, 1.2);
+    const s = await syncedSnapshot(page);
+    const dom = await page.evaluate(() => {
+      const section = document.querySelector('section[data-zone="featured"]')!;
+      const sky = section.querySelector('canvas[data-perf-layer="projects-sky"]') as HTMLCanvasElement;
+      const own = [...section.querySelectorAll('[data-perf-layer="projects-sheet"]')];
+      const r = sky.getBoundingClientRect();
+      return {
+        sectionDisplay: getComputedStyle(section).display,
+        skyDisplay: getComputedStyle(sky).display,
+        skyBox: [Math.round(r.top), Math.round(r.height)],
+        skyBacking: [sky.width, sky.height],
+        sheetOwnDisplay: own.map((e) => getComputedStyle(e).display),
+        eagerImages: section.querySelectorAll('img[loading="eager"]').length,
+      };
+    });
+    log("only=projects-sky tier", s.tier);
+    log("only=projects-sky loops", loopSummary(s));
+    log("only=projects-sky dom", dom);
+    log("only=projects-sky contexts", s.contexts.main.created);
+    const ran = ranLoops(s).map((l) => l.id);
+    expect(ran.filter((id) => !id.startsWith("projects-sky:")), "loops outside projects-sky").toEqual([]);
+    // Software tier: the sky draws single frames, no loop.
+    if (s.tier !== "software") expect(ran, "the sky loop ran").toContain("projects-sky:atmos");
+    expect((s.loops as LoopJson[]).filter((l) => l.id.startsWith("projects-sheet:") && l.ticks > 0)).toEqual([]);
+    expect(Object.keys(s.workers), "workers").toEqual([]);
+    expect(tasksOutside(s, "projects-sky:"), "tasks outside projects-sky").toEqual([]);
+    expect(s.contexts.main.created["2d"], "the sky canvas and its sprite bakes").toBeGreaterThan(1);
+    expect(dom.sectionDisplay).not.toBe("none");
+    expect(dom.skyDisplay).not.toBe("none");
+    expect(dom.skyBox[1], "sky canvas on screen").toBeGreaterThan(100);
+    expect(dom.skyBacking[0], "sky canvas sized by its own code").not.toBe(300);
+    expect(dom.sheetOwnDisplay, "the sheet's own content").toEqual(["none", "none"]);
+    expect(dom.eagerImages, "card images warmed").toBe(0);
+  });
+
+  test("?without=projects-sky: the sheet runs, the sky does not", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const run = async (query: string) => {
+      const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const page = await context.newPage();
+      try {
+        await openStudio(page, query);
+        await waitPerfReady(page);
+        await scrollToProjects(page, 1.6);
+        const s = await syncedSnapshot(page);
+        const sky = await page.evaluate(() => {
+          const c = document.querySelector('canvas[data-perf-layer="projects-sky"]') as HTMLCanvasElement;
+          return { display: getComputedStyle(c).display, backing: [c.width, c.height] };
+        });
+        const ticks = (prefix: string) =>
+          (s.loops as LoopJson[]).filter((l) => l.id.startsWith(prefix)).reduce((n, l) => n + l.ticks, 0);
+        return {
+          tier: s.tier as string,
+          sheetTicks: ticks("projects-sheet:"),
+          skyTicks: ticks("projects-sky:"),
+          main2d: s.contexts.main.created["2d"] as number,
+          sky,
+        };
+      } finally {
+        await context.close();
+      }
+    };
+    const normal = await run("?perf=headless");
+    const without = await run("?without=projects-sky&perf=headless");
+    log("projects-sky on vs off", { normal, without });
+    expect(without.sheetTicks, "the sheet loop ran").toBeGreaterThan(0);
+    expect(without.skyTicks, "the sky loop ran").toBe(0);
+    expect(without.sky.display, "sky canvas hidden").toBe("none");
+    expect(without.sky.backing, "sky canvas never sized").toEqual([300, 150]);
+    if (normal.tier !== "software") expect(normal.skyTicks, "the sky loop runs normally").toBeGreaterThan(0);
+    expect(normal.main2d - without.main2d, "2D contexts not created without the sky").toBeGreaterThan(0);
+  });
+});
+
+test.describe("test hooks: seeds and worker messages", () => {
+  test("?seed=0 differs from ?seed=1", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const s0 = await captureLoad(browser, "?freeze=5000&seed=0&perf=headless", ["top"]);
+    const s1 = await captureLoad(browser, "?freeze=5000&seed=1&perf=headless", ["top"]);
+    const self0 = await repeatStats(browser, s0.top);
+    const vs1 = await decodeStats(browser, s0.top[0], s1.top[0]);
+    log("seed=0 top, two shots", self0);
+    log("seed=0 vs seed=1 top", { maxDiff: vs1.maxDiff, over2Share: vs1.over2 / vs1.pixels });
+    expect(self0.over8, "?seed=0 is stable").toBe(0);
+    expect(vs1.maxDiff, "?seed=0 changes the picture").toBeGreaterThan(0);
+  });
+
+  /**
+   * Key sets of every worker init message (and the mineral `synthesize`) at
+   * e9a3af3, before the switches existed, with no parameter: face (and
+   * face-sw), koi, monolith, wind, arena, mineral. Recorded on f84a153 with
+   * the same script, minus `hooks`, which is the only sender change between
+   * the two commits.
+   */
+  const E9A3AF3_INIT_KEYS = [
+    "canvas,cssHeight,cssWidth,dpr,gpuTier,maxCount,origin,reduceMotion,type",
+    "active,canvas,cssHeight,cssWidth,dpr,gpuTier,origin,type",
+    "canvas,dpr,gpuTier,height,type,width",
+    "canvas,gpuTier,height,type,width",
+    "canvas,dpr,gpuTier,height,palettes,reducedMotion,type,useExternalMineralWorker,visible,width",
+    "grainSize,rearSize,specs,stoneHeight,stoneWidth,type",
+  ];
+
+  const recordInitKeys = async (browser: Browser, query: string) => {
+    const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+    await context.addInitScript(() => {
+      const rec: { type: string; keys: string }[] = ((window as any).__initKeys = []);
+      const orig = Worker.prototype.postMessage;
+      Worker.prototype.postMessage = function (this: Worker, msg: any, ...rest: any[]) {
+        if (msg && typeof msg === "object" && (msg.type === "init" || msg.type === "synthesize")) {
+          rec.push({ type: msg.type, keys: Object.keys(msg).sort().join(",") });
+        }
+        return (orig as any).call(this, msg, ...rest);
+      } as typeof orig;
+    });
+    const page = await context.newPage();
+    try {
+      await openStudio(page, query);
+      await page.waitForTimeout(3_000);
+      await scrollToFooter(page);
+      await page.waitForTimeout(3_000);
+      return (await page.evaluate(() => (window as any).__initKeys)) as { type: string; keys: string }[];
+    } finally {
+      await context.close();
+    }
+  };
+
+  test("worker init messages carry no hooks key without a switch", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const off = await recordInitKeys(browser, "");
+    log("init keys, no parameter", off);
+    expect(off.length, "init messages seen").toBeGreaterThanOrEqual(4);
+    for (const m of off) {
+      expect(m.keys.split(","), `${m.type} message`).not.toContain("hooks");
+      expect(E9A3AF3_INIT_KEYS, `${m.type} keys as at e9a3af3`).toContain(m.keys);
+    }
+    const on = await recordInitKeys(browser, "?seed=1");
+    log("init keys, ?seed=1", on);
+    expect(on.length, "init messages seen under ?seed=1").toBeGreaterThanOrEqual(4);
+    for (const m of on) expect(m.keys.split(","), `${m.type} message under ?seed=1`).toContain("hooks");
   });
 });

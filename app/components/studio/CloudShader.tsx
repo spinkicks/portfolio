@@ -7,7 +7,8 @@ import {
   type GpuTier,
 } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, layerEnabled, layerNull, nullDraw } from "./core/testHooks";
+import { layerEnabled, nullDraw } from "./core/testHooks";
+import { frameDt, layerNull } from "./core/testHooksCore";
 
 export type CloudShaderProps = {
   className?: string;

@@ -5,6 +5,7 @@ import {
   clamp,
   createFramePaintQueue,
   createSkyCanvasController,
+  paintQueueForLayer,
   type PaintQueue,
 } from "./galleryBackdrop/kozoAndSkySprites";
 import {
@@ -23,7 +24,8 @@ import {
   type WatercolorCanvasPainter,
 } from "./galleryBackdrop/watercolorMountains";
 import { loopProbe } from "./core/perfProbe";
-import { isFrozen, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
 
 /* ============================================================================
    LAZY WATERCOLOR RIDGE & SEAMLESS DRIFTING VALLEY FOG SUBCOMPONENTS
@@ -87,7 +89,8 @@ function DriftingFogBand({
       seed,
       density,
       tone,
-      paintQueue,
+      // Under `?perf` its jobs are reported as `gallery-fog:paint:<n>`.
+      paintQueueForLayer(paintQueue, "gallery-fog"),
     );
   }, [seed, density, tone, enabled, paintQueue]);
 

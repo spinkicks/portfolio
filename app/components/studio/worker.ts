@@ -15,7 +15,8 @@ import {
 } from "./particleEngine";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
-import { installWorkerHooks, isFrozen, type TestHooks } from "./core/testHooks";
+import { isFrozen, type TestHooks } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 
 /** `?freeze` (P0-05): the morph is run to this time (complete at 1.40 s, idle check at 1.55 s). */
 const FREEZE_SETTLE_SEC = 1.6;
@@ -279,7 +280,7 @@ if (isDedicatedWorker) {
     const msg = event.data;
     if (perf && perf.handle(msg)) return;
     if (msg.type === "init") {
-      installWorkerHooks(msg.hooks);
+      if (holdForHooks(msg.hooks, event)) return;
       if (msg.perf && !perf) {
         perf = createWorkerPerf("face", (m) => self.postMessage(m));
         tickProbe = perf.loopProbe({ id: "hero-particles:tick", layer: "hero-particles" });

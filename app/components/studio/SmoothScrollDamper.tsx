@@ -2,7 +2,8 @@
 
 import { useEffect } from "react";
 import { getClientGpuTier } from "./gpuTier";
-import { isFrozen, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
 import { loopProbe } from "./core/perfProbe";
 
 /**

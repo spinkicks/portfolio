@@ -10,7 +10,8 @@ import React, {
 } from "react";
 import { protoExperiences, type ProtoExperience } from "./studioData";
 import { loopProbe } from "./core/perfProbe";
-import { isFrozen, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { isFrozen } from "./core/testHooksCore";
 
 const physicsProbeKey = { id: "experience-deck:physics", layer: "experience-deck" };
 

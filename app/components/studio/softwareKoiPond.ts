@@ -1,5 +1,6 @@
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, layerNull, nullDraw } from "./core/testHooks";
+import { nullDraw } from "./core/testHooks";
+import { frameDt, layerNull } from "./core/testHooksCore";
 
 export type SoftwareKoiPondHandle = {
   resize: (cssWidth: number, cssHeight: number, dpr: number) => void;

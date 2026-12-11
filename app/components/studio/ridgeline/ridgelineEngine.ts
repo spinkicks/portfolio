@@ -1,4 +1,4 @@
-import { seedMix } from "../core/testHooks";
+import { seedMix } from "../core/testHooksCore";
 
 export interface RidgelinePalette {
   /** The footer background, and the colour the mist dissolves into. */

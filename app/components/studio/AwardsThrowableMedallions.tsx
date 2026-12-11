@@ -24,7 +24,8 @@ import type {
   MineralWorkerSpec,
 } from "./awardsMineralWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
-import { hooksWire, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { hooksField } from "./core/testHooksCore";
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
@@ -177,7 +178,7 @@ function getOrCreateArenaWorker(
 
     // `hooks` (P0-05) is sent only when a test parameter is set.
     const initMsg: AwardsArenaWorkerIn = {
-      hooks: hooksWire(),
+      ...hooksField(),
       type: "init",
       canvas: offscreen,
       width,
@@ -262,7 +263,7 @@ function getOrCreateArenaWorker(
         rearSize: 512,
         grainSize: 512,
         ...(PERF ? { perf: true } : null),
-        hooks: hooksWire(),
+        ...hooksField(),
       };
       mineralWorker.postMessage(synthMsg);
     }

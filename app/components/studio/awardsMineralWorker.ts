@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
-import { installWorkerHooks, seedMix, type TestHooks } from "./core/testHooks";
+import type { TestHooks } from "./core/testHooksCore";
+import { holdForHooks, workerSeedMix } from "./core/testHooksWorker";
 
 export type RGB = [number, number, number];
 export type MineralPattern =
@@ -82,10 +83,19 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
  * Deterministic seeded permutation table + fast 3D value noise for seamless
  * periodic mineral stone veining (zero UV seam around 360deg cabochon rim).
  */
+// `?seed` mixing (P0-05). Not `seedMix` from `testHooksCore.ts`, which this
+// module must not import (see `workerSeedMix`); a realm that loads this module
+// next to the core (the arena engine, worker or main thread) passes the core's
+// `seedMix` through `setMineralSeedMix`.
+let mixSeed = workerSeedMix;
+export function setMineralSeedMix(mix: (base: number) => number): void {
+  mixSeed = mix;
+}
+
 function createSeededNoise(seed: number) {
   const perm = new Uint8Array(512);
   const vals = new Float32Array(256);
-  let s = seedMix(seed) | 1;
+  let s = mixSeed(seed) | 1;
   const nextRand = () => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296;
@@ -531,7 +541,7 @@ if (isDedicatedWorker) {
     const msg = event.data;
     if (perf && perf.handle(msg)) return;
     if (!msg || msg.type !== "synthesize") return;
-    installWorkerHooks(msg.hooks);
+    if (holdForHooks(msg.hooks, event)) return;
     if (msg.perf && !perf) {
       perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
     }

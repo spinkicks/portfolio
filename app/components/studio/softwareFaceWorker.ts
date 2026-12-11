@@ -4,7 +4,8 @@ import { parsePointCloud, type PointCloudData } from "./particleEngine";
 import type { StudioWorkerInMessage, StudioWorkerOutMessage } from "./worker";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
-import { installWorkerHooks, isFrozen, layerNull, NULL_FILL, seedMix } from "./core/testHooks";
+import { isFrozen, layerNull, NULL_FILL, seedMix } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 
 const MAX_SOFTWARE_PARTICLES = 20000;
 const ACTIVE_INTERVAL_MS = 32; // ~30Hz crisp Canvas2D feedback off main thread
@@ -799,7 +800,7 @@ if (isDedicatedWorker) {
     const msg = event.data;
     if (perf && perf.handle(msg)) return;
     if (msg.type === "init") {
-      installWorkerHooks(msg.hooks);
+      if (holdForHooks(msg.hooks, event)) return;
       nullFill = layerNull("hero-particles");
       if (msg.perf && !perf) {
         perf = createWorkerPerf("face-sw", (m) => self.postMessage(m));

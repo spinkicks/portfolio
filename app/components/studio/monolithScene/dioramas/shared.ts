@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { seedMix } from "../../core/testHooks";
+import { seedMix } from "../../core/testHooksCore";
 
 export type DioramasHandle = {
   /** Called each frame inside the Web Worker for subtle living motion (gentle foliage breeze, spinning gyroscope rings, star glint) */
