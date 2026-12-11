@@ -340,6 +340,20 @@ function observeLoaf() {
   }
 }
 
+export type PerfSnapshot = ReturnType<typeof snapshot>;
+
+/** `window.__perf` once this module has loaded. */
+export interface PerfApi {
+  mode: string;
+  ready: Promise<void>;
+  mark(name: string): void;
+  count(name: string, n?: number): void;
+  snapshot(): PerfSnapshot;
+  reset(): void;
+  sync(): Promise<void>;
+  debug: typeof debug;
+}
+
 /** Called once by `installPerf()` when this module arrives. */
 export function startPerfApi(api: Record<string, unknown>): void {
   tracker = new ContextTracker("main-", listenNative);
@@ -349,4 +363,14 @@ export function startPerfApi(api: Record<string, unknown>): void {
   S.emit = handle;
   observeLoaf(); // buffered: entries from before this point are included
   Object.assign(api, { snapshot, reset, sync, debug });
+  // P0-04: the diagnostics overlay, only with `?perf` (never `?perf=headless`), after DOMContentLoaded.
+  if (PERF_MODE === "overlay") {
+    const mount = () =>
+      void import("./perfOverlay").then(
+        (m) => m.mountPerfOverlay(api as unknown as PerfApi),
+        (cause) => console.warn("[perf] perfOverlay failed to load", cause)
+      );
+    if (document.readyState === "loading") listenNative(document, "DOMContentLoaded", mount);
+    else mount();
+  }
 }
