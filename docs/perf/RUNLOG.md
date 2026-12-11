@@ -8,16 +8,19 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 
 All agents were stopped. Nothing half-done is on `perf/studio-v3`. Work now goes worst-first, starting with scroll lag; see O14.
 
-In progress (Sonnet 5.5 agents, high effort), each on a local branch until checked:
+State of each piece of work (Sonnet 5.5 agents, high effort). "Merged" means merged into `perf/studio-v3` and pushed; only the loading screen is meant for `main` so far (owner's instruction, 2026-12-11).
 
-| Branch | Work |
-| --- | --- |
-| `perf/scroll-diagnosis` | Measured causes of scroll lag (headless traces, then one real-display pass while the owner is away). |
-| `perf/fix-scroll-damper` | Wheel smoothing: frame-rate independent steps, no layout reads per event, prompt settle; `?scroll=native` and `?scroll=wheel` switches for the owner to feel alternatives. |
-| `perf/fix-hero-rerender` | Hero pause no longer re-renders the page; covered Hero layers leave compositing. |
-| `perf/fix-wave-zone2` | Koi and terrarium draw only rows the wave has revealed; no per-frame polygon clip. |
-| `perf/loader` | Loading screen, stage 1 (screen, counter, pictures, reveal, acceleration-off line): merged into `perf/studio-v3`, not on `main`. Measured on a first visit with a fresh browser profile: the koi pond and terrarium compile their shaders during the reveal and stop all frames for 5 to 6.5 s mid-expansion; with `?without=koi,terrarium` the reveal is clean. Stage 2 (`perf/loader-stage2`) starts them under the loader and waits for them before revealing. |
-| `perf/loader-pictures` | Sixteen loader pictures generated with the Codex CLI (merged). The loop set is one list in `app/components/studio/loader/pictures.ts`. The CLI is on the PATH saved in Windows; a session started before the install has a stale PATH. |
+| Branch | Work | State |
+| --- | --- | --- |
+| `perf/scroll-diagnosis` | Measured causes of scroll lag: [`scroll-diagnosis.md`](scroll-diagnosis.md), scripts in `tests/perf/scroll/`. | Merged. A real-display trace of the 100 to 375 ms stalls seen in every zone is still owed. |
+| `perf/fix-scroll-damper` | Wheel smoothing: frame-rate independent steps, no layout reads per event, prompt settle; `?scroll=native` and `?scroll=wheel` switches for the owner to feel alternatives. | Merged (`e8f31a6`). Feel on a real display not checked; no browser test sends wheel events. |
+| `perf/fix-gallery-warmup` | Awards arena, watercolor pines, paper tile and editorial stills prepared in idle slices before the scroll reaches them (`core/warmup.ts`: `registerWarmup`, `whenAllWarm`). Scroll window 6400 to 8000 under the lock: main-thread tasks over 8 ms 13 to 0, worst frame 150 to 33 ms (fresh profile). | Merged (`d69ee19`). Open: the warm-up adds eight main-thread tasks of 9 to 19 ms while the page sits on the Hero; two suite failures being fixed on `perf/fix-gallery-warmup-2`; the loader does not wait on `whenAllWarm()` yet. |
+| `perf/fix-wave-zone2` | Koi pond and terrarium draw only rows the wave has uncovered and do not tick while hidden; one wave clip string per frame, written on change. The wave keeps drifting at rest. | Merged with loader stage 2. Open: the polygon clip itself remains (browser re-raster each frame). |
+| `perf/loader`, `perf/loader-stage2` | Loading screen: counter, pictures, reveal into the Hero, acceleration-off line (stage 1); koi pond and terrarium start under the loader and report warm, 30 s guard for a pipeline that never reports, counter keeps wall-clock pace below 60 fps (stage 2). First visit on the reference laptop: loader up 5 to 8 s (koi shader compile), reveal ends 1.55 s after the counter reaches 60, no frame gap; repeat visit about 3 s in all. Timing script: `tests/perf/loader/loader-time.mjs`. | Merged. For `main`. Open: four to six frame gaps of 0.1 to 0.5 s in the first 3.5 s of a first visit (page start-up, loader picture on screen); koi shader compile time. |
+| `perf/loader-pictures` | Sixteen loader pictures generated with the Codex CLI. The loop set is one list in `app/components/studio/loader/pictures.ts`. The CLI is on the PATH saved in Windows; a session started before the install has a stale PATH. | Merged. |
+| `perf/fix-hero-rerender` | Hero pause no longer re-renders the page; covered Hero layers leave compositing (drawing layers with the Hero covered 43 to 32). | Not merged: being brought up to date with the loader (same two files). |
+
+Test server rule that works: counts and stills on an agent's own port without the machine lock; the official suite and millisecond timings in one lock holding of at most 15 minutes, first come first served. Two timing scripts at once need different `CDP_PORT` values, or both attach to the same browser and one page is throttled to one frame a second.
 
 The scroll code review is merged: `docs/perf/scroll-code-review.md`. Its core finding: desktop scrolling is driven by JavaScript on the main thread, so any main-thread or GPU stall freezes the scroll.
 
@@ -93,11 +96,10 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | Folder | Branch | Use |
 | --- | --- | --- |
 | (repository) | `perf/studio-v3` | Integration only: merges and documentation |
-| `wt-a` | `perf/lane-0-registry-2` | P0-03 follow-up 3 |
-| `wt-b` | `perf/lane-0-harness` | P0-06 |
-| `wt-c` | `perf/lane-0-guards` | P0-09 |
-| `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
-| `verify-2` | detached | Verification (P0-09 follow-up) |
-| `verify` | `perf/lane-0-hooks` | P0-05 follow-up 3 |
-| `verify-3` | detached | Free |
-| `verify-4` | detached | Verification (lock round 3) |
+| `wt-a` | `perf/fix-scroll-damper` | Wheel smoothing (merged) |
+| `wt-b` | `perf/fix-hero-rerender` | Hero fix |
+| `wt-c` | `perf/fix-wave-zone2` | Wave fix (merged) |
+| `verify-2` | detached | Orchestrator's own builds and timing |
+| `verify-3` | `perf/fix-gallery-warmup-2` | Gallery fix follow-up |
+| `verify-4` | `perf/loader-stage2` | Loader stage 2 (merged) |
+| `verify`, `lane-0-lock` | `perf/lane-0-hooks`, `perf/lane-0-lock` | Parked tooling |
