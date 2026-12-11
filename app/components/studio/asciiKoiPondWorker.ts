@@ -1,6 +1,8 @@
 /// <reference lib="webworker" />
 
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+import { NOOP_PROBE, type LoopProbe, type LoopProbeFactory } from "./core/perfCore";
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 
 // ============================================================================
 // DEDICATED OFFSCREENCANVAS WEBGL2 WORKER — HYBRID PAINTERLY-TO-ASCII KOI POND
@@ -29,6 +31,8 @@ export type KoiPondWorkerIn =
       dpr: number;
       active: boolean;
       gpuTier?: GpuTier;
+      /** Present (true) only under `?perf`. */
+      perf?: boolean;
     }
   | {
       type: "resize";
@@ -1338,6 +1342,9 @@ export interface AsciiKoiPondEngineOptions {
   dpr: number;
   active: boolean;
   gpuTier?: GpuTier;
+  /** Frame registry hooks (P0-03); absent unless `?perf`. */
+  loopProbe?: LoopProbeFactory;
+  task?: (id: string, ms: number) => void;
 }
 
 /**
@@ -1402,6 +1409,8 @@ export class AsciiKoiPondEngine {
   private uploadGeneration = 0;
   private settledLoads = 0;
   private pendingUploads: PendingTextureUpload[] = [];
+  private readonly probe: LoopProbe;
+  private readonly task: ((id: string, ms: number) => void) | null;
 
   private readonly onContextLost = (e: Event) => {
     e.preventDefault();
@@ -1426,13 +1435,19 @@ export class AsciiKoiPondEngine {
   };
 
   private readonly onFrame = (now: number) => {
+    const t0 = this.probe.begin();
     this.rafId = 0;
-    if (this.disposed || !this.active || this.contextLost) return;
+    if (this.disposed || !this.active || this.contextLost) {
+      this.probe.setActive(false);
+      this.probe.end(t0, false);
+      return;
+    }
 
     const minInterval =
       this.gpuTier === "software" ? 66 : this.gpuTier === "low" ? 32 : 15.5;
     if (this.lastNow > 0 && now - this.lastNow < minInterval) {
       this.rafId = self.requestAnimationFrame(this.onFrame);
+      this.probe.end(t0, false);
       return;
     }
 
@@ -1447,6 +1462,7 @@ export class AsciiKoiPondEngine {
     this.renderPass(dt);
 
     this.rafId = self.requestAnimationFrame(this.onFrame);
+    this.probe.end(t0, true);
   };
 
   constructor(
@@ -1460,6 +1476,10 @@ export class AsciiKoiPondEngine {
     this.cssHeight = Math.max(1, Math.round(options.cssHeight || 1));
     this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
     this.active = options.active;
+    this.probe = options.loopProbe
+      ? options.loopProbe({ id: "koi:frame", layer: "koi" })
+      : NOOP_PROBE;
+    this.task = options.task ?? null;
 
     for (let i = 0; i < 6; i++) {
       const s = KOI_SPECS[i];
@@ -1740,6 +1760,7 @@ export class AsciiKoiPondEngine {
       return;
     }
 
+    const uploadT0 = this.task ? performance.now() : 0;
     gl.activeTexture(gl.TEXTURE0 + item.unit);
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, 0);
@@ -1758,6 +1779,7 @@ export class AsciiKoiPondEngine {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.generateMipmap(gl.TEXTURE_2D);
+    if (this.task) this.task(`koi:upload:${item.unit}`, performance.now() - uploadT0);
 
     this.settledLoads += 1;
   }
@@ -1851,6 +1873,7 @@ export class AsciiKoiPondEngine {
     }
     this.lastNow = 0;
     this.rafId = self.requestAnimationFrame(this.onFrame);
+    this.probe.setActive(true);
   }
 
   private stopLoop(): void {
@@ -1858,6 +1881,23 @@ export class AsciiKoiPondEngine {
       self.cancelAnimationFrame(this.rafId);
       this.rafId = 0;
     }
+    this.probe.setActive(false);
+  }
+
+  /** Plain-object loop state for the `debugState` message (P0-03). */
+  public debugState(): Record<string, unknown> {
+    return {
+      active: this.active && this.rafId !== 0,
+      wantsActive: this.active,
+      tier: this.gpuTier,
+      canvas: { w: this.canvas.width, h: this.canvas.height },
+      cssWidth: this.cssWidth,
+      cssHeight: this.cssHeight,
+      dpr: this.dpr,
+      cadenceMs: this.gpuTier === "software" ? 66 : this.gpuTier === "low" ? 32 : 15.5,
+      contextLost: this.contextLost,
+      pendingUploads: this.pendingUploads.length,
+    };
   }
 
   private renderPass(dt: number): void {
@@ -1988,11 +2028,17 @@ const isWorkerScope =
 
 if (isWorkerScope) {
   let engine: AsciiKoiPondEngine | null = null;
+  let perf: WorkerPerf | null = null;
 
   self.onmessage = (event: MessageEvent<KoiPondWorkerIn>) => {
     const msg = event.data;
+    if (perf && perf.handle(msg)) return;
     switch (msg.type) {
       case "init":
+        if (msg.perf && !perf) {
+          perf = createWorkerPerf("koi", (m) => self.postMessage(m));
+          perf.setDescribe(() => engine?.debugState() ?? { active: false, engine: null });
+        }
         engine?.dispose();
         engine = new AsciiKoiPondEngine(msg.canvas, {
           origin: msg.origin,
@@ -2001,6 +2047,7 @@ if (isWorkerScope) {
           dpr: msg.dpr,
           active: msg.active,
           gpuTier: msg.gpuTier,
+          ...(perf ? { loopProbe: perf.loopProbe, task: perf.task } : null),
         });
         break;
       case "resize":

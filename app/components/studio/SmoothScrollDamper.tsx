@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { loopProbe } from "./core/perfProbe";
 
 /**
  * Global wheel damper that slows vertical wheel scrolling by 25% (0.75x)
@@ -244,11 +245,13 @@ export default function SmoothScrollDamper() {
       lastWrittenY = window.scrollY;
     };
 
+    const tickProbe = loopProbe({ id: "damper:tick", layer: "damper" });
     const stopAndSync = () => {
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      tickProbe.setActive(false);
       active = false;
       lastTime = 0;
       const y = window.scrollY;
@@ -269,15 +272,18 @@ export default function SmoothScrollDamper() {
     window.scrollTo = patchedScrollTo;
 
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       rafId = 0;
       if (!active || reduceMotion) {
         stopAndSync();
+        tickProbe.end(t0, false);
         return;
       }
 
       // Immediately yield if scrollbar drag, keyboard, touch, or programmatic scrollTo moved the page
       if (Math.abs(window.scrollY - lastWrittenY) > EXTERNAL_SCROLL_EPSILON) {
         stopAndSync();
+        tickProbe.end(t0, false);
         return;
       }
 
@@ -299,11 +305,14 @@ export default function SmoothScrollDamper() {
         writeScrollY(currentY);
         active = false;
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, true);
         return;
       }
 
       writeScrollY(currentY);
       rafId = requestAnimationFrame(tick);
+      tickProbe.end(t0, true);
     };
 
     const onWheel = (e: WheelEvent) => {
@@ -357,6 +366,7 @@ export default function SmoothScrollDamper() {
         active = true;
         lastTime = 0;
         rafId = requestAnimationFrame(tick);
+        tickProbe.setActive(true);
       }
     };
 
@@ -421,6 +431,7 @@ export default function SmoothScrollDamper() {
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      tickProbe.setActive(false);
       docResizeObserver?.disconnect();
       resetScrollableCache();
       ancestorPath.length = 0;

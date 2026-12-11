@@ -7,6 +7,7 @@ import type {
   WindWorkerInMessage,
   WindWorkerOutMessage,
 } from "./windFluidWorker";
+import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
 
 /* ============================================================================
    C01 NineOneLabs OffscreenCanvas WebGL2 Navier-Stokes Wind Fluid Overlay
@@ -89,6 +90,7 @@ function getOrCreateWindWorkerBridge(
       new URL("./windFluidWorker.ts", import.meta.url),
       { type: "module" }
     );
+    attachWorker(worker, "wind", "wind");
 
     const bridge: WindWorkerBridge = {
       worker,
@@ -121,6 +123,7 @@ function getOrCreateWindWorkerBridge(
       width,
       height,
       gpuTier,
+      ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -309,11 +312,13 @@ export default function CustomWindCursor() {
       idleHandle = null;
     };
 
+    const fallbackProbe = loopProbe({ id: "wind:tick", layer: "wind" });
     const stopFallbackLoop = (clearCanvas: boolean) => {
       if (fallbackRafId) {
         window.cancelAnimationFrame(fallbackRafId);
         fallbackRafId = 0;
       }
+      fallbackProbe.setActive(false);
       fallbackLastStepMs = 0;
       if (clearCanvas && fallbackEngine) {
         fallbackEngine.clearScreen();
@@ -322,13 +327,16 @@ export default function CustomWindCursor() {
     };
 
     const tickFallback = (now: number) => {
+      const t0 = fallbackProbe.begin();
       fallbackRafId = 0;
       if (disposed || !fallbackEngine || document.hidden || reducedMotionDisabled) {
         stopFallbackLoop(false);
+        fallbackProbe.end(t0, false);
         return;
       }
       if (now - fallbackLastActivityMs >= FALLBACK_IDLE_SLEEP_MS) {
         stopFallbackLoop(true);
+        fallbackProbe.end(t0, true);
         return;
       }
       const minStepMs = gpuTier === "low" ? 32 : FALLBACK_MIN_STEP_INTERVAL_MS;
@@ -337,6 +345,7 @@ export default function CustomWindCursor() {
         now - fallbackLastStepMs < minStepMs
       ) {
         fallbackRafId = window.requestAnimationFrame(tickFallback);
+        fallbackProbe.end(t0, false);
         return;
       }
 
@@ -347,6 +356,7 @@ export default function CustomWindCursor() {
 
       fallbackEngine.stepAndRender(dt);
       fallbackRafId = window.requestAnimationFrame(tickFallback);
+      fallbackProbe.end(t0, true);
     };
 
     const wakeFallbackLoop = () => {
@@ -358,6 +368,7 @@ export default function CustomWindCursor() {
         fallbackLastStepMs = 0;
         canvas.dataset.fluidActive = "true";
         fallbackRafId = window.requestAnimationFrame(tickFallback);
+        fallbackProbe.setActive(true);
       }
     };
 
@@ -500,11 +511,13 @@ export default function CustomWindCursor() {
       pendingPathDist = 0;
     };
 
+    const splatProbe = loopProbe({ id: "wind:splat-flush", layer: "wind" });
     const cancelSplatFlush = () => {
       if (splatFlushRaf) {
         window.cancelAnimationFrame(splatFlushRaf);
         splatFlushRaf = 0;
       }
+      splatProbe.setActive(false);
       resetPendingSplat();
     };
 
@@ -559,9 +572,12 @@ export default function CustomWindCursor() {
     };
 
     const flushPendingSplat = (now: number) => {
+      const t0 = splatProbe.begin();
       splatFlushRaf = 0;
+      splatProbe.setActive(false);
       if (!hasPendingSplat || document.hidden || reducedMotionDisabled) {
         resetPendingSplat();
+        splatProbe.end(t0, false);
         return;
       }
 
@@ -574,7 +590,10 @@ export default function CustomWindCursor() {
 
       const chordDist = Math.hypot(dx, dy);
       const effectiveDist = Math.max(chordDist, pathDist);
-      if (effectiveDist < 0.25 || effectiveDist > 600) return;
+      if (effectiveDist < 0.25 || effectiveDist > 600) {
+        splatProbe.end(t0, false);
+        return;
+      }
 
       const splatDtMs =
         lastSplatFlushMs > 0 && now - lastSplatFlushMs <= 60
@@ -584,6 +603,7 @@ export default function CustomWindCursor() {
       const speed = effectiveDist * (16.67 / splatDtMs);
 
       dispatchSplat(endX, endY, dx, dy, speed, splatDtMs);
+      splatProbe.end(t0, true);
     };
 
     const scheduleSplatFlush = () => {
@@ -596,6 +616,7 @@ export default function CustomWindCursor() {
         return;
       }
       splatFlushRaf = window.requestAnimationFrame(flushPendingSplat);
+      splatProbe.setActive(true);
     };
 
     /* ------------------------------------------------------------------------

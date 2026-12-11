@@ -10,6 +10,8 @@ import {
   populateBotanicalDioramasStaged,
   type StagedDioramasHandle,
 } from "./monolithScene/botanicalDioramas";
+import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 
 export type MonolithWorkerIn =
   | {
@@ -19,6 +21,8 @@ export type MonolithWorkerIn =
       height: number;
       dpr: number;
       gpuTier?: GpuTier;
+      /** Present (true) only under `?perf`. */
+      perf?: boolean;
     }
   | {
       type: "textures";
@@ -186,6 +190,8 @@ let smoothPtrY = 0;
 let prevTime = 0;
 let lastDrawNow = 0;
 let gpuTier: GpuTier = "high";
+let perf: WorkerPerf | null = null;
+let tickProbe: LoopProbe = NOOP_PROBE;
 
 function getMonolithDprCap(): number {
   return gpuTier === "software" ? 0.55 : gpuTier === "low" ? 1.0 : 1.25;
@@ -203,6 +209,7 @@ function updateCameraDistance() {
 }
 
 function tick(now: number) {
+  const t0 = tickProbe.begin();
   if (
     disposed ||
     !inView ||
@@ -214,6 +221,8 @@ function tick(now: number) {
     !monolithGroup
   ) {
     rafId = 0;
+    tickProbe.setActive(false);
+    tickProbe.end(t0, false);
     return;
   }
 
@@ -221,6 +230,7 @@ function tick(now: number) {
     gpuTier === "software" ? 62 : gpuTier === "low" ? 32 : 15.5;
   if (lastDrawNow > 0 && now - lastDrawNow < minInterval) {
     rafId = self.requestAnimationFrame(tick);
+    tickProbe.end(t0, false);
     return;
   }
   lastDrawNow = now;
@@ -276,10 +286,13 @@ function tick(now: number) {
     Math.abs(pointerY - smoothPtrY) < 0.005
   ) {
     rafId = 0;
+    tickProbe.setActive(false);
+    tickProbe.end(t0, true);
     return;
   }
 
   rafId = self.requestAnimationFrame(tick);
+  tickProbe.end(t0, true);
 }
 
 function startLoop() {
@@ -294,6 +307,7 @@ function startLoop() {
     prevTime = performance.now();
     lastDrawNow = 0;
     rafId = self.requestAnimationFrame(tick);
+    tickProbe.setActive(true);
   }
 }
 
@@ -302,6 +316,7 @@ function stopLoop() {
     self.cancelAnimationFrame(rafId);
     rafId = 0;
   }
+  tickProbe.setActive(false);
 }
 
 function onContextLost(e: Event) {
@@ -393,6 +408,7 @@ async function initScene(
   dpr: number
 ) {
   const gen = ++initGen;
+  const perfT0 = perf ? performance.now() : 0;
   cleanupSceneResources();
   canvasRef = canvas;
   canvasW = Math.max(1, width);
@@ -501,6 +517,8 @@ async function initScene(
       applyCloudTextures(bmps);
     }
 
+    // Wall time from init to compiled scene, async shader compile included.
+    if (perf) perf.task("terrarium:scene-build", performance.now() - perfT0);
     renderOnce();
     if (inView) {
       startLoop();
@@ -616,8 +634,26 @@ const isDedicatedWorker =
 if (isDedicatedWorker) {
   self.onmessage = (e: MessageEvent<MonolithWorkerIn>) => {
     const msg = e.data;
+    if (perf && perf.handle(msg)) return;
     switch (msg.type) {
       case "init":
+        if (msg.perf && !perf) {
+          perf = createWorkerPerf("monolith", (m) => self.postMessage(m));
+          tickProbe = perf.loopProbe({ id: "terrarium:tick", layer: "terrarium" });
+          perf.setDescribe(() => ({
+            active: rafId !== 0,
+            tier: gpuTier,
+            canvas: canvasRef ? { w: canvasRef.width, h: canvasRef.height } : null,
+            cssWidth: canvasW,
+            cssHeight: canvasH,
+            dpr: canvasDpr,
+            dprCap: getMonolithDprCap(),
+            cadenceMs: gpuTier === "software" ? 62 : gpuTier === "low" ? 32 : 15.5,
+            inView,
+            sceneCompiled,
+            contextLost,
+          }));
+        }
         gpuTier = msg.gpuTier ?? "high";
         void initScene(msg.canvas, msg.width, msg.height, msg.dpr);
         break;

@@ -6,6 +6,7 @@ import type {
   MineralPalette,
   RGB,
 } from "./arenaTypes";
+import { loopProbe } from "../core/perfProbe";
 
 const SPRITE_SIZE = 256;
 
@@ -298,17 +299,24 @@ export function createSoftwareMineralArena(
     }
   };
 
+  const tickProbe = loopProbe({ id: "awards-arena:tick", layer: "awards-arena" });
   const stopLoop = () => {
     if (rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
     prevMs = 0;
+    tickProbe.setActive(false);
   };
 
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
-    if (disposed || !visible || isCancelled?.()) return;
+    if (disposed || !visible || isCancelled?.()) {
+      tickProbe.setActive(false);
+      tickProbe.end(t0, false);
+      return;
+    }
 
     const dt = prevMs > 0 ? Math.min(0.04, (now - prevMs) * 0.001) : 0.016;
     prevMs = now;
@@ -419,13 +427,17 @@ export function createSoftwareMineralArena(
 
     if (moving) {
       rafId = window.requestAnimationFrame(tick);
+    } else {
+      tickProbe.setActive(false);
     }
+    tickProbe.end(t0, true);
   };
 
   const wake = () => {
     if (disposed || !visible || rafId) return;
     prevMs = performance.now();
     rafId = window.requestAnimationFrame(tick);
+    tickProbe.setActive(true);
   };
 
   draw();

@@ -13,6 +13,8 @@ import {
   parsePointCloud,
   type PointCloudData,
 } from "./particleEngine";
+import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 
 export type StudioWorkerInMessage =
   | {
@@ -25,6 +27,8 @@ export type StudioWorkerInMessage =
       reduceMotion: boolean;
       maxCount: number;
       gpuTier: GpuTier;
+      /** Present (true) only under `?perf`. */
+      perf?: boolean;
     }
   | { type: "resize"; cssWidth: number; cssHeight: number; dpr: number }
   | { type: "fontsReady" }
@@ -60,8 +64,11 @@ let cssWidth = 1;
 let cssHeight = 1;
 let dpr = 1;
 let disposed = false;
+let perf: WorkerPerf | null = null;
+let tickProbe: LoopProbe = NOOP_PROBE;
+let warmProbe: LoopProbe = NOOP_PROBE;
 
-const post = (msg: StudioWorkerOutMessage) => {
+const post =(msg: StudioWorkerOutMessage) => {
   (self as unknown as { postMessage: (m: StudioWorkerOutMessage) => void }).postMessage(
     msg
   );
@@ -77,13 +84,20 @@ function stopLoop() {
   }
   lastTime = 0;
   lastDrawMs = 0;
+  tickProbe.setActive(false);
 }
 
 function tick(now: number) {
+  const t0 = tickProbe.begin();
   rafId = 0;
-  if (disposed || !engine) return;
+  if (disposed || !engine) {
+    tickProbe.setActive(false);
+    tickProbe.end(t0, false);
+    return;
+  }
   if (hidden) {
     stopLoop();
+    tickProbe.end(t0, false);
     return;
   }
   if (morphOriginMs === null) {
@@ -95,6 +109,7 @@ function tick(now: number) {
 
   if (tier === "software" && idle && !reduceMotion) {
     stopLoop();
+    tickProbe.end(t0, false);
     return;
   }
 
@@ -111,6 +126,7 @@ function tick(now: number) {
 
   if (minIntervalMs > 0 && lastDrawMs > 0 && now - lastDrawMs < minIntervalMs) {
     rafId = requestAnimationFrame(tick);
+    tickProbe.end(t0, false);
     return;
   }
 
@@ -128,7 +144,10 @@ function tick(now: number) {
 
   if (!reduceMotion && !(tier === "software" && engine.isIdle)) {
     rafId = requestAnimationFrame(tick);
+  } else {
+    tickProbe.setActive(false);
   }
+  tickProbe.end(t0, true);
 }
 
 function startLoop() {
@@ -137,6 +156,7 @@ function startLoop() {
   lastDrawMs = 0;
   morphOriginMs = null;
   rafId = requestAnimationFrame(tick);
+  tickProbe.setActive(true);
 }
 
 /**
@@ -168,7 +188,12 @@ function maybeBeginAlignedMorph() {
   const intervals: number[] = [];
 
   const warmTick = (now: number) => {
-    if (disposed || !engine) return;
+    const t0 = warmProbe.begin();
+    if (disposed || !engine) {
+      warmProbe.setActive(false);
+      warmProbe.end(t0, false);
+      return;
+    }
     if (prevWarm > 0) {
       intervals.push((now - prevWarm) * 0.001);
     }
@@ -179,6 +204,7 @@ function maybeBeginAlignedMorph() {
 
     if (warmCount < 4) {
       rafId = requestAnimationFrame(warmTick);
+      warmProbe.end(t0, true);
       return;
     }
 
@@ -191,9 +217,13 @@ function maybeBeginAlignedMorph() {
     morphOriginMs = now;
     pausedMorphSec = 0;
     rafId = requestAnimationFrame(tick);
+    warmProbe.setActive(false);
+    tickProbe.setActive(true);
+    warmProbe.end(t0, true);
   };
 
   rafId = requestAnimationFrame(warmTick);
+  warmProbe.setActive(true);
 }
 
 function buildEngine() {
@@ -232,7 +262,24 @@ const isDedicatedWorker =
 if (isDedicatedWorker) {
   self.onmessage = (event: MessageEvent<StudioWorkerInMessage>) => {
     const msg = event.data;
+    if (perf && perf.handle(msg)) return;
     if (msg.type === "init") {
+      if (msg.perf && !perf) {
+        perf = createWorkerPerf("face", (m) => self.postMessage(m));
+        tickProbe = perf.loopProbe({ id: "hero-particles:tick", layer: "hero-particles" });
+        warmProbe = perf.loopProbe({ id: "hero-particles:warm", layer: "hero-particles" });
+        perf.setDescribe(() => ({
+          active: rafId !== 0,
+          tier: engine?.tier ?? gpuTier,
+          canvas: canvasRef ? { w: canvasRef.width, h: canvasRef.height } : null,
+          cssWidth,
+          cssHeight,
+          dpr,
+          idle: engine?.isIdle ?? null,
+          hidden,
+          loopStarted,
+        }));
+      }
       canvasRef = msg.canvas;
       cssWidth = msg.cssWidth;
       cssHeight = msg.cssHeight;

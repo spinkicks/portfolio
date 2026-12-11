@@ -1,5 +1,6 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
 import { getClientGpuTier } from "../gpuTier";
+import { loopProbe, PERF, task as perfTask } from "../core/perfProbe";
 
 /* ============================================================================
    DETERMINISTIC MATH, PRNG & NOISE HELPERS
@@ -507,6 +508,8 @@ export function createFramePaintQueue(options?: {
   let delayTimerId = 0;
   let pauseUntilMs = 0;
   let deferStartMs = 0;
+  const flushProbe = loopProbe({ id: "gallery-mountains:paint-queue", layer: "gallery-mountains" });
+  let paintJobIndex = 0;
 
   const hasLiveQueueItems = () =>
     priorityQueue.length > 0 || normalQueue.length > 0;
@@ -532,20 +535,28 @@ export function createFramePaintQueue(options?: {
   };
 
   const flush = () => {
+    const t0 = flushProbe.begin();
     rafId = 0;
-    if (!hasLiveQueueItems()) return;
+    flushProbe.setActive(false);
+    if (!hasLiveQueueItems()) {
+      flushProbe.end(t0, false);
+      return;
+    }
 
     const now = performance.now();
     if (now < pauseUntilMs) {
       scheduleDelayed(pauseUntilMs - now);
+      flushProbe.end(t0, false);
       return;
     }
     if (typeof document !== "undefined" && document.hidden) {
       scheduleDelayed(120);
+      flushProbe.end(t0, false);
       return;
     }
     if (options?.shouldDefer?.()) {
       scheduleDelayed(90);
+      flushProbe.end(t0, false);
       return;
     }
 
@@ -553,12 +564,15 @@ export function createFramePaintQueue(options?: {
     const task = popNextLiveTask();
     if (task) {
       deferStartMs = 0;
+      const jobT0 = PERF ? performance.now() : 0;
       task.run();
+      if (PERF) perfTask(`gallery-mountains:paint:${paintJobIndex++}`, performance.now() - jobT0);
     }
 
     if (hasLiveQueueItems()) {
       schedule();
     }
+    flushProbe.end(t0, Boolean(task));
   };
 
   const schedule = () => {
@@ -571,6 +585,7 @@ export function createFramePaintQueue(options?: {
       return;
     }
     rafId = window.requestAnimationFrame(flush);
+    flushProbe.setActive(true);
   };
 
   return {
@@ -603,6 +618,7 @@ export function createFramePaintQueue(options?: {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      flushProbe.setActive(false);
       if (!delayTimerId) {
         scheduleDelayed(pauseUntilMs - now);
       }
@@ -629,6 +645,7 @@ export function createFramePaintQueue(options?: {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      flushProbe.setActive(false);
     },
   };
 }
@@ -942,6 +959,7 @@ export function createSkyCanvasController(opts: {
   let rafId = 0;
   let oneShotRafId = 0;
   let lastFrameMs = 0;
+  const tickProbe = loopProbe({ id: "gallery-sky:tick", layer: "gallery-sky" });
   let elapsedSec = 0;
 
   // Cached layout metrics (measured only on mount, resize, & observer wake -> 0 DOM reads in RAF/scroll)
@@ -1007,12 +1025,16 @@ export function createSkyCanvasController(opts: {
       oneShotRafId = 0;
     }
     lastFrameMs = 0;
+    tickProbe.setActive(false);
   };
 
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
     if (!skyInView || !backdropInView || !bank.ready || document.hidden || reducedMotion) {
       lastFrameMs = 0;
+      tickProbe.setActive(false);
+      tickProbe.end(t0, false);
       return;
     }
     // Throttle slow atmospheric sky drift to 60 Hz (cuts 120Hz drawImage rate in half)
@@ -1020,6 +1042,7 @@ export function createSkyCanvasController(opts: {
       const deltaMs = now - lastFrameMs;
       if (deltaMs < minIntervalMs) {
         rafId = window.requestAnimationFrame(tick);
+        tickProbe.end(t0, false);
         return;
       }
       elapsedSec += Math.min(0.05, deltaMs * 0.001);
@@ -1030,6 +1053,7 @@ export function createSkyCanvasController(opts: {
 
     paintCurrentFrame();
     rafId = window.requestAnimationFrame(tick);
+    tickProbe.end(t0, true);
   };
 
   const startLoop = () => {
@@ -1041,6 +1065,7 @@ export function createSkyCanvasController(opts: {
     if (!rafId) {
       lastFrameMs = 0;
       rafId = window.requestAnimationFrame(tick);
+      tickProbe.setActive(true);
     }
   };
 

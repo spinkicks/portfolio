@@ -9,6 +9,9 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { protoExperiences, type ProtoExperience } from "./studioData";
+import { loopProbe } from "./core/perfProbe";
+
+const physicsProbeKey = { id: "experience-deck:physics", layer: "experience-deck" };
 
 /* ============================================================================
    TYPOGRAPHY & ARCHIVAL PAPER TOKENS
@@ -412,6 +415,7 @@ export default function StudioExperienceP3() {
       window.cancelAnimationFrame(rafIdRef.current);
       rafIdRef.current = 0;
     }
+    loopProbe(physicsProbeKey).setActive(false);
     lastTickTimeRef.current = -1;
   }, []);
 
@@ -456,20 +460,27 @@ export default function StudioExperienceP3() {
       rafIdRef.current = window.requestAnimationFrame((ts) =>
         physicsTickRef.current(ts),
       );
+      loopProbe(physicsProbeKey).setActive(true);
     }
   }, [snapAllToRest]);
 
   useEffect(() => {
+    const probe = loopProbe(physicsProbeKey);
     physicsTickRef.current = (now: number) => {
+      const t0 = probe.begin();
       rafIdRef.current = 0;
       if (document.hidden) {
         lastTickTimeRef.current = -1;
+        probe.setActive(false);
+        probe.end(t0, false);
         return;
       }
 
       if (reducedMotionRef.current) {
         snapAllToRest();
         lastTickTimeRef.current = -1;
+        probe.setActive(false);
+        probe.end(t0, true);
         return;
       }
 
@@ -621,7 +632,9 @@ export default function StudioExperienceP3() {
         );
       } else {
         lastTickTimeRef.current = -1;
+        probe.setActive(false);
       }
+      probe.end(t0, true);
     };
   }, [count, ensureCardsInitialized, snapAllToRest, writeCardDom]);
 

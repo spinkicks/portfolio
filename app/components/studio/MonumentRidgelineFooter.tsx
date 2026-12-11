@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import RidgelineDitherFooter from "./RidgelineDitherFooter";
+import { loopProbe } from "./core/perfProbe";
 
 /**
  * Scroll runway (in dvh) across which the 1:1 monument.tv polygonal mountain
@@ -214,6 +215,7 @@ export default function MonumentRidgelineFooter() {
       lastM = m;
     };
 
+    const wipeProbe = loopProbe({ id: "footer-ridgeline:wipe", layer: "footer-ridgeline" });
     const scheduleSync = (force = false) => {
       if (force) {
         forceNextFrame = true;
@@ -221,10 +223,16 @@ export default function MonumentRidgelineFooter() {
       }
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
+        const t0 = wipeProbe.begin();
+        const prevScrollY = lastScrollY;
         const shouldForce = forceNextFrame;
         forceNextFrame = false;
         syncReveal(shouldForce);
+        wipeProbe.setActive(false);
+        // drew: forced, or a new scroll position was applied (syncReveal writes only then).
+        wipeProbe.end(t0, shouldForce || !Object.is(prevScrollY, lastScrollY));
       });
+      wipeProbe.setActive(true);
     };
 
     const onScroll = () => {

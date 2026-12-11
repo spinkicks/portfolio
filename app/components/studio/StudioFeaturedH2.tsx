@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { loopProbe } from "./core/perfProbe";
 import {
   ATMOS_MIN_INTERVAL_MS,
   ATMOS_RENDER_SCALE,
@@ -380,15 +381,18 @@ export default function StudioFeaturedH2() {
       scrollRafId === 0 &&
       (prefersReducedMotion || lastPIn > 0.0005);
 
+    const atmosProbe = loopProbe({ id: "projects-sky:atmos", layer: "projects-sky" });
     const stopAtmosLoop = () => {
       if (atmosRafId) {
         window.cancelAnimationFrame(atmosRafId);
         atmosRafId = 0;
       }
       lastAtmosMs = 0;
+      atmosProbe.setActive(false);
     };
 
     const atmosTick = (now: number) => {
+      const t0 = atmosProbe.begin();
       atmosRafId = 0;
       if (
         disposed ||
@@ -401,6 +405,8 @@ export default function StudioFeaturedH2() {
         !assets
       ) {
         lastAtmosMs = 0;
+        atmosProbe.setActive(false);
+        atmosProbe.end(t0, false);
         return;
       }
 
@@ -409,6 +415,7 @@ export default function StudioFeaturedH2() {
         const elapsedMs = now - lastAtmosMs;
         if (elapsedMs < ATMOS_MIN_INTERVAL_MS) {
           atmosRafId = window.requestAnimationFrame(atmosTick);
+          atmosProbe.end(t0, false);
           return;
         }
         const dt = Math.min(0.06, elapsedMs * 0.001);
@@ -421,6 +428,7 @@ export default function StudioFeaturedH2() {
 
       renderAtmosphereFrame(atmosElapsedSec);
       atmosRafId = window.requestAnimationFrame(atmosTick);
+      atmosProbe.end(t0, true);
     };
 
     const syncAtmosLoop = () => {
@@ -443,6 +451,7 @@ export default function StudioFeaturedH2() {
         }
         lastAtmosMs = 0;
         atmosRafId = window.requestAnimationFrame(atmosTick);
+        atmosProbe.setActive(true);
       }
     };
 
@@ -723,8 +732,11 @@ export default function StudioFeaturedH2() {
       }
     };
 
+    const scrollProbe = loopProbe({ id: "projects-sheet:scroll", layer: "projects-sheet" });
     const scrollTick = (now: number) => {
+      const t0 = scrollProbe.begin();
       scrollRafId = 0;
+      scrollProbe.setActive(false);
 
       const rawDt = (now - lastScrollTime) / 1000;
       const dt = clamp(rawDt, 1 / 240, 0.033);
@@ -742,6 +754,7 @@ export default function StudioFeaturedH2() {
         skewVelocity = 0;
         lastHorizScroll = horizScroll;
         clearDynamicStyles();
+        scrollProbe.end(t0, true);
         return;
       }
 
@@ -757,6 +770,7 @@ export default function StudioFeaturedH2() {
         skewDeg = 0;
         skewVelocity = 0;
         applyHorizontalFrame(currentX, 0);
+        scrollProbe.end(t0, true);
         return;
       }
 
@@ -769,6 +783,7 @@ export default function StudioFeaturedH2() {
         skewVelocity = 0;
         applyHorizontalFrame(0, 0);
         syncAtmosLoop();
+        scrollProbe.end(t0, true);
         return;
       }
 
@@ -814,11 +829,14 @@ export default function StudioFeaturedH2() {
         skewVelocity = 0;
         applyHorizontalFrame(currentX, 0);
         syncAtmosLoop();
+        scrollProbe.end(t0, true);
         return;
       }
 
       applyHorizontalFrame(currentX, skewDeg);
       scrollRafId = window.requestAnimationFrame(scrollTick);
+      scrollProbe.setActive(true);
+      scrollProbe.end(t0, true);
     };
 
     const wakeScrollLoop = () => {
@@ -827,6 +845,7 @@ export default function StudioFeaturedH2() {
         stopAtmosLoop();
         lastScrollTime = performance.now() - 16.67;
         scrollRafId = window.requestAnimationFrame(scrollTick);
+        scrollProbe.setActive(true);
       }
     };
 
@@ -959,6 +978,7 @@ export default function StudioFeaturedH2() {
             window.cancelAnimationFrame(scrollRafId);
             scrollRafId = 0;
           }
+          scrollProbe.setActive(false);
           // Commit exact clamped boundary frame cleanly when leaving viewport
           const { scrolledPastTop, pIn, horizSpan, horizScroll } =
             getScrollKinematics();
@@ -998,6 +1018,7 @@ export default function StudioFeaturedH2() {
       disposed = true;
       cancelPendingAssetBake();
       if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
+      scrollProbe.setActive(false);
       stopAtmosLoop();
       ro.disconnect();
       preloadObserver.disconnect();

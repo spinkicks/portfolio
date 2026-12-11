@@ -2,6 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { archiveWorks, type ProtoProject } from "./studioData";
+import { loopProbe } from "./core/perfProbe";
+
+const springProbeKey = { id: "archive-preview:spring", layer: "archive-preview" };
 
 const FONT_SERIF = "var(--font-cormorant), Georgia, serif";
 const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
@@ -184,6 +187,7 @@ export default function StudioArchiveM3() {
       cancelAnimationFrame(s.rafId);
       s.rafId = 0;
     }
+    loopProbe(springProbeKey).setActive(false);
     s.vx = 0;
     s.vy = 0;
     s.lastTime = 0;
@@ -441,13 +445,17 @@ export default function StudioArchiveM3() {
     if (s.rafId) return;
 
     s.lastTime = 0;
+    const probe = loopProbe(springProbeKey);
 
     const tick = (now: number) => {
+      const t0 = probe.begin();
       if (!s.visible || document.hidden) {
         s.vx = 0;
         s.vy = 0;
         s.lastTime = 0;
         s.rafId = 0;
+        probe.setActive(false);
+        probe.end(t0, false);
         return;
       }
 
@@ -464,6 +472,8 @@ export default function StudioArchiveM3() {
         s.lastTime = 0;
         commitTransform(s.curX, s.curY, 0);
         s.rafId = 0;
+        probe.setActive(false);
+        probe.end(t0, true);
         return;
       }
 
@@ -500,10 +510,13 @@ export default function StudioArchiveM3() {
         s.lastTime = 0;
         commitTransform(s.curX, s.curY, 0);
         s.rafId = 0;
+        probe.setActive(false);
       }
+      probe.end(t0, true);
     };
 
     s.rafId = requestAnimationFrame(tick);
+    probe.setActive(true);
   };
 
   const handleCellPointerEnter = (

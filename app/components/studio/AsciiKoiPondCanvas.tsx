@@ -10,6 +10,7 @@ import type {
   AsciiKoiPondEngine,
   KoiPondWorkerIn,
 } from "./asciiKoiPondWorker";
+import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 
 const MAX_DPR = 1.5;
 const POINTER_THROTTLE_MS = 8;
@@ -66,6 +67,7 @@ function getOrCreateKoiPondWorker(
       new URL("./asciiKoiPondWorker.ts", import.meta.url),
       { type: "module" }
     );
+    attachWorker(worker, "koi", "koi");
     const { cssWidth, cssHeight, dpr } = measureCanvasMetrics(canvas);
 
     const bridge: KoiPondBridge = {
@@ -86,6 +88,7 @@ function getOrCreateKoiPondWorker(
       dpr,
       active: initialActive,
       gpuTier,
+      ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
     koiPondBridges.set(canvas, bridge);
@@ -277,6 +280,7 @@ export default function AsciiKoiPondCanvas({
             dpr,
             active: effectiveActive,
             gpuTier,
+            ...(PERF ? { loopProbe, task } : null),
           });
           syncPointerListener(effectiveActive);
         })

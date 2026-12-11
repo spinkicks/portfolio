@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
+import { loopProbe } from "./core/perfProbe";
 
 export type SoftwareVitrineController = {
   setTargetAngle: (rad: number) => void;
@@ -177,16 +178,23 @@ export default function SoftwareVitrine3D({
       prism.style.transform = `rotateX(${degX.toFixed(2)}deg) rotateZ(${degZ.toFixed(2)}deg) rotateY(${degY.toFixed(2)}deg)`;
     };
 
+    const tickProbe = loopProbe({ id: "terrarium:tick", layer: "terrarium" });
     const stopLoop = () => {
       if (state.rafId) {
         window.cancelAnimationFrame(state.rafId);
         state.rafId = 0;
       }
+      tickProbe.setActive(false);
     };
 
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       state.rafId = 0;
-      if (state.disposed || !state.inView || document.hidden) return;
+      if (state.disposed || !state.inView || document.hidden) {
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
+        return;
+      }
 
       const dt =
         state.prevTime > 0
@@ -219,13 +227,17 @@ export default function SoftwareVitrine3D({
 
       if (!settled) {
         state.rafId = window.requestAnimationFrame(tick);
+      } else {
+        tickProbe.setActive(false);
       }
+      tickProbe.end(t0, true);
     };
 
     const wakeLoop = () => {
       if (state.disposed || !state.inView || document.hidden || state.rafId) return;
       state.prevTime = performance.now();
       state.rafId = window.requestAnimationFrame(tick);
+      tickProbe.setActive(true);
     };
 
     applyTransform();

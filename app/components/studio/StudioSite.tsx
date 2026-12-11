@@ -16,6 +16,9 @@ import StudioEntryCurtain from "./StudioEntryCurtain";
 import StudioSections from "./StudioSections";
 import { identity } from "./studioData";
 import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
+import { installPerf, markReady, PERF } from "./core/perfProbe";
+
+if (PERF) installPerf();
 
 const GITHUB_HREF =
   identity.links.find((l) => l.label === "GitHub")?.href ??
@@ -42,7 +45,10 @@ export default function StudioSite({
   const [settled, setSettled] = useState(false);
   const [heroPaused, setHeroPaused] = useState(false);
   const handleHeroReady = useCallback(() => setHeroParticlesReady(true), []);
-  const handleSettled = useCallback(() => setSettled(true), []);
+  const handleSettled = useCallback(() => {
+    setSettled(true);
+    if (PERF) markReady();
+  }, []);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
 
   // Decode fonts & Hero alpine imagery cleanly before lifting entry curtain

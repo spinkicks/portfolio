@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
+import { loopProbe } from "./core/perfProbe";
 
 const HEADLINE_WORDS = [
   "Real",
@@ -262,6 +263,7 @@ export default function ConwestEditorialSection({
         : `translate3d(-50%, calc(-50% + ${rowY.toFixed(2)}px), 0)`;
     };
 
+    const renderProbe = loopProbe({ id: "editorial:scroll", layer: "editorial" });
     const scheduleRender = (force = false) => {
       if (force) {
         forceNextFrame = true;
@@ -269,10 +271,16 @@ export default function ConwestEditorialSection({
       }
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
+        const t0 = renderProbe.begin();
+        const prevG = lastG;
         const shouldForce = forceNextFrame;
         forceNextFrame = false;
         renderFrame(shouldForce);
+        renderProbe.setActive(false);
+        // drew: forced, or the progress value changed (renderFrame writes only then).
+        renderProbe.end(t0, shouldForce || !Object.is(prevG, lastG));
       });
+      renderProbe.setActive(true);
     };
 
     const onScroll = () => {

@@ -9,6 +9,7 @@ import {
   type GpuTier,
 } from "../gpuTier";
 import type { HeroBgProps } from "./types";
+import { loopProbe } from "../core/perfProbe";
 
 const FOG_VERT_SRC = `#version 300 es
 precision highp float;
@@ -324,9 +325,15 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       return;
     }
 
+    const tickProbe = loopProbe({ id: "hero-plates:parallax", layer: "hero-plates" });
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       rafId = 0;
-      if (pausedRef.current || reduceMotion) return;
+      if (pausedRef.current || reduceMotion) {
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
+        return;
+      }
 
       const dt = lastTime > 0 ? Math.min((now - lastTime) * 0.001, 0.05) : 0.016;
       lastTime = now;
@@ -344,11 +351,14 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         st.curScrollY = st.targetScrollY;
         applyTransforms(st.curY, st.curScrollY);
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, true);
         return; // Sleep at 0% CPU once settled
       }
 
       applyTransforms(st.curY, st.curScrollY);
       rafId = requestAnimationFrame(tick);
+      tickProbe.end(t0, true);
     };
 
     const wake = () => {
@@ -356,6 +366,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       if (!rafId) {
         lastTime = 0;
         rafId = requestAnimationFrame(tick);
+        tickProbe.setActive(true);
       }
     };
 
@@ -403,6 +414,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           cancelAnimationFrame(rafId);
           rafId = 0;
         }
+        tickProbe.setActive(false);
         parallaxStateRef.current.curY = 0;
         parallaxStateRef.current.targetY = 0;
         parallaxStateRef.current.curScrollY = 0;
@@ -428,6 +440,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      tickProbe.setActive(false);
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("scroll", onScroll);
@@ -576,15 +589,18 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       }
     };
 
+    const fogProbe = loopProbe({ id: "hero-fog:loop", layer: "hero-fog" });
     const stopLoop = () => {
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
       lastTimestamp = 0;
+      fogProbe.setActive(false);
     };
 
     const loop = (timestamp: number) => {
+      const t0 = fogProbe.begin();
       rafId = 0;
       if (
         disposed ||
@@ -594,6 +610,8 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         reduceMotion
       ) {
         lastTimestamp = 0;
+        fogProbe.setActive(false);
+        fogProbe.end(t0, false);
         return;
       }
 
@@ -609,6 +627,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         const elapsedMs = timestamp - lastTimestamp;
         if (elapsedMs < minInterval) {
           rafId = requestAnimationFrame(loop);
+          fogProbe.end(t0, false);
           return;
         }
         const dt = Math.min(elapsedMs * 0.001, 0.08);
@@ -628,6 +647,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
 
       drawFrame();
       rafId = requestAnimationFrame(loop);
+      fogProbe.end(t0, true);
     };
 
     const completeFogSetup = (rafTimestamp = 0) => {
@@ -751,6 +771,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         // Anchor directly in RAF timestamp domain when called from an active RAF callback
         lastTimestamp = anchorTimestamp;
         rafId = requestAnimationFrame(loop);
+        fogProbe.setActive(true);
       }
     };
 

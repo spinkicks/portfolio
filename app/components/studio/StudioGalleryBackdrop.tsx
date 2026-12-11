@@ -22,6 +22,7 @@ import {
   type FogTone,
   type WatercolorCanvasPainter,
 } from "./galleryBackdrop/watercolorMountains";
+import { loopProbe } from "./core/perfProbe";
 
 /* ============================================================================
    LAZY WATERCOLOR RIDGE & SEAMLESS DRIFTING VALLEY FOG SUBCOMPONENTS
@@ -386,18 +387,23 @@ export default function StudioGalleryBackdrop({
       if (snap) commitAll();
     };
 
+    const tickProbe = loopProbe({ id: "gallery-mountains:parallax", layer: "gallery-mountains" });
     const stopParallax = () => {
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
       lastTime = 0;
+      tickProbe.setActive(false);
     };
 
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       rafId = 0;
       if (reducedMotion || !inView || document.hidden) {
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
         return;
       }
       const dt = lastTime > 0 ? Math.min((now - lastTime) * 0.001, 0.05) : 0.016;
@@ -415,10 +421,13 @@ export default function StudioGalleryBackdrop({
         for (let i = 0; i < slots.length; i++) currentY[i] = targetY[i];
         commitAll();
         lastTime = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, true);
         return; // Sleep at 0% CPU once scroll parallax settles
       }
       commitAll();
       rafId = window.requestAnimationFrame(tick);
+      tickProbe.end(t0, true);
     };
 
     const onScroll = () => {
@@ -427,6 +436,7 @@ export default function StudioGalleryBackdrop({
       if (!rafId) {
         lastTime = 0;
         rafId = window.requestAnimationFrame(tick);
+        tickProbe.setActive(true);
       }
     };
 

@@ -8,6 +8,7 @@ import {
   type PointCloudData,
 } from "./particleEngine";
 import type { StudioWorkerInMessage, StudioWorkerOutMessage } from "./worker";
+import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
 
 type WorkerBridge = {
   worker: Worker;
@@ -72,6 +73,7 @@ function getOrCreateWorkerBridge(
         : new Worker(new URL("./worker.ts", import.meta.url), {
             type: "module",
           });
+    attachWorker(worker, gpuTier === "software" ? "face-sw" : "face", "hero-particles");
 
     const cssWidth = canvas.clientWidth || window.innerWidth;
     const cssHeight = canvas.clientHeight || window.innerHeight;
@@ -122,6 +124,7 @@ function getOrCreateWorkerBridge(
       reduceMotion,
       maxCount,
       gpuTier,
+      ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -467,12 +470,20 @@ export default function FaceParticleStage({
     let settledCalled = false;
     let morphOriginMs: number | null = null;
     let lastDrawMs = 0;
+    const tickProbe = loopProbe({ id: "hero-particles:tick", layer: "hero-particles" });
     const tick = (now: number) => {
+      const t0 = tickProbe.begin();
       rafId = 0;
-      if (disposed || !engine) return;
+      if (disposed || !engine) {
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
+        return;
+      }
       if (document.hidden) {
         lastTime = 0;
         lastDrawMs = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
         return;
       }
       if (morphOriginMs === null) morphOriginMs = now;
@@ -482,6 +493,8 @@ export default function FaceParticleStage({
       if (tier === "software" && idle && !reduceMotion) {
         lastTime = 0;
         lastDrawMs = 0;
+        tickProbe.setActive(false);
+        tickProbe.end(t0, false);
         return;
       }
 
@@ -497,6 +510,7 @@ export default function FaceParticleStage({
               : 0;
       if (minIntervalMs > 0 && lastDrawMs > 0 && now - lastDrawMs < minIntervalMs) {
         rafId = requestAnimationFrame(tick);
+        tickProbe.end(t0, false);
         return;
       }
 
@@ -510,7 +524,10 @@ export default function FaceParticleStage({
       }
       if (!reduceMotion && !(tier === "software" && engine.isIdle)) {
         rafId = requestAnimationFrame(tick);
+      } else {
+        tickProbe.setActive(false);
       }
+      tickProbe.end(t0, true);
     };
 
     const startLoop = () => {
@@ -518,6 +535,7 @@ export default function FaceParticleStage({
       lastTime = 0;
       lastDrawMs = 0;
       rafId = requestAnimationFrame(tick);
+      tickProbe.setActive(true);
     };
 
     const stopLoop = () => {
@@ -527,6 +545,7 @@ export default function FaceParticleStage({
       }
       lastTime = 0;
       lastDrawMs = 0;
+      tickProbe.setActive(false);
     };
 
     const initEngine = (data: PointCloudData) => {

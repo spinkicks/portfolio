@@ -8,6 +8,7 @@ import SoftwareVitrine3D, {
 import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import NovapharmWaveOverlay from "./NovapharmWaveOverlay";
 import type { MonolithWorkerIn } from "./monolithWorker";
+import { attachWorker, PERF } from "./core/perfProbe";
 
 type FaceTextSpec = {
   id: number;
@@ -95,6 +96,7 @@ function getOrCreateMonolithWorker(
     const worker = new Worker(new URL("./monolithWorker.ts", import.meta.url), {
       type: "module",
     });
+    attachWorker(worker, "monolith", "terrarium");
     worker.onerror = () => {
       monolithBridges.delete(canvas);
     };
@@ -119,6 +121,7 @@ function getOrCreateMonolithWorker(
       height,
       dpr,
       gpuTier,
+      ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
     monolithBridges.set(canvas, bridge);

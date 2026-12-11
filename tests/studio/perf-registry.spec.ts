@@ -1,0 +1,365 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * P0-03 frame registry: `?perf=headless` turns it on; a normal visit must not
+ * see any of it. Runs in the `studio` project (headless Chrome, 1920x1080).
+ *
+ * The page's GPU tier decides which paths run (hardware: worker WebGL; software:
+ * main-thread Canvas2D), so expectations are taken from `snapshot().tier`.
+ * Observed numbers are printed with the `[perf-registry]` prefix for the proof.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Snapshot = any;
+type LoopJson = { id: string; thread: string; ticks: number; draws: number; active: boolean };
+
+const READY_TIMEOUT_MS = 20_000;
+
+function log(label: string, value: unknown) {
+  console.log(`[perf-registry] ${label}: ${JSON.stringify(value)}`);
+}
+
+async function openStudio(page: Page, query: string) {
+  await page.goto(`/${query}`, { waitUntil: "commit" });
+  // The entry curtain unmounts at most 2200 + 540 ms after mount.
+  await expect(page.locator("[data-entry-curtain]")).toHaveCount(0, { timeout: 15_000 });
+}
+
+async function openPerf(page: Page) {
+  await openStudio(page, "?perf=headless");
+  await page.waitForFunction(() => "__perf" in window, null, { timeout: 10_000 });
+  const ready = await page.evaluate(
+    (ms) =>
+      Promise.race([
+        (window as any).__perf.ready.then(() => true),
+        new Promise((resolve) => setTimeout(() => resolve(false), ms)),
+      ]),
+    READY_TIMEOUT_MS
+  );
+  expect(ready, "__perf.ready resolves").toBe(true);
+}
+
+async function syncedSnapshot(page: Page): Promise<Snapshot> {
+  return page.evaluate(async () => {
+    const perf = (window as any).__perf;
+    await perf.sync();
+    return perf.snapshot();
+  });
+}
+
+function findLoop(s: Snapshot, id: string, thread?: string): LoopJson | undefined {
+  return (s.loops as LoopJson[]).find((l) => l.id === id && (!thread || l.thread === thread));
+}
+
+function loopSummary(s: Snapshot) {
+  return (s.loops as LoopJson[]).map((l) => `${l.id}@${l.thread} ticks=${l.ticks} draws=${l.draws} active=${l.active}`);
+}
+
+async function scrollToY(page: Page, targetY: number, steps: number) {
+  const startY = await page.evaluate(() => window.scrollY);
+  for (let step = 1; step <= steps; step += 1) {
+    const y = Math.round(startY + ((targetY - startY) * step) / steps);
+    await page.evaluate((v) => window.scrollTo(0, v), y);
+    await page.waitForTimeout(150);
+  }
+}
+
+async function scrollToFooter(page: Page) {
+  const max = await page.evaluate(
+    () => document.documentElement.scrollHeight - window.innerHeight
+  );
+  await scrollToY(page, max, 30);
+  await page.waitForTimeout(1_500);
+}
+
+/** Polls `sync()` + `snapshot()` until `ok` holds or the time runs out. */
+async function waitForSnapshot(
+  page: Page,
+  ok: (s: Snapshot) => boolean,
+  timeoutMs: number
+): Promise<Snapshot> {
+  const deadline = Date.now() + timeoutMs;
+  let s = await syncedSnapshot(page);
+  while (!ok(s) && Date.now() < deadline) {
+    await page.waitForTimeout(500);
+    s = await syncedSnapshot(page);
+  }
+  return s;
+}
+
+/** Koi pond and terrarium revealed: 1.3 viewport heights into the page. */
+async function scrollToMonolith(page: Page) {
+  const y = await page.evaluate(() => Math.round(window.innerHeight * 1.3));
+  await scrollToY(page, y, 10);
+  await page.waitForTimeout(1_500);
+}
+
+test.describe("frame registry off (no ?perf)", () => {
+  test("no __perf, native getContext, and debug worker messages are ignored", async ({ page }) => {
+    test.setTimeout(120_000);
+    // Capture every Worker the page creates, and any registry/debug reply it sends.
+    await page.addInitScript(() => {
+      const Original = window.Worker;
+      const captured: { url: string; worker: Worker; replies: string[] }[] = [];
+      (window as any).__capturedWorkers = captured;
+      const Wrapped = function (this: unknown, url: string | URL, options?: WorkerOptions) {
+        const worker = new Original(url, options);
+        const record = { url: String(url), worker, replies: [] as string[] };
+        captured.push(record);
+        worker.addEventListener("message", (event: MessageEvent) => {
+          const type = (event.data as { type?: string } | null)?.type;
+          if (type === "perf" || type === "debugState" || type === "debugLoseContext") {
+            record.replies.push(type);
+          }
+        });
+        return worker;
+      } as unknown as typeof Worker;
+      Wrapped.prototype = Original.prototype;
+      window.Worker = Wrapped;
+    });
+    const pageErrors: string[] = [];
+    page.on("pageerror", (error) => pageErrors.push(`${error.name}: ${error.message}`));
+
+    await openStudio(page, "");
+    const off = await page.evaluate(() => ({
+      hasPerf: "__perf" in window,
+      perfType: typeof (window as any).__perf,
+      canvasGetContext: HTMLCanvasElement.prototype.getContext.toString(),
+      offscreenGetContext:
+        typeof OffscreenCanvas === "undefined"
+          ? "[native code] (no OffscreenCanvas)"
+          : OffscreenCanvas.prototype.getContext.toString(),
+      addEventListener: EventTarget.prototype.addEventListener.toString(),
+      intersectionObserver: IntersectionObserver.toString(),
+      resizeObserver: ResizeObserver.toString(),
+    }));
+    log("off-mode globals", off);
+    expect(off.hasPerf).toBe(false);
+    expect(off.perfType).toBe("undefined");
+    expect(off.canvasGetContext).toContain("[native code]");
+    expect(off.offscreenGetContext).toContain("[native code]");
+    expect(off.addEventListener).toContain("[native code]");
+    expect(off.intersectionObserver).toContain("[native code]");
+    expect(off.resizeObserver).toContain("[native code]");
+
+    // Let the koi pond and terrarium start, then send the debug messages to every worker.
+    await scrollToMonolith(page);
+    const workers = await page.evaluate(() =>
+      ((window as any).__capturedWorkers as { url: string }[]).map((w) => w.url)
+    );
+    log("off-mode workers", workers);
+    expect(workers.length, "workers created").toBeGreaterThan(0);
+    await page.evaluate(() => {
+      for (const record of (window as any).__capturedWorkers as { worker: Worker }[]) {
+        record.worker.postMessage({ type: "debugLoseContext" });
+        record.worker.postMessage({ type: "debugState" });
+        record.worker.postMessage({ type: "perfFlush" });
+      }
+    });
+    await page.waitForTimeout(1_500);
+    const replies = await page.evaluate(() =>
+      ((window as any).__capturedWorkers as { url: string; replies: string[] }[]).map((w) => ({
+        url: w.url,
+        replies: w.replies,
+      }))
+    );
+    for (const r of replies) expect(r.replies, `replies from ${r.url}`).toEqual([]);
+    expect(pageErrors, "page errors").toEqual([]);
+  });
+});
+
+test.describe("frame registry on (?perf=headless)", () => {
+  test("hero loops, contexts, batch cadence, counters, marks and reset", async ({ page }) => {
+    test.setTimeout(120_000);
+    await openPerf(page);
+    await page.waitForTimeout(2_000);
+    const s = await syncedSnapshot(page);
+    const tier: string = s.tier;
+    log("tier", tier);
+    log("renderer", s.renderer);
+    log("hero-rest loops", loopSummary(s));
+    log("hero-rest totals", s.totals);
+    log("hero-rest contexts main", s.contexts.main);
+    log("hero-rest contexts per thread", s.contexts.perThread);
+    log("hero-rest canvases", s.canvases);
+    log("hero-rest observers", s.observers);
+    log("hero-rest loaf", s.loaf);
+    log("hero-rest cssAnimations", s.cssAnimations);
+    expect(s.mode).toBe("headless");
+    expect(s.syncMissing).toEqual([]);
+
+    // Hero particles: worker thread "face" (hardware) or "face-sw" (software).
+    const particleThread = tier === "software" ? "face-sw" : "face";
+    const particles = findLoop(s, "hero-particles:tick", particleThread);
+    expect(particles, `hero-particles:tick on ${particleThread}`).toBeTruthy();
+    expect(particles!.ticks).toBeGreaterThan(0);
+    const clouds = findLoop(s, "hero-clouds:loop", "main");
+    const fog = findLoop(s, "hero-fog:loop", "main");
+    expect(clouds, "hero-clouds:loop").toBeTruthy();
+    expect(fog, "hero-fog:loop").toBeTruthy();
+    if (tier === "software") {
+      // Software tier: the particles sleep once settled; clouds and fog draw once and never loop.
+      expect(clouds!.active).toBe(false);
+      expect(fog!.active).toBe(false);
+    } else {
+      expect(particles!.active, "hero-particles active at rest").toBe(true);
+      expect(clouds!.active, "hero-clouds active").toBe(true);
+      expect(clouds!.ticks).toBeGreaterThan(0);
+      expect(fog!.active, "hero-fog active").toBe(true);
+      expect(fog!.ticks).toBeGreaterThan(0);
+    }
+
+    // Live WebGL contexts: the total equals the live contexts listed per canvas,
+    // and every one is accounted for by a known owner.
+    const liveListed = (s.canvases as { kind: string; thread: string }[]).filter(
+      (c) => c.kind === "webgl" || c.kind === "webgl2"
+    ).length;
+    expect(s.totals.liveWebgl).toBe(liveListed);
+    if (tier === "software") {
+      expect(s.totals.liveWebgl, "software tier at the top: no live WebGL").toBe(0);
+    } else {
+      // Face worker (WebGL2), clouds (WebGL1), fog (WebGL2) at the very least.
+      expect(s.totals.liveWebgl).toBeGreaterThanOrEqual(3);
+    }
+
+    // Worker batches: consecutive timer batches are at least 500 ms apart.
+    await page.waitForTimeout(2_500);
+    const later = await page.evaluate(() => (window as any).__perf.snapshot());
+    const cadence: Record<string, number[]> = {};
+    for (const [thread, w] of Object.entries(later.workers as Record<string, { timerSentAt: number[] }>)) {
+      const t = w.timerSentAt;
+      cadence[thread] = t.slice(1).map((v, i) => Math.round((v - t[i]) * 10) / 10);
+    }
+    log("timer batch gaps (ms)", cadence);
+    const gaps = Object.values(cadence).flat();
+    expect(gaps.length, "at least two consecutive timer batches from one worker").toBeGreaterThan(0);
+    for (const gap of gaps) expect(gap).toBeGreaterThanOrEqual(500);
+
+    // Named counters and marks.
+    const counted = await page.evaluate(() => {
+      const perf = (window as any).__perf;
+      perf.reset();
+      perf.count("test:x");
+      perf.count("test:x");
+      perf.mark("m");
+      const snap = perf.snapshot();
+      return { counters: snap.counters, marks: snap.marks };
+    });
+    expect(counted.counters["test:x"]).toBe(2);
+    expect(counted.counters["mark:m"]).toBe(1);
+    expect(counted.marks.map((m: { name: string }) => m.name)).toEqual(["m"]);
+
+    // reset() zeroes main and worker counters (worker counter: debug:state).
+    await page.waitForTimeout(1_000);
+    const workerThread = Object.keys(later.workers)[0];
+    expect(workerThread, "a worker is attached").toBeTruthy();
+    await page.evaluate((thread) => (window as any).__perf.debug(thread, "state"), workerThread);
+    const before = await syncedSnapshot(page);
+    expect(before.counters[`${workerThread}:debug:state`]).toBe(1);
+    const ticksBefore = (before.loops as LoopJson[]).reduce((n, l) => n + l.ticks, 0);
+    const after = await page.evaluate(async () => {
+      const perf = (window as any).__perf;
+      perf.reset();
+      await perf.sync();
+      return perf.snapshot();
+    });
+    log("counters after reset", after.counters);
+    expect(after.counters).toEqual({});
+    expect(after.marks).toEqual([]);
+    expect(after.tasks).toEqual([]);
+    const ticksAfter = (after.loops as LoopJson[]).reduce((n, l) => n + l.ticks, 0);
+    log("ticks before/after reset", { ticksBefore, ticksAfter });
+    expect(ticksAfter).toBeLessThan(ticksBefore);
+  });
+
+  test("monolith and footer: koi, terrarium, awards threads, debug state and context loss", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    await openPerf(page);
+    const tier: string = await page.evaluate(() => (window as any).__perf.snapshot().tier);
+
+    await scrollToMonolith(page);
+    // The koi and terrarium workers start after the Hero settles; their first
+    // batches arrive once their scenes are built.
+    const koiThreadName = tier === "software" ? "main" : "koi";
+    const mono = await waitForSnapshot(
+      page,
+      (s) => (findLoop(s, "koi:frame", koiThreadName)?.ticks ?? 0) > 0,
+      20_000
+    );
+    log("monolith loops", loopSummary(mono));
+    log("monolith totals", mono.totals);
+    log("monolith contexts per thread", mono.contexts.perThread);
+    log("monolith tasks", mono.tasks);
+
+    if (tier !== "software") {
+      // Debug state and context loss on the koi worker.
+      const state = (await page.evaluate(() => (window as any).__perf.debug("koi", "state"))) as Record<
+        string,
+        unknown
+      >;
+      log("koi debugState", state);
+      expect(state).toHaveProperty("active");
+      expect(state.active, "koi loop running at the monolith anchor").toBe(true);
+
+      const lose = await page.evaluate(() => (window as any).__perf.debug("koi", "loseContext"));
+      expect(lose).toEqual({ ok: true });
+      const lost = await syncedSnapshot(page);
+      const lostKoi = findLoop(lost, "koi:frame", "koi")!;
+      log("koi contexts after loseContext", lost.contexts.perThread.koi);
+      expect(lost.contexts.perThread.koi.live.webgl2, "koi context lost").toBe(0);
+      expect(lostKoi.active).toBe(false);
+      await page.waitForTimeout(500);
+      const lostTicks = (await syncedSnapshot(page)).loops.find(
+        (l: LoopJson) => l.id === "koi:frame" && l.thread === "koi"
+      ).ticks;
+
+      await page.waitForTimeout(2_000);
+      const restored = await syncedSnapshot(page);
+      const restoredKoi = findLoop(restored, "koi:frame", "koi")!;
+      log("koi after restore", {
+        lostTicks,
+        restoredTicks: restoredKoi.ticks,
+        active: restoredKoi.active,
+        contexts: restored.contexts.perThread.koi,
+      });
+      expect(restored.contexts.perThread.koi.live.webgl2, "koi context restored").toBe(1);
+      expect(restoredKoi.active).toBe(true);
+      expect(restoredKoi.ticks, "koi loop resumes after restore").toBeGreaterThan(lostTicks);
+    }
+
+    await scrollToFooter(page);
+    const foot = await syncedSnapshot(page);
+    log("footer loops", loopSummary(foot));
+    log("footer totals", foot.totals);
+    log("footer contexts per thread", foot.contexts.perThread);
+    log("footer workers", Object.fromEntries(
+      Object.entries(foot.workers as Record<string, { terminated: boolean; ageMs: number }>).map(([k, v]) => [
+        k,
+        { terminated: v.terminated, ageMs: Math.round(v.ageMs) },
+      ])
+    ));
+    log("footer tasks", foot.tasks);
+    log("footer listeners", foot.listeners);
+    log("footer observers", foot.observers);
+
+    const koiThread = tier === "software" ? "main" : "koi";
+    const terrariumThread = tier === "software" ? "main" : "monolith";
+    expect(findLoop(foot, "koi:frame", koiThread)?.ticks ?? 0, "koi:frame ticks").toBeGreaterThan(0);
+    expect(findLoop(foot, "terrarium:tick", terrariumThread)?.ticks ?? 0, "terrarium:tick ticks").toBeGreaterThan(0);
+
+    if (tier === "software") {
+      expect(findLoop(foot, "awards-arena:tick", "main"), "software arena loop").toBeTruthy();
+    } else {
+      expect(foot.workers.arena, "arena thread reported").toBeTruthy();
+      expect(foot.workers.arena.batch, "arena batch").toBeTruthy();
+      expect(foot.workers.mineral, "mineral thread reported").toBeTruthy();
+      expect(foot.workers.mineral.batch, "mineral batch").toBeTruthy();
+      const mineralTasks = (foot.tasks as { id: string }[]).filter((t) =>
+        t.id.startsWith("awards-arena:mineral:")
+      );
+      expect(mineralTasks.length, "grain + five stones").toBe(6);
+    }
+  });
+});

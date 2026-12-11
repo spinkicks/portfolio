@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef } from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { loopProbe } from "./core/perfProbe";
 
 /** Number of horizontal wave segments (49 vertices along the crest curve for smooth, compact clip-path). */
 export const NOVAPHARM_WAVE_SAMPLES = 48;
@@ -663,14 +664,17 @@ export default function NovapharmWaveOverlay({
       clearSurface();
     };
 
+    const frameProbe = loopProbe({ id: "wave:frame", layer: "wave" });
     const stopLoop = () => {
       if (rafId) {
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
+      frameProbe.setActive(false);
     };
 
     const renderFrame = (nowMs: number) => {
+      const t0 = frameProbe.begin();
       rafId = 0;
       const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
       const sy = window.scrollY;
@@ -678,23 +682,31 @@ export default function NovapharmWaveOverlay({
 
       if (sy <= 0 || progress <= 0.0005) {
         lastSwScrollY = -1;
+        const changed = lastState !== "below";
         if (lastState !== "below") {
           lastState = "below";
           applyBelowState();
         }
+        frameProbe.setActive(false);
+        frameProbe.end(t0, changed);
         return;
       }
 
       if (sy >= waveSpan || progress >= 0.999) {
         lastSwScrollY = -1;
+        const changed = lastState !== "above";
         if (lastState !== "above") {
           lastState = "above";
           applyAboveState();
         }
+        frameProbe.setActive(false);
+        frameProbe.end(t0, changed);
         return;
       }
 
       if (document.hidden) {
+        frameProbe.setActive(false);
+        frameProbe.end(t0, false);
         return;
       }
 
@@ -707,7 +719,10 @@ export default function NovapharmWaveOverlay({
       ) {
         if (!prefersReducedMotion) {
           rafId = window.requestAnimationFrame(renderFrame);
+        } else {
+          frameProbe.setActive(false);
         }
+        frameProbe.end(t0, false);
         return;
       }
       lastSwScrollY = sy;
@@ -762,12 +777,16 @@ export default function NovapharmWaveOverlay({
       // Keep smooth live water drift while mid-transition on HW/low GPUs; scroll-driven on software
       if (!isSoftware && (!prefersReducedMotion || (!programReady && !programFailed))) {
         rafId = window.requestAnimationFrame(renderFrame);
+      } else {
+        frameProbe.setActive(false);
       }
+      frameProbe.end(t0, true);
     };
 
     const ensureRunning = () => {
       if (!rafId && !document.hidden) {
         rafId = window.requestAnimationFrame(renderFrame);
+        frameProbe.setActive(true);
       }
     };
 

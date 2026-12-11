@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+
 export type RGB = [number, number, number];
 export type MineralPattern =
   | "jade"
@@ -43,6 +45,8 @@ export type AwardsMineralWorkerIn = {
   stoneHeight?: number;
   rearSize?: number;
   grainSize?: number;
+  /** Present (true) only under `?perf`. */
+  perf?: boolean;
 };
 
 export type AwardsMineralWorkerOut =
@@ -518,12 +522,19 @@ const isDedicatedWorker =
 
 if (isDedicatedWorker) {
   const workerSelf = self as unknown as DedicatedWorkerGlobalScope;
+  let perf: WorkerPerf | null = null;
 
   workerSelf.onmessage = (event: MessageEvent<AwardsMineralWorkerIn>) => {
     const msg = event.data;
+    if (perf && perf.handle(msg)) return;
     if (!msg || msg.type !== "synthesize") return;
+    if (msg.perf && !perf) {
+      perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
+    }
 
+    let taskT0 = perf ? performance.now() : 0;
     const grain = synthesizeLimestoneGrain(msg.grainSize ?? 512);
+    if (perf) perf.task("awards-arena:mineral:grain", performance.now() - taskT0);
     const grainMsg: AwardsMineralWorkerOut = {
       type: "limestoneGrain",
       ...grain,
@@ -535,12 +546,16 @@ if (isDedicatedWorker) {
     const rearSize = msg.rearSize ?? 512;
 
     for (let i = 0; i < msg.specs.length; i++) {
+      if (perf) taskT0 = performance.now();
       const stone = synthesizeStoneMineralAssets(
         msg.specs[i],
         stoneWidth,
         stoneHeight,
         rearSize
       );
+      if (perf) {
+        perf.task(`awards-arena:mineral:${msg.specs[i].index}`, performance.now() - taskT0);
+      }
       const stoneMsg: AwardsMineralWorkerOut = {
         type: "stone",
         ...stone,
@@ -554,6 +569,8 @@ if (isDedicatedWorker) {
       ]);
     }
 
+    // The bridge terminates this worker on "done": send the registry batch first.
+    if (perf) perf.handle({ type: "perfFlush" });
     const doneMsg: AwardsMineralWorkerOut = { type: "done" };
     workerSelf.postMessage(doneMsg);
   };

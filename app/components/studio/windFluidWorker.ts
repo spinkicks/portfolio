@@ -18,6 +18,8 @@
  */
 
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
+import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 
 export const WIND_IDLE_SLEEP_MS = 1800;
 export const WIND_MIN_STEP_INTERVAL_MS = 13.5;
@@ -47,6 +49,8 @@ export type WindWorkerInMessage =
       width: number;
       height: number;
       gpuTier?: GpuTier;
+      /** Present (true) only under `?perf`. */
+      perf?: boolean;
     }
   | {
       type: "resize";
@@ -1330,6 +1334,8 @@ if (isDedicatedWorker) {
   let isActive = false;
   let lastStepMs = 0;
   let lastActivityMs = 0;
+  let perf: WorkerPerf | null = null;
+  let tickProbe: LoopProbe = NOOP_PROBE;
 
   // Zero-allocation pre-allocated queues for coalesced splats and click bursts
   const MAX_SPLAT_QUEUE = 16;
@@ -1379,12 +1385,15 @@ if (isDedicatedWorker) {
       engine.clearScreen();
     }
     setFluidActive(false);
+    tickProbe.setActive(false);
   };
 
   const tick = (now: number) => {
+    const t0 = tickProbe.begin();
     rafId = 0;
     if (disposed || !engine || hidden) {
       stopLoop(false);
+      tickProbe.end(t0, false);
       return;
     }
 
@@ -1395,6 +1404,7 @@ if (isDedicatedWorker) {
       now - lastActivityMs >= WIND_IDLE_SLEEP_MS
     ) {
       stopLoop(true);
+      tickProbe.end(t0, true);
       return;
     }
 
@@ -1402,6 +1412,7 @@ if (isDedicatedWorker) {
     const minStepInterval = gpuTier === "low" ? 32 : WIND_MIN_STEP_INTERVAL_MS;
     if (lastStepMs !== 0 && now - lastStepMs < minStepInterval) {
       rafId = scheduleFrame(tick);
+      tickProbe.end(t0, false);
       return;
     }
 
@@ -1439,6 +1450,7 @@ if (isDedicatedWorker) {
 
     engine.stepAndRender(dt);
     rafId = scheduleFrame(tick);
+    tickProbe.end(t0, true);
   };
 
   const wakeLoop = () => {
@@ -1448,6 +1460,7 @@ if (isDedicatedWorker) {
       lastStepMs = 0;
       setFluidActive(true);
       rafId = scheduleFrame(tick);
+      tickProbe.setActive(true);
     }
   };
 
@@ -1465,8 +1478,25 @@ if (isDedicatedWorker) {
   workerSelf.onmessage = (event: MessageEvent<WindWorkerInMessage>) => {
     const msg = event.data;
     if (!msg) return;
+    if (perf && perf.handle(msg)) return;
 
     if (msg.type === "init") {
+      if (msg.perf && !perf) {
+        perf = createWorkerPerf("wind", (m) =>
+          (workerSelf as unknown as { postMessage: (m: unknown) => void }).postMessage(m)
+        );
+        tickProbe = perf.loopProbe({ id: "wind:tick", layer: "wind" });
+        perf.setDescribe(() => ({
+          active: rafId !== 0,
+          tier: gpuTier,
+          canvas: canvasRef ? { w: canvasRef.width, h: canvasRef.height } : null,
+          cssWidth: width,
+          cssHeight: height,
+          cadenceMs: gpuTier === "low" ? 32 : WIND_MIN_STEP_INTERVAL_MS,
+          rafAvailable: typeof workerSelf.requestAnimationFrame === "function",
+          hidden,
+        }));
+      }
       canvasRef = msg.canvas;
       width = msg.width;
       height = msg.height;

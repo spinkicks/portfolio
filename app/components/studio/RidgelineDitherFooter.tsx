@@ -17,6 +17,7 @@
 
 import * as React from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { loopProbe, PERF, task as perfTask } from "./core/perfProbe";
 import { identity } from "./studioData";
 import {
   PRESETS,
@@ -404,7 +405,10 @@ export default function RidgelineDitherFooter({
     };
 
     if (gpuTier !== "software" && nTones <= RDF_MAX_TONES) {
+      const glInitT0 = PERF ? performance.now() : 0;
       glState = initRidgelineWebGL2(activeCanvas, palRGB, nTones, layers);
+      // Context creation, shader compile and program link.
+      if (PERF) perfTask("footer-ridgeline:gl-init", performance.now() - glInitT0);
     }
     if (!glState && !acquire2DFallback()) return;
 
@@ -505,11 +509,13 @@ export default function RidgelineDitherFooter({
       }
     };
 
+    const drawProbe = loopProbe({ id: "footer-ridgeline:draw", layer: "footer-ridgeline" });
     const stop = () => {
       if (raf) {
         cancelAnimationFrame(raf);
         raf = 0;
       }
+      drawProbe.setActive(false);
       if (revealActiveRef.current === false) {
         inside = false;
         pt = 0;
@@ -953,17 +959,27 @@ export default function RidgelineDitherFooter({
     };
 
     const loop = (now: number) => {
+      const t0 = drawProbe.begin();
       raf = 0;
-      if (!canRun()) return;
+      if (!canRun()) {
+        drawProbe.setActive(false);
+        drawProbe.end(t0, false);
+        return;
+      }
       // Full rate while revealing or under the pointer; idle drift paces by GPU tier (30fps / 18fps software).
       const idleInterval = gpuTier === "software" ? 55 : 32;
+      let drew = false;
       if (busy() || now - lastDraw > idleInterval) {
         draw(now);
         lastDraw = now;
+        drew = true;
       }
       if (awake && canRun()) {
         raf = requestAnimationFrame(loop);
+      } else {
+        drawProbe.setActive(false);
       }
+      drawProbe.end(t0, drew);
     };
 
     const wake = () => {
@@ -971,6 +987,7 @@ export default function RidgelineDitherFooter({
       if (!raf && canRun()) {
         lastTick = performance.now();
         raf = requestAnimationFrame(loop);
+        drawProbe.setActive(true);
       }
     };
 

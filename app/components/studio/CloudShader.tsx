@@ -6,6 +6,7 @@ import {
   getClientGpuTier,
   type GpuTier,
 } from "./gpuTier";
+import { loopProbe } from "./core/perfProbe";
 
 export type CloudShaderProps = {
   className?: string;
@@ -795,12 +796,14 @@ export const CloudShader = ({
       pendingCloud = null;
     };
 
+    const loopProbeHandle = loopProbe({ id: "hero-clouds:loop", layer: "hero-clouds" });
     const stopLoop = () => {
       if (rafId) {
         cancelAnimationFrame(rafId);
         rafId = 0;
       }
       lastTimestamp = 0;
+      loopProbeHandle.setActive(false);
     };
 
     const syncCanvasSize = () => {
@@ -892,6 +895,7 @@ export const CloudShader = ({
     };
 
     const loop = (timestamp: number) => {
+      const t0 = loopProbeHandle.begin();
       rafId = 0;
       if (
         !programsReady ||
@@ -902,6 +906,8 @@ export const CloudShader = ({
         !res
       ) {
         lastTimestamp = 0;
+        loopProbeHandle.setActive(false);
+        loopProbeHandle.end(t0, false);
         return;
       }
 
@@ -912,6 +918,7 @@ export const CloudShader = ({
         const elapsedMs = timestamp - lastTimestamp;
         if (elapsedMs < minInterval) {
           rafId = requestAnimationFrame(loop);
+          loopProbeHandle.end(t0, false);
           return;
         }
         const dt = Math.min(elapsedMs * 0.001, 0.06);
@@ -924,6 +931,7 @@ export const CloudShader = ({
 
       drawFrame();
       rafId = requestAnimationFrame(loop);
+      loopProbeHandle.end(t0, true);
     };
 
     const completeProgramSetup = (rafTimestamp = 0) => {
@@ -949,6 +957,7 @@ export const CloudShader = ({
       ) {
         lastTimestamp = rafTimestamp;
         rafId = requestAnimationFrame(loop);
+        loopProbeHandle.setActive(true);
       }
     };
 
@@ -1046,6 +1055,7 @@ export const CloudShader = ({
       if (!rafId) {
         lastTimestamp = 0;
         rafId = requestAnimationFrame(loop);
+        loopProbeHandle.setActive(true);
       }
     };
 

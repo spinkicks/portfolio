@@ -23,6 +23,7 @@ import type {
   AwardsMineralWorkerOut,
   MineralWorkerSpec,
 } from "./awardsMineralWorker";
+import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
@@ -146,6 +147,7 @@ function getOrCreateArenaWorker(
       new URL("./awardsArenaWorker.ts", import.meta.url),
       { type: "module" }
     );
+    attachWorker(worker, "arena", "awards-arena");
 
     // Spawn dedicated zero-dependency mineral PBR synthesis worker in parallel so
     // awardsArenaWorker stays 100% free for instant raycasting, physics, and 120Hz WebGL.
@@ -155,6 +157,7 @@ function getOrCreateArenaWorker(
         new URL("./awardsMineralWorker.ts", import.meta.url),
         { type: "module" }
       );
+      attachWorker(mineralWorker, "mineral", "awards-arena");
     } catch {
       mineralWorker = null;
     }
@@ -183,7 +186,8 @@ function getOrCreateArenaWorker(
       useExternalMineralWorker: mineralWorker !== null,
       gpuTier,
     };
-    worker.postMessage(initMsg, [offscreen]);
+    // `perf` is added only under `?perf` (the shared message type stays unchanged).
+    worker.postMessage(PERF ? { ...initMsg, perf: true } : initMsg, [offscreen]);
 
     if (mineralWorker) {
       mineralWorker.onmessage = (
@@ -254,6 +258,7 @@ function getOrCreateArenaWorker(
         stoneHeight: 384,
         rearSize: 512,
         grainSize: 512,
+        ...(PERF ? { perf: true } : null),
       };
       mineralWorker.postMessage(synthMsg);
     }
@@ -648,7 +653,18 @@ export default function AwardsThrowableMedallions() {
               )
             : await (
                 await import("./awardsArenaWorker")
-              ).createAwardsArenaEngine(opts);
+              ).createAwardsArenaEngine(
+                PERF
+                  ? {
+                      ...opts,
+                      loopProbe,
+                      task,
+                      perf: true,
+                      attachMineralWorker: (w: Worker) =>
+                        attachWorker(w, "mineral", "awards-arena"),
+                    }
+                  : opts
+              );
 
         if (!engine || disposed) {
           engine?.dispose();
