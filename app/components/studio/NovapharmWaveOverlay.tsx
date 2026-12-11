@@ -5,9 +5,17 @@ import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled, nullDraw } from "./core/testHooks";
 import { frameTime, layerNull } from "./core/testHooksCore";
+import { createWaveClipBuilder } from "./waveClipPath";
 
 /** Number of horizontal wave segments (49 vertices along the crest curve for smooth, compact clip-path). */
 export const NOVAPHARM_WAVE_SAMPLES = 48;
+
+/**
+ * The loop parks (no frame callbacks) once the scroll position has not moved for this
+ * long, and the next scroll event wakes it. The water drift pauses while parked and
+ * resumes from the same phase, so nothing jumps.
+ */
+const WAVE_PARK_IDLE_MS = 100;
 
 /** Scroll distance (as a fraction of viewport height) over which the wave sweeps bottom -> top. */
 export const NOVAPHARM_WAVE_SPAN_VH = 0.96;
@@ -492,15 +500,13 @@ export default function NovapharmWaveOverlay({
     // Pre-computed horizontal percentage prefixes + wave buffer for zero-overhead curve evaluation
     const uCoords = new Float32Array(NOVAPHARM_WAVE_SAMPLES + 1);
     const waveYCache = new Float32Array(NOVAPHARM_WAVE_SAMPLES + 1);
-    const uPrefixes: string[] = new Array(NOVAPHARM_WAVE_SAMPLES + 1);
+    const clipY = new Float64Array(NOVAPHARM_WAVE_SAMPLES + 1);
     for (let i = 0; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
-      const u = i / NOVAPHARM_WAVE_SAMPLES;
-      uCoords[i] = u;
-      uPrefixes[i] = `${(u * 100).toFixed(2)}% `;
+      uCoords[i] = i / NOVAPHARM_WAVE_SAMPLES;
     }
-    const clipParts: string[] = new Array(NOVAPHARM_WAVE_SAMPLES + 3);
-    clipParts[NOVAPHARM_WAVE_SAMPLES + 1] = "100% 102%";
-    clipParts[NOVAPHARM_WAVE_SAMPLES + 2] = "0% 102%";
+    const clipBuilder = createWaveClipBuilder(NOVAPHARM_WAVE_SAMPLES);
+    let lastClipPath = "";
+    let lastPointerEvents = "";
 
     const resizeCanvas = () => {
       const nextVw = Math.max(1, canvas.clientWidth || window.innerWidth);
@@ -535,6 +541,15 @@ export default function NovapharmWaveOverlay({
     let lastState: "below" | "active" | "above" | "init" = "init";
     let lastSwRenderMs = 0;
     let lastSwScrollY = -1;
+    // The frame callback must not read `window.scrollY`: it runs after other loops have written
+    // styles this frame, so the read forced a style recalculation every frame. The scroll event
+    // (which fires before the frame callbacks, with clean styles) keeps this copy current.
+    let scrollYCache = window.scrollY;
+    // Parking (hardware tiers): the loop stops once scrollY has been still for WAVE_PARK_IDLE_MS.
+    let lastMoveMs = 0;
+    let lastActiveSy = -1;
+    let parkedAtMs: number | null = null;
+    let parkOffsetMs = 0;
 
     const clearPrewarmTimer = () => {
       if (prewarmTimerId !== null) {
@@ -687,6 +702,8 @@ export default function NovapharmWaveOverlay({
         target.style.visibility = "hidden";
         target.style.pointerEvents = "none";
         target.style.clipPath = "polygon(0% 100%, 100% 100%, 100% 100%, 0% 100%)";
+        lastClipPath = "";
+        lastPointerEvents = "none";
       }
       canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
@@ -699,6 +716,8 @@ export default function NovapharmWaveOverlay({
         target.style.visibility = "visible";
         target.style.pointerEvents = "auto";
         target.style.clipPath = "";
+        lastClipPath = "";
+        lastPointerEvents = "auto";
       }
       canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
@@ -718,7 +737,7 @@ export default function NovapharmWaveOverlay({
       const t0 = frameProbe.begin();
       rafId = 0;
       const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
-      const sy = window.scrollY;
+      const sy = scrollYCache;
       const progress = Math.max(0, Math.min(1, sy / waveSpan));
 
       if (sy <= 0 || progress <= 0.0005) {
@@ -783,31 +802,39 @@ export default function NovapharmWaveOverlay({
         canvas.style.opacity = "1";
       }
       if (target) {
-        target.style.pointerEvents = progress > 0.12 ? "auto" : "none";
+        const pointerEvents = progress > 0.12 ? "auto" : "none";
+        if (pointerEvents !== lastPointerEvents) {
+          lastPointerEvents = pointerEvents;
+          target.style.pointerEvents = pointerEvents;
+        }
       }
 
-      const timeSec = prefersReducedMotion ? 0 : frameTime(nowMs) * 0.001;
+      // Time since the page was last parked is not counted, so the drift resumes in place.
+      const timeSec = prefersReducedMotion
+        ? 0
+        : frameTime(nowMs - parkOffsetMs) * 0.001;
 
       let minNormY = 1;
       let maxNormY = 0;
       for (let i = 0; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
         const normY = evaluateNovapharmWaveY(uCoords[i], timeSec, progress);
         waveYCache[i] = normY;
+        clipY[i] = normY;
         if (normY < minNormY) minNormY = normY;
         if (normY > maxNormY) maxNormY = normY;
-        if (!isSoftware) {
-          const clampedPct = Math.max(-2, Math.min(102, normY * 100));
-          clipParts[i] = `${uPrefixes[i]}${clampedPct.toFixed(2)}%`;
-        }
       }
       maxNormY = Math.max(0, Math.min(1, maxNormY));
       const stripTopCss = Math.round(minNormY * vh) - 12;
 
       if (target) {
         // Software tier uses Skia O(1) rectangular inset scissor while 160px Canvas2D strip paints curved liquid cap
-        target.style.clipPath = isSoftware
+        const clipPath = isSoftware
           ? `inset(${(maxNormY * 100).toFixed(2)}% 0 0 0)`
-          : `polygon(${clipParts.join(",")})`;
+          : clipBuilder.build(clipY);
+        if (clipPath !== lastClipPath) {
+          lastClipPath = clipPath;
+          target.style.clipPath = clipPath;
+        }
       }
       if (isSoftware) {
         canvas.style.transform = `translate3d(0px, ${stripTopCss}px, 0)`;
@@ -815,17 +842,33 @@ export default function NovapharmWaveOverlay({
 
       drawLiquidCrest(timeSec, progress, stripTopCss, maxNormY);
 
-      // Keep smooth live water drift while mid-transition on HW/low GPUs; scroll-driven on software
-      if (!isSoftware && (!prefersReducedMotion || (!programReady && !programFailed))) {
+      // Keep smooth live water drift while the scroll position moves (or the shader is still
+      // linking); park once it has been still for WAVE_PARK_IDLE_MS. Scroll-driven on software.
+      if (sy !== lastActiveSy) {
+        lastActiveSy = sy;
+        lastMoveMs = nowMs;
+      }
+      const shaderPending = !programReady && !programFailed;
+      if (
+        !isSoftware &&
+        (!prefersReducedMotion || shaderPending) &&
+        (shaderPending || nowMs - lastMoveMs < WAVE_PARK_IDLE_MS)
+      ) {
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
+        if (!isSoftware && !prefersReducedMotion) parkedAtMs = nowMs;
         frameProbe.setActive(false);
       }
       frameProbe.end(t0, true);
     };
 
     const ensureRunning = () => {
+      lastMoveMs = performance.now();
       if (!rafId && !document.hidden) {
+        if (parkedAtMs !== null) {
+          parkOffsetMs += Math.max(0, lastMoveMs - parkedAtMs);
+          parkedAtMs = null;
+        }
         rafId = window.requestAnimationFrame(renderFrame);
         frameProbe.setActive(true);
       }
@@ -833,6 +876,7 @@ export default function NovapharmWaveOverlay({
 
     const onScroll = () => {
       const sy = window.scrollY;
+      scrollYCache = sy;
       const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
 
       // Never wake RAF when already settled at top (Hero) or past wave (Zones C–G)
@@ -853,6 +897,7 @@ export default function NovapharmWaveOverlay({
     const onResize = () => {
       resizeCanvas();
       const sy = window.scrollY;
+      scrollYCache = sy;
       const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
       if (sy <= 0 && lastState === "below") return;
       if (sy >= waveSpan && lastState === "above") return;
@@ -895,6 +940,7 @@ export default function NovapharmWaveOverlay({
         glInitialized = false;
       }
       const sy = window.scrollY;
+      scrollYCache = sy;
       const waveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
       if (sy > 0 && sy < waveSpan) {
         lastState = "init";
