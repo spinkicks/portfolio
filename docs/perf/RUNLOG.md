@@ -10,7 +10,7 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | --- | --- | --- | --- |
 | P0-01 docs correction | Done, pushed | `f85d7bd` | Checks re-run by the orchestrator |
 | P0-02 test server, lock, gates | Done, pushed | `4c9c6cf` | Pass with follow-ups |
-| P0-02 lock hardening | Round 2 committed on `perf/lane-0-lock`, not merged | `c59b12c`, `31972eb` | Round 1 FAILED (two kill-safety defects under PID reuse). Round 2 in progress |
+| P0-02 lock hardening | Round 3 (redesign, ruling O12) in progress on `perf/lane-0-lock`. Not merged | `c59b12c`, `31972eb` | Round 1 FAILED (two kill-safety defects under PID reuse). Round 2 FAILED (a kill during the tree walk can hit a reused PID; a suspended waiter blocks everyone; waiting started 62 PowerShell processes a minute) |
 | P0-03 frame registry | Done, pushed | `2df8ec2`, `351322e`, `a628a86` (merge `57691c1`) | Pass with follow-ups (twice) |
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
 | P0-05 follow-up 2 | In progress on `perf/lane-0-hooks` | | |
@@ -34,7 +34,7 @@ These must close before Phase 0 ends.
 4. **Unexplained start-up interval.** In one cold run `hero-particles:tick@face` recorded a 1,659 ms interval during start-up. P0-10 investigates.
 5. **Guards.** Ruling O11: budget headroom drops from 5% to the larger of 1,024 B or 0.5%; raises need a recorded reason; the hot-path rule must follow calls (it misses 14 real hot-path reads in 8 files and its 2 current findings are false); the CSS patterns must cover Tailwind and shorthand forms. In progress.
 6. **After the hardened lock merges.** Remove landed scripts from `tests/perf/pending-scripts.json` (`test:unit`, `perf:budget`, the `perf:*` scripts), and regenerate the lint and CSS baselines after each lane merge with `node eslint-rules/collect-baseline.mjs`.
-7. **Lock fairness.** The lock does not serve waiters in arrival order; verifiers waited 60 to 80 minutes. Added to lock round 2.
+7. **Lock.** Every checkout still runs the first lock (`4c9c6cf`): it never stops any process, has a rare takeover race between two holders, does not serve waiters in arrival order, and leaves processes behind after a hard kill. Round 3 replaces it. Until then, benchmarks that need a quiet machine run alone.
 9. **Overlay.** From its verification: a synchronous clipboard failure is uncaught; a 150 ms stall is nearly invisible in the panel; loops that run only during input read as jank; the "over" zone wording is sometimes inverted; the first updates after load cost 14 to 19 ms; phone landscape gets small buttons; the listener count varies between loads (a registry counting issue). In progress with item 1.
 8. **`CONVENTIONS.md`.** Add the names from P0-09 and the hardened lock when they merge.
 
@@ -52,4 +52,4 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
 | `verify` | detached | Free |
 | `verify-3` | detached | Free |
-| `verify-4` | detached | Verification (lock round 2) |
+| `verify-4` | detached | Free |
