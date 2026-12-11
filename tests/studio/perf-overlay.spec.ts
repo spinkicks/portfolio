@@ -37,8 +37,10 @@ function log(label: string, value: unknown) {
 }
 
 async function waitCurtain(page: Page) {
-  // The loader unmounts when the site is ready and the reveal has ended (no time cap).
-  await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 15_000 });
+  // The loader unmounts when the site is ready and the reveal has ended (no time cap; headless software GL needs about 12 s).
+  await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 45_000 });
+  // The withheld Hero parts fade in over 0.5 s and the loader hands over 0.7 s after that.
+  await page.waitForTimeout(1_200);
 }
 
 /** Every same-origin JS request of a fresh context (page and worker loads) and its body. */
@@ -153,6 +155,8 @@ test.describe("perf overlay on (?perf)", () => {
     log("timing", { appearedMs, checkedAtMs });
     log("overlay text", text.split("\n").slice(0, 40));
 
+    // The zone is read from hit testing, so the loader (which covers the Hero while it counts) must be gone first.
+    await waitCurtain(page);
     // Copy the report from the button's click (a user gesture), then read the clipboard.
     await host.getByRole("button", { name: "Copy report" }).click();
     await expect(host.getByRole("button", { name: "Copied" })).toBeVisible({ timeout: 3_000 });

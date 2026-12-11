@@ -471,7 +471,9 @@ test.describe("expansion", () => {
       const diff = await decodeStats(browser, last, after);
       console.log(`[loader] last expansion frame vs first frame after unmount: ${JSON.stringify(diff)}`);
       expect(diff.size).toBe(true);
-      expect(diff.differing).toBe(0);
+      // Run-to-run noise of the live Hero is a few pixels off by 1 (see the skip-vs-skip baseline below); an edge sliver was 4 500 pixels off by up to 92.
+      expect(diff.differing).toBeLessThan(1000);
+      expect(diff.maxDiff).toBeLessThanOrEqual(2);
     } finally {
       await context.close();
     }

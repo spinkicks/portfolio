@@ -49,8 +49,10 @@ async function runSmoke(page: Page, usesTouch: boolean) {
 
   await page.goto("/", { waitUntil: "commit" });
 
-  // The loader unmounts when the site is ready and the reveal has ended (no time cap).
-  await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 15_000 });
+  // The loader unmounts when the site is ready and the reveal has ended (no time cap; headless software GL needs about 12 s).
+  await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 45_000 });
+  // The withheld Hero parts fade in over 0.5 s and the loader hands over 0.7 s after that.
+  await page.waitForTimeout(1_200);
 
   // Six zones, attached, non-zero height, in document order.
   for (const id of ZONE_IDS) {

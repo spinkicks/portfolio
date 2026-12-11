@@ -2,68 +2,68 @@
   "note": "Headless Chrome, production build. rAF intervals and long-animation-frame entries between loader:expand-start and loader:end (the 1100 ms expansion plus the 450 ms hold before it). Real-display smoothness is not measured here.",
   "desktop-natural": {
     "marks": {
-      "start": 535.6999999880791,
-      "sixty": 1638.5,
-      "cut": 1638.6000000238419,
-      "expandStart": 1638.8999999761581,
-      "end": 3196.600000023842
+      "start": 615.9000000357628,
+      "sixty": 1787.699999988079,
+      "cut": 1787.9000000357628,
+      "expandStart": 1788.199999988079,
+      "end": 3345.800000011921
     },
     "expansion": {
-      "frames": 163,
-      "worstFrameMs": 91.59999999999991,
-      "over20ms": 5,
+      "frames": 167,
+      "worstFrameMs": 100,
+      "over20ms": 3,
       "over33ms": 2
     },
     "cutToEnd": {
-      "frames": 163,
-      "worstFrameMs": 91.59999999999991,
-      "over20ms": 5,
+      "frames": 167,
+      "worstFrameMs": 100,
+      "over20ms": 3,
       "over33ms": 2
     },
     "wholeLoader": {
-      "frames": 278,
-      "worstFrameMs": 108.39999999999998,
-      "over20ms": 8,
-      "over33ms": 3
+      "frames": 284,
+      "worstFrameMs": 158.30000000000007,
+      "over20ms": 6,
+      "over33ms": 5
     },
     "loafDuringCutToEnd": [
       {
-        "start": 2744.600000023842,
-        "duration": 68,
-        "blocking": 5.1,
+        "start": 2849.900000035763,
+        "duration": 62.5,
+        "blocking": 12.1,
         "scripts": [
-          "user-callback:1e6a028bfaf33d96.js:54"
+          "user-callback:e1e1443e9dc6441e.js:61"
         ]
       },
       {
-        "start": 2863.800000011921,
-        "duration": 97.09999996423721,
+        "start": 3060.900000035763,
+        "duration": 93.79999995231628,
         "blocking": 0,
         "scripts": []
       }
     ],
     "loafWholeLoader": [
       {
-        "start": 517.1000000238419,
-        "duration": 112,
-        "blocking": 61.3,
+        "start": 594.5,
+        "duration": 148.69999998807907,
+        "blocking": 98.1,
         "scripts": [
-          "event-listener:e5ff04f7b94a277a.js:92",
-          "user-callback:1e6a028bfaf33d96.js:8",
-          "user-callback:1e6a028bfaf33d96.js:7"
+          "event-listener:e5ff04f7b94a277a.js:117",
+          "user-callback:e1e1443e9dc6441e.js:19",
+          "user-callback:e1e1443e9dc6441e.js:7"
         ]
       },
       {
-        "start": 2744.600000023842,
-        "duration": 68,
-        "blocking": 5.1,
+        "start": 2849.900000035763,
+        "duration": 62.5,
+        "blocking": 12.1,
         "scripts": [
-          "user-callback:1e6a028bfaf33d96.js:54"
+          "user-callback:e1e1443e9dc6441e.js:61"
         ]
       },
       {
-        "start": 2863.800000011921,
-        "duration": 97.09999996423721,
+        "start": 3060.900000035763,
+        "duration": 93.79999995231628,
         "blocking": 0,
         "scripts": []
       }
@@ -71,64 +71,76 @@
   },
   "desktop-hold-release": {
     "marks": {
-      "start": 1089.6000000238419,
-      "sixty": 2230,
-      "cut": 2230.199999988079,
-      "expandStart": 3258.5,
-      "end": 4813.300000011921
+      "start": 561.5999999642372,
+      "sixty": 1736.2999999523163,
+      "cut": 1736.5,
+      "expandStart": 2760.899999976158,
+      "end": 4319.899999976158
     },
     "expansion": {
-      "frames": 179,
+      "frames": 173,
       "worstFrameMs": 75,
-      "over20ms": 1,
-      "over33ms": 1
-    },
-    "cutToEnd": {
-      "frames": 292,
-      "worstFrameMs": 91.5,
       "over20ms": 2,
       "over33ms": 2
     },
+    "cutToEnd": {
+      "frames": 287,
+      "worstFrameMs": 83.29999999999995,
+      "over20ms": 3,
+      "over33ms": 3
+    },
     "wholeLoader": {
-      "frames": 409,
-      "worstFrameMs": 108.20000000000005,
-      "over20ms": 5,
+      "frames": 402,
+      "worstFrameMs": 150,
+      "over20ms": 7,
       "over33ms": 5
     },
     "loafDuringCutToEnd": [
       {
-        "start": 2238.5,
-        "duration": 92.39999997615814,
+        "start": 1744.199999988079,
+        "duration": 88.19999998807907,
         "blocking": 0,
         "scripts": []
       },
       {
-        "start": 3538.399999976158,
-        "duration": 75.20000004768372,
+        "start": 3004.199999988079,
+        "duration": 76.30000001192093,
+        "blocking": 0,
+        "scripts": []
+      },
+      {
+        "start": 3254.199999988079,
+        "duration": 53.59999996423721,
         "blocking": 0,
         "scripts": []
       }
     ],
     "loafWholeLoader": [
       {
-        "start": 1073.5,
-        "duration": 112,
-        "blocking": 60.7,
+        "start": 542.3999999761581,
+        "duration": 141,
+        "blocking": 90.3,
         "scripts": [
-          "event-listener:e5ff04f7b94a277a.js:92",
-          "user-callback:1e6a028bfaf33d96.js:8",
-          "user-callback:1e6a028bfaf33d96.js:7"
+          "event-listener:e5ff04f7b94a277a.js:112",
+          "user-callback:e1e1443e9dc6441e.js:16",
+          "user-callback:e1e1443e9dc6441e.js:7"
         ]
       },
       {
-        "start": 2238.5,
-        "duration": 92.39999997615814,
+        "start": 1744.199999988079,
+        "duration": 88.19999998807907,
         "blocking": 0,
         "scripts": []
       },
       {
-        "start": 3538.399999976158,
-        "duration": 75.20000004768372,
+        "start": 3004.199999988079,
+        "duration": 76.30000001192093,
+        "blocking": 0,
+        "scripts": []
+      },
+      {
+        "start": 3254.199999988079,
+        "duration": 53.59999996423721,
         "blocking": 0,
         "scripts": []
       }
@@ -136,92 +148,139 @@
   },
   "phone-natural": {
     "marks": {
-      "start": 407.19999998807907,
-      "sixty": 1812.2999999523163,
-      "cut": 1812.699999988079,
-      "expandStart": 1813.0999999642372,
-      "end": 3370.399999976158
+      "start": 715.6000000238419,
+      "sixty": 2075,
+      "cut": 2075.800000011921,
+      "expandStart": 2076.699999988079,
+      "end": 3632.100000023842
     },
     "expansion": {
-      "frames": 185,
-      "worstFrameMs": 16.699999999999818,
-      "over20ms": 0,
-      "over33ms": 0
+      "frames": 161,
+      "worstFrameMs": 125,
+      "over20ms": 6,
+      "over33ms": 1
     },
     "cutToEnd": {
-      "frames": 185,
-      "worstFrameMs": 16.699999999999818,
-      "over20ms": 0,
-      "over33ms": 0
+      "frames": 161,
+      "worstFrameMs": 125,
+      "over20ms": 6,
+      "over33ms": 1
     },
     "wholeLoader": {
-      "frames": 331,
-      "worstFrameMs": 108.29999999999995,
-      "over20ms": 4,
-      "over33ms": 2
+      "frames": 284,
+      "worstFrameMs": 166.5,
+      "over20ms": 11,
+      "over33ms": 4
     },
-    "loafDuringCutToEnd": [],
+    "loafDuringCutToEnd": [
+      {
+        "start": 3200.600000023842,
+        "duration": 124.89999997615814,
+        "blocking": 0,
+        "scripts": []
+      }
+    ],
     "loafWholeLoader": [
       {
-        "start": 387.89999997615814,
-        "duration": 105.30000001192093,
-        "blocking": 54.9,
+        "start": 680,
+        "duration": 172.19999998807907,
+        "blocking": 120.9,
         "scripts": [
-          "event-listener:e5ff04f7b94a277a.js:83",
-          "user-callback:1e6a028bfaf33d96.js:9",
-          "user-callback:1e6a028bfaf33d96.js:10"
+          "event-listener:e5ff04f7b94a277a.js:144",
+          "user-callback:e1e1443e9dc6441e.js:15",
+          "user-callback:e1e1443e9dc6441e.js:8"
         ]
       },
       {
-        "start": 494.7999999523163,
-        "duration": 56.80000001192093,
+        "start": 853.3000000119209,
+        "duration": 104.5,
         "blocking": 0,
         "scripts": [
           "event-listener:e5ff04f7b94a277a.js:14",
-          "user-callback:1e6a028bfaf33d96.js:11",
-          "user-callback:1e6a028bfaf33d96.js:11"
+          "user-callback:e1e1443e9dc6441e.js:20",
+          "user-callback:e1e1443e9dc6441e.js:14"
         ]
+      },
+      {
+        "start": 1111.3999999761581,
+        "duration": 62.90000003576279,
+        "blocking": 0,
+        "scripts": []
+      },
+      {
+        "start": 3200.600000023842,
+        "duration": 124.89999997615814,
+        "blocking": 0,
+        "scripts": []
       }
     ]
   },
   "phone-hold-release": {
     "marks": {
-      "start": 1104.6000000238419,
-      "sixty": 2363.7000000476837,
-      "cut": 2364,
-      "expandStart": 3426,
-      "end": 4989
+      "start": 556.5,
+      "sixty": 1893.5,
+      "cut": 1894.0999999642372,
+      "expandStart": 2920.800000011921,
+      "end": 4511
     },
     "expansion": {
-      "frames": 188,
-      "worstFrameMs": 10.400000000000091,
-      "over20ms": 0,
-      "over33ms": 0
-    },
-    "cutToEnd": {
-      "frames": 310,
-      "worstFrameMs": 25,
-      "over20ms": 1,
-      "over33ms": 0
-    },
-    "wholeLoader": {
-      "frames": 450,
-      "worstFrameMs": 83.20000000000005,
-      "over20ms": 3,
+      "frames": 182,
+      "worstFrameMs": 58.30000000000018,
+      "over20ms": 2,
       "over33ms": 1
     },
-    "loafDuringCutToEnd": [],
+    "cutToEnd": {
+      "frames": 305,
+      "worstFrameMs": 58.30000000000018,
+      "over20ms": 2,
+      "over33ms": 1
+    },
+    "wholeLoader": {
+      "frames": 426,
+      "worstFrameMs": 116.60000000000002,
+      "over20ms": 7,
+      "over33ms": 4
+    },
+    "loafDuringCutToEnd": [
+      {
+        "start": 3019,
+        "duration": 62.09999996423721,
+        "blocking": 0,
+        "scripts": []
+      }
+    ],
     "loafWholeLoader": [
       {
-        "start": 1082.2000000476837,
-        "duration": 91.89999997615814,
-        "blocking": 35.8,
+        "start": 536.5999999642372,
+        "duration": 119.70000004768372,
+        "blocking": 69.2,
         "scripts": [
-          "event-listener:e5ff04f7b94a277a.js:5",
-          "event-listener:e5ff04f7b94a277a.js:68",
-          "user-callback:1e6a028bfaf33d96.js:7",
-          "user-callback:1e6a028bfaf33d96.js:7"
+          "event-listener:e5ff04f7b94a277a.js:92",
+          "user-callback:e1e1443e9dc6441e.js:11",
+          "user-callback:e1e1443e9dc6441e.js:9"
         ]
+      },
+      {
+        "start": 658.0999999642372,
+        "duration": 67.5,
+        "blocking": 0,
+        "scripts": [
+          "event-listener:e5ff04f7b94a277a.js:13",
+          "user-callback:e1e1443e9dc6441e.js:12",
+          "user-callback:e1e1443e9dc6441e.js:14"
+        ]
+      },
+      {
+        "start": 1743.5999999642372,
+        "duration": 108.10000002384186,
+        "blocking": 0,
+        "scripts": []
+      },
+      {
+        "start": 3019,
+        "duration": 62.09999996423721,
+        "blocking": 0,
+        "scripts": []
       }
     ]
   }
