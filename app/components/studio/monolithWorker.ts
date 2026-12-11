@@ -14,6 +14,8 @@ import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import { frameDt, frameTime, isFrozen, layerNull, NULL_FILL, type TestHooks } from "./core/testHooksCore";
 import { holdForHooks } from "./core/testHooksWorker";
+import { warmMessage, type WarmResult } from "./core/warmMessage";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
 
 export type MonolithWorkerIn =
   | {
@@ -27,6 +29,10 @@ export type MonolithWorkerIn =
       perf?: boolean;
       /** Present only when a P0-05 test parameter is set. */
       hooks?: TestHooks;
+      /** Present (true) only under `?scissorProbe=1`: unrevealed rows are painted magenta. */
+      scissorProbe?: boolean;
+      /** Present (true) only under `?noParallelCompile=1`: behave as without KHR_parallel_shader_compile. */
+      noParallelCompile?: boolean;
     }
   | {
       type: "textures";
@@ -59,6 +65,18 @@ export type MonolithWorkerIn =
   | {
       type: "visibility";
       inView: boolean;
+    }
+  | {
+      /** Rows the wave has revealed: CSS px from the canvas bottom, 0 = none, "all" = every row. */
+      type: "reveal";
+      revealPx: number | "all";
+    }
+  | {
+      /**
+       * The page has sent every texture bitmap it ever will (or gave up on them):
+       * once those are applied and drawn, the worker can report warm.
+       */
+      type: "assetsSettled";
     }
   | {
       type: "dispose";
@@ -172,6 +190,12 @@ const cloudTextures: THREE.Texture[] = [];
 
 let canvasRef: OffscreenCanvas | null = null;
 let sceneCompiled = false;
+/** Chambers 1 to 3 are built, compiled and drawn once (`stageRemainingChambers` finished). */
+let chambersStaged = false;
+/** The page has sent all the texture bitmaps it will send. */
+let assetsSettled = false;
+let warmReported = false;
+const warmPixel = new Uint8Array(4);
 let contextLost = false;
 let initGen = 0;
 let pendingTextBitmaps: ImageBitmap[] | null = null;
@@ -182,6 +206,10 @@ let canvasDpr = 1;
 let rafId = 0;
 let disposed = false;
 let inView = false;
+/** CSS px the wave has revealed from the canvas bottom (0 = nothing, so no loop) or "all". */
+let revealPx: number | "all" = 0;
+let scissorProbe = false;
+let noParallelCompile = false;
 let targetAngleY = -0.28;
 let currentAngleY = -0.28;
 let dragOffsetY = 0;
@@ -204,6 +232,11 @@ function getMonolithDprCap(): number {
 /** `?only=terrarium&null=1` (P0-05): `renderer.clear()` to `NULL_FILL` instead of the scene. */
 let nullFill = false;
 
+/** In the visible range with at least one revealed row: the loop runs and draws. */
+function isDrawing(): boolean {
+  return inView && revealPx !== 0;
+}
+
 function present(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
   if (nullFill) {
     r.setClearColor(new THREE.Color(NULL_FILL), 1);
@@ -213,9 +246,64 @@ function present(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
   r.render(s, c);
 }
 
+/** One frame of the loop: only the rows the wave has revealed (scissor), or all rows. */
+function presentRevealed(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
+  if (nullFill || revealPx === "all" || revealPx >= canvasH) {
+    present(r, s, c);
+    return;
+  }
+  if (scissorProbe) {
+    r.setScissorTest(false);
+    r.setClearColor(0xff00ff, 1);
+    r.clear();
+    r.setClearColor(0x000000, 0);
+  }
+  // Three floors the scissor in device px; one extra CSS px keeps the last row.
+  r.setScissor(0, 0, canvasW, Math.min(canvasH, revealPx + 1));
+  r.setScissorTest(true);
+  r.render(s, c);
+  r.setScissorTest(false);
+}
+
 function renderOnce() {
   if (!renderer || !scene || !camera || !sceneCompiled || contextLost) return;
   present(renderer, scene, camera);
+}
+
+function reportWarm(result: WarmResult) {
+  if (warmReported) return;
+  warmReported = true;
+  self.postMessage(warmMessage("terrarium", result));
+}
+
+/**
+ * Warm means: scene and all four chambers compiled, every texture the page sends
+ * uploaded, a real draw submitted and forced to completion (a one-pixel read), so
+ * the driver's lazy first-use work is over before the loader reports ready. Once.
+ */
+function tryWarm() {
+  if (
+    warmReported ||
+    disposed ||
+    contextLost ||
+    !renderer ||
+    !scene ||
+    !camera ||
+    !sceneCompiled ||
+    !chambersStaged ||
+    !assetsSettled ||
+    pendingTextBitmaps ||
+    pendingCloudBitmaps
+  ) {
+    return;
+  }
+  const t0 = perf ? performance.now() : 0;
+  renderOnce();
+  const gl = renderer.getContext();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, warmPixel);
+  if (perf) perf.task("terrarium:warm-finish", performance.now() - t0);
+  reportWarm({ ok: true });
 }
 
 function updateCameraDistance() {
@@ -228,7 +316,7 @@ function tick(now: number) {
   const t0 = tickProbe.begin();
   if (
     disposed ||
-    !inView ||
+    !isDrawing() ||
     !sceneCompiled ||
     contextLost ||
     !renderer ||
@@ -293,7 +381,7 @@ function tick(now: number) {
   chassis?.update(tSec, viewAngleY);
   dioramas?.update(tSec, dt);
 
-  present(renderer, scene, camera);
+  presentRevealed(renderer, scene, camera);
 
   if (
     gpuTier === "software" &&
@@ -317,7 +405,7 @@ function startLoop() {
   if (
     !rafId &&
     !disposed &&
-    inView &&
+    isDrawing() &&
     sceneCompiled &&
     !contextLost &&
     renderer
@@ -341,6 +429,8 @@ function onContextLost(e: Event) {
   e.preventDefault();
   contextLost = true;
   stopLoop();
+  // Before the first warm draw nothing will ever finish: let the loader go on and log it.
+  reportWarm({ ok: false, reason: "WebGL context lost" });
 }
 
 function onContextRestored() {
@@ -378,10 +468,14 @@ async function stageRemainingChambers(gen: number) {
       renderer.compile(chamberRoot, camera, scene);
     }
     if (disposed || contextLost || gen !== initGen) return;
-    if (!inView) {
+    // Warm frame (upload, first draw) while nothing is drawn yet, so the wave reveals a ready chamber.
+    if (!isDrawing()) {
       renderOnce();
     }
   }
+  if (disposed || gen !== initGen) return;
+  chambersStaged = true;
+  tryWarm();
 }
 
 function cleanupSceneResources() {
@@ -433,6 +527,7 @@ async function initScene(
   canvasH = Math.max(1, height);
   canvasDpr = dpr;
   sceneCompiled = false;
+  chambersStaged = false;
 
   try {
     canvas.removeEventListener("webglcontextlost", onContextLost);
@@ -440,6 +535,7 @@ async function initScene(
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
+    if (noParallelCompile) hideParallelCompileOn(canvas);
     renderer = new THREE.WebGLRenderer({
       canvas: canvas as unknown as HTMLCanvasElement,
       alpha: true,
@@ -538,15 +634,22 @@ async function initScene(
     // Wall time from init to compiled scene, async shader compile included.
     if (perf) perf.task("terrarium:scene-build", performance.now() - perfT0);
     renderOnce();
-    if (inView) {
+    if (isDrawing()) {
       startLoop();
     }
 
     // Phase 2: stage Chambers 1, 2, 3 across non-blocking background frames
-    void stageRemainingChambers(gen);
-  } catch {
+    stageRemainingChambers(gen).catch((error: unknown) => {
+      reportWarm({ ok: false, reason: `chamber build failed: ${describeError(error)}` });
+    });
+  } catch (error) {
     sceneCompiled = false;
+    reportWarm({ ok: false, reason: `scene build failed: ${describeError(error)}` });
   }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function applyTextOverlays(bitmaps: ImageBitmap[]) {
@@ -657,6 +760,8 @@ if (isDedicatedWorker) {
       case "init":
         if (holdForHooks(msg.hooks, e)) return;
         nullFill = layerNull("terrarium");
+        scissorProbe = msg.scissorProbe === true;
+        noParallelCompile = msg.noParallelCompile === true;
         if (msg.perf && !perf) {
           perf = createWorkerPerf("monolith", (m) => self.postMessage(m));
           tickProbe = perf.loopProbe({ id: "terrarium:tick", layer: "terrarium" });
@@ -670,6 +775,7 @@ if (isDedicatedWorker) {
             dprCap: getMonolithDprCap(),
             cadenceMs: gpuTier === "software" ? 62 : gpuTier === "low" ? 32 : 15.5,
             inView,
+            revealPx,
             sceneCompiled,
             contextLost,
           }));
@@ -679,9 +785,15 @@ if (isDedicatedWorker) {
         break;
       case "textures":
         applyTextOverlays(msg.bitmaps);
+        tryWarm();
         break;
       case "cloudTextures":
         applyCloudTextures(msg.bitmaps);
+        tryWarm();
+        break;
+      case "assetsSettled":
+        assetsSettled = true;
+        tryWarm();
         break;
       case "resize":
         canvasW = Math.max(1, msg.width);
@@ -692,17 +804,17 @@ if (isDedicatedWorker) {
           renderer.setSize(canvasW, canvasH, false);
           camera.aspect = canvasW / canvasH;
           updateCameraDistance();
-          if (inView) renderOnce();
+          if (isDrawing()) renderOnce();
         }
         break;
       case "scroll":
         targetAngleY = msg.targetAngleY;
-        if (!rafId && inView && sceneCompiled) startLoop();
+        if (!rafId && isDrawing() && sceneCompiled) startLoop();
         break;
       case "pointer":
         pointerX = msg.nx;
         pointerY = msg.ny;
-        if (!rafId && inView && sceneCompiled && gpuTier === "software") {
+        if (!rafId && isDrawing() && sceneCompiled && gpuTier === "software") {
           startLoop();
         }
         break;
@@ -714,11 +826,16 @@ if (isDedicatedWorker) {
         } else if (dragging) {
           dragVelY = 0;
         }
-        if (!rafId && inView && sceneCompiled) startLoop();
+        if (!rafId && isDrawing() && sceneCompiled) startLoop();
         break;
       case "visibility":
         inView = msg.inView;
-        if (inView) startLoop();
+        if (isDrawing()) startLoop();
+        else stopLoop();
+        break;
+      case "reveal":
+        revealPx = msg.revealPx;
+        if (isDrawing()) startLoop();
         else stopLoop();
         break;
       case "dispose":

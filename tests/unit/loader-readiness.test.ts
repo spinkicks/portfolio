@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { CounterStepper, twoDigits } from "../../app/components/studio/loader/counter";
-import { Readiness } from "../../app/components/studio/loader/readiness";
+import {
+  GPU_PIPELINE_ITEMS,
+  GPU_PIPELINE_REPORT_TIMEOUT_MS,
+  GPU_PIPELINE_TIMEOUT_REASON,
+  Readiness,
+  type Timers,
+} from "../../app/components/studio/loader/readiness";
 import { parseLoaderParams } from "../../app/components/studio/loader/params";
 
 // Loader readiness orchestrator, counter stepper and test switches (loader stage 1).
@@ -164,6 +170,176 @@ test("the stepper never skips, never goes down, one step per call, at most 90 pe
   expect(t60).toBeLessThan(1100); // one second on a 60 Hz screen
   expect(s60.step(t60 + 100, 10)).toBe(false); // a lower target never lowers it
   expect(s60.value).toBe(60);
+});
+
+test("below 60 frames per second the counter keeps up with wall-clock time at 60 steps per second", () => {
+  for (const fps of [5, 10, 20, 30, 45]) {
+    const s = new CounterStepper();
+    const frameMs = 1000 / fps;
+    let t = 1234; // the chase starts at the first frame
+    const t0 = t;
+    let prev = 0;
+    let reachedAt = -1;
+    for (let frame = 0; frame < 200 && s.value < 60; frame++) {
+      s.step(t, 60);
+      expect(s.value).toBeGreaterThanOrEqual(prev); // never goes down
+      prev = s.value;
+      // never more than one step behind 60 steps per second
+      expect(s.value).toBeGreaterThanOrEqual(Math.min(60, Math.floor(((t - t0) * 60) / 1000) - 1));
+      if (s.value >= 60) reachedAt = t - t0;
+      t += frameMs;
+    }
+    expect(reachedAt).toBeGreaterThanOrEqual(0);
+    // 00 to 60 takes one second of wall-clock time plus at most one frame, whatever the frame rate
+    expect(reachedAt).toBeLessThanOrEqual(1000 + frameMs);
+  }
+
+  // A freeze of 1.5 s in the middle of the chase is caught up in one frame
+  const s = new CounterStepper();
+  let t = 0;
+  for (let i = 0; i < 10; i++) {
+    t += 1000 / 30;
+    s.step(t, 60);
+  }
+  const before = s.value;
+  t += 1500;
+  s.step(t, 60);
+  expect(s.value).toBe(60);
+  expect(s.value).toBeGreaterThan(before + 1);
+
+  // Idle time is not banked: after a long idle at the target, a new target takes one step in its first frame
+  const idle = new CounterStepper();
+  idle.step(0, 10);
+  for (let i = 1; i < 12; i++) idle.step(i * 16.7, 10);
+  expect(idle.value).toBe(10);
+  expect(idle.step(60_000, 10)).toBe(false);
+  idle.step(60_016, 40);
+  expect(idle.value).toBe(11);
+
+  // The frame loop sleeps once the counter has reached its target and makes no call until the
+  // target rises (the last item of a first visit reports seconds later): still one step a frame.
+  const asleep = new CounterStepper();
+  let at = 0;
+  while (asleep.value < 34) asleep.step((at += 1000 / 120), 34);
+  at += 5_000; // nothing is called while the loader waits for the last item
+  const seen: number[] = [];
+  while (asleep.value < 60) {
+    at += 1000 / 120;
+    if (asleep.step(at, 60)) seen.push(asleep.value);
+  }
+  expect(seen).toEqual(Array.from({ length: 26 }, (_, i) => 35 + i));
+});
+
+test("at 60 Hz and above the wall-clock rule never adds a step", () => {
+  for (const hz of [60, 75, 90, 120, 144, 165, 240]) {
+    const s = new CounterStepper();
+    let t = 0;
+    let steps = 0;
+    for (let frame = 0; frame < 4000 && s.value < 60; frame++) {
+      t += 1000 / hz;
+      const before = s.value;
+      if (s.step(t, 60)) steps++;
+      expect(s.value - before).toBeLessThanOrEqual(1);
+    }
+    expect(steps).toBe(60);
+  }
+});
+
+/** A clock that only moves when the test says so. */
+function fakeClock() {
+  let now = 0;
+  let nextId = 1;
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  const timers: Timers = {
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      pending.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout(handle) {
+      pending.delete(handle as number);
+    },
+  };
+  return {
+    timers,
+    pendingCount: () => pending.size,
+    advance(ms: number) {
+      now += ms;
+      for (const [id, t] of [...pending]) {
+        if (t.at <= now) {
+          pending.delete(id);
+          t.fn();
+        }
+      }
+    },
+  };
+}
+
+function pipelineSet(log: (m: string) => void) {
+  const r = new Readiness(log);
+  r.register("fonts", 90);
+  for (const id of GPU_PIPELINE_ITEMS) r.register(id, 100);
+  r.seal();
+  return r;
+}
+
+test("a GPU pipeline that has not reported after 30 s fails and the loader finishes", () => {
+  const logs: string[] = [];
+  const clock = fakeClock();
+  const r = pipelineSet((m) => logs.push(m));
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.done("fonts");
+  r.done("koi");
+  clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS - 1);
+  expect(r.isReady()).toBe(false);
+  clock.advance(1);
+  expect(r.isReady()).toBe(true);
+  expect(r.counterTarget()).toBe(60);
+  expect(r.snapshot().failures).toEqual([{ id: "terrarium", reason: "no report after 30 s" }]);
+  expect(logs).toEqual(['[loader] readiness item "terrarium" failed: no report after 30 s']);
+  expect(clock.pendingCount()).toBe(0);
+});
+
+test("a pipeline reporting at 29 s is done, and the timer does not outlive the loader", () => {
+  const logs: string[] = [];
+  const clock = fakeClock();
+  const r = pipelineSet((m) => logs.push(m));
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.done("fonts");
+  r.done("koi");
+  clock.advance(29_000);
+  r.done("terrarium");
+  expect(r.isReady()).toBe(true);
+  expect(clock.pendingCount()).toBe(0); // cleared when ready
+  clock.advance(60_000);
+  expect(r.snapshot().failures).toEqual([]);
+  expect(logs).toEqual([]);
+});
+
+test("a late report after the timeout is ignored without error; only pipeline items time out", () => {
+  const clock = fakeClock();
+  const r = pipelineSet(quiet);
+  r.register("hero-particles", 560); // network-bound item: never timed out
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.done("fonts");
+  clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS);
+  expect(r.snapshot().items.find((i) => i.id === "koi")?.status).toBe("failed");
+  expect(r.snapshot().items.find((i) => i.id === "terrarium")?.status).toBe("failed");
+  expect(r.snapshot().items.find((i) => i.id === "hero-particles")?.status).toBe("pending");
+  expect(r.isReady()).toBe(false); // the particles are still loading: no cap on that
+  expect(() => {
+    r.done("koi");
+    r.fail("terrarium", "too late");
+  }).not.toThrow();
+  expect(r.snapshot().items.find((i) => i.id === "koi")?.status).toBe("failed");
+  r.done("hero-particles");
+  expect(r.isReady()).toBe(true);
+  // cancel before it fires leaves everything open
+  const clock2 = fakeClock();
+  const r2 = pipelineSet(quiet);
+  const cancel = r2.failIfOpenAfter(GPU_PIPELINE_ITEMS, 30_000, "x", clock2.timers);
+  cancel();
+  expect(clock2.pendingCount()).toBe(0);
 });
 
 test("two-digit text", () => {

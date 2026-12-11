@@ -13,7 +13,9 @@
  *   ?loader=short      force the short repeat-visit form
  *   ?loaderHold=a,b    registers extra readiness items "a" and "b" that stay
  *                      open until `window.__loader.finish("a")` or
- *                      `window.__loader.fail("b", "why")`
+ *                      `window.__loader.fail("b", "why")`; naming a real
+ *                      pipeline item (`koi`, `terrarium`) holds that item's own
+ *                      report back until the same call
  *   ?notice=<accel-off|accel-unavailable|none>   forces the acceleration notice
  */
 

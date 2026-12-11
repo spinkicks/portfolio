@@ -23,6 +23,29 @@ export const COUNTER_CAP_BEFORE_READY = 59;
 /** `progress()` stays below 1 until ready, so `floor(60 * progress)` is at most 59. */
 const PROGRESS_CAP_BEFORE_READY = 59.99 / 60;
 
+/**
+ * A GPU pipeline (koi pond, terrarium) that has not reported warm or failed this long after the
+ * loader started is marked failed. It exists only for the case where some step of the pipeline
+ * silently never completes in a browser we cannot test here (no error, no message): the loader
+ * would otherwise stay up forever. It is never applied to network-bound items (fonts, images,
+ * the Hero particles): the loader has no time cap on loading itself. A healthy cold first visit
+ * takes about 6 s for these items.
+ */
+export const GPU_PIPELINE_REPORT_TIMEOUT_MS = 30_000;
+export const GPU_PIPELINE_ITEMS: readonly string[] = ["koi", "terrarium"];
+export const GPU_PIPELINE_TIMEOUT_REASON = "no report after 30 s";
+
+/** Timer functions, replaceable by a fake clock in tests. */
+export interface Timers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+const REAL_TIMERS: Timers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 export type ItemStatus = "pending" | "done" | "failed";
 
 export interface ItemSnapshot {
@@ -68,6 +91,7 @@ export class Readiness {
   private resolveReady!: (report: ReadinessReport) => void;
   private readonly readyPromise: Promise<ReadinessReport>;
   private readonly log: (message: string) => void;
+  private readonly guardCancels = new Set<() => void>();
 
   constructor(log: (message: string) => void = (m) => console.warn(m)) {
     this.log = log;
@@ -96,6 +120,32 @@ export class Readiness {
       done: () => this.done(id),
       fail: (reason) => this.fail(id, reason),
     };
+  }
+
+  /**
+   * Fails each of `ids` that is still open after `ms` (through `fail`: logged, the loader goes on).
+   * The timer is cleared the moment the set is ready, and by the returned function, so it never
+   * outlives the loader. A report that comes after the failure is ignored. Returns the cancel function.
+   */
+  failIfOpenAfter(
+    ids: readonly string[],
+    ms: number,
+    reason: string,
+    timers: Timers = REAL_TIMERS
+  ): () => void {
+    if (this.ready) return () => {};
+    const handle = timers.setTimeout(() => {
+      this.guardCancels.delete(cancel);
+      for (const id of ids) {
+        if (this.items.get(id)?.status === "pending") this.fail(id, reason);
+      }
+    }, ms);
+    const cancel = () => {
+      this.guardCancels.delete(cancel);
+      timers.clearTimeout(handle);
+    };
+    this.guardCancels.add(cancel);
+    return cancel;
   }
 
   report(id: string, fraction: number): void {
@@ -204,6 +254,7 @@ export class Readiness {
       if (allSettled) {
         this.ready = true;
         this.high = 1;
+        for (const cancel of [...this.guardCancels]) cancel();
         this.resolveReady(this.snapshot());
       }
     }

@@ -22,7 +22,13 @@ import {
   PICTURE_DWELL_MS,
   loadPicture,
 } from "./pictures";
-import type { Readiness, ReadinessReport } from "./readiness";
+import {
+  GPU_PIPELINE_ITEMS,
+  GPU_PIPELINE_REPORT_TIMEOUT_MS,
+  GPU_PIPELINE_TIMEOUT_REASON,
+  type Readiness,
+  type ReadinessReport,
+} from "./readiness";
 import { isCachedRepeatVisit } from "./repeatVisit";
 import { startCrossFade, startExpansion } from "./reveal";
 
@@ -124,6 +130,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
   const restoreInert: (() => void)[] = [];
   let unsubscribe: (() => void) | null = null;
   let stopItems: (() => void) | null = null;
+  let stopPipelineGuard: (() => void) | null = null;
   let api: LoaderApi | null = null;
 
   const setPhase = (p: LoaderPhase) => {
@@ -325,6 +332,12 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
   } else {
     readiness.done("loader-picture-1");
   }
+  // A GPU pipeline that never reports (and never fails) must not keep the loader up forever.
+  stopPipelineGuard = readiness.failIfOpenAfter(
+    GPU_PIPELINE_ITEMS,
+    GPU_PIPELINE_REPORT_TIMEOUT_MS,
+    GPU_PIPELINE_TIMEOUT_REASON
+  );
   readiness.seal();
 
   if (params.pin !== null) {
@@ -344,6 +357,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     window.removeEventListener("wheel", blockWheel, WHEEL_BLOCK);
     window.removeEventListener("resize", onResizeDuringReveal);
     stopItems?.();
+    stopPipelineGuard?.();
     expansion?.cancel();
     fade?.cancel();
     if (hero) {

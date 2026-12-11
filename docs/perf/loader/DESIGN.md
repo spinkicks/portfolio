@@ -28,7 +28,7 @@ The loading screen for Studio `v3`. It replaces `StudioEntryCurtain`. Owner deci
 ## Counter
 
 - The target value is `floor(60 × progress)`, where `progress` comes from the preload orchestrator (P3-01) and only ever increases.
-- The displayed value steps toward the target one whole number at a time, never skipping: at most one step per displayed frame and at most 90 steps per second. A cached repeat visit therefore runs `00` to `60` in one second on a 60 Hz screen and two thirds of a second on faster screens.
+- The displayed value steps toward the target one whole number at a time: at most one step per displayed frame and at most 90 steps per second at 60 frames per second and above, so a cached repeat visit runs `00` to `60` in one second on a 60 Hz screen and two thirds of a second on faster screens. Below 60 frames per second a frame takes as many steps as wall-clock time calls for: while the counter is chasing its target it never reads more than one step behind 60 steps per second, so `00` to `60` takes about a second of real time whatever the frame rate (a browser at 5 frames per second shows 01, 11, 23, 35, 47, 59, 60 on successive frames, not 40 seconds of single steps). It never goes down, and time spent caught up with the target is not banked.
 - It shows `60` only when the orchestrator reports ready: every pipeline loaded, warmed and parked (P3-02). There is no timeout. If a pipeline fails, the orchestrator marks it failed and continues, and the loader still finishes.
 
 ## Pictures
