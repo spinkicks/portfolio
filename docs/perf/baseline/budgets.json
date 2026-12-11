@@ -15,7 +15,7 @@
         "transformFeedbackVaryings"
       ]
     },
-    "worker:koi": "AsciiKoiPond shader compile error:",
+    "worker:koi": "AsciiKoiPond ",
     "worker:mineral": {
       "marker": [
         "synthesizeLimestoneGrain",
