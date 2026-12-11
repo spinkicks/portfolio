@@ -222,6 +222,15 @@ The briefs define these beyond the tables above. Each is created by the task nam
 | `commit:<id>` counters (`studio-root`, `hero-backdrop`, `monolith`, `curtain`) | React commit counts from `CommitProbe` | P1-01 |
 | `window.__perfWind` | Wind fluid debug state, only under `?perf` | P1-18 |
 | `data-zone` attributes | Mark each zone's root element for tests | P0-02 |
+| Registry modules | `core/perfProbe.ts` (synchronous: `PERF_MODE`, `PERF`, `loopProbe`, `task`, `count`, `mark`, `markReady`, `attachWorker`, `installPerf`, `perfState`), `core/perfCore.ts` (hot path: `createProbe`, `LoopProbeFactory`), `core/perfContexts.ts` (`ContextTracker`, `loopToJson`), `core/perfApi.ts` (`startPerfApi`; requested only with `?perf`), `core/perfWorker.ts` (`createWorkerPerf`, `WorkerPerf`) | P0-03 |
+| `__perf` before the API chunk loads | Only `mode`, `ready`, `mark`, `count`. `snapshot`, `reset`, `sync`, `debug` exist once `ready` resolves (Hero settled, API chunk loaded, one batch from every attached worker) | P0-03 |
+| Registry worker messages | `perf` (batch, at most every 500 ms), `perfFlush`, `perfReset`, `debugState`, `debugLoseContext`; workers accept them only when initialized with `perf: true` | P0-03 |
+| Snapshot additions | `workers[].timerSentAt`, `workers[].terminated`, `tasks`, `syncMissing`; worker batches carry `reason` | P0-03 |
+| Extra loop IDs | `hero-particles:warm`, `gallery-mountains:paint-queue` (the full table is in `docs/perf/proofs/P0-03.md`) | P0-03 |
+| Task IDs | `terrarium:scene-build`, `koi:upload:<unit>`, `gallery-mountains:paint:<n>`, `awards-arena:mineral:grain`, `awards-arena:mineral:<index>`, `footer-ridgeline:gl-init` | P0-03 |
+| Worker counters | `debug:state`, `debug:loseContext` | P0-03 |
+| Listener counts | The registry does not see removals through `{ once: true }` or an `AbortSignal`. No non-archive Studio code uses either today; a task that introduces one on a counted target must extend the wrap in `core/perfProbe.ts` | P0-03 |
+| Hiding canvases in a screenshot | Use an injected style (`canvas { visibility: hidden }`), not Playwright's `mask`: a full-viewport canvas makes the mask cover the whole frame | P0-03 |
 
 ### Test layout
 
