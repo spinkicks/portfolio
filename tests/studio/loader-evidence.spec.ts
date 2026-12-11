@@ -41,7 +41,7 @@ test.describe("loader evidence", () => {
         const base = "freeze=4000&seed=1";
         // First picture, mid-count, a later picture.
         await page.goto(`/?loader=0&${base}`, { waitUntil: "load" });
-        await waitLoader(page, "document.querySelector('.studio-loader-pic[data-on=true]')?.complete === true");
+        await waitLoader(page, "document.querySelector('.studio-loader-pic[data-on=true] img')?.complete === true");
         await page.waitForTimeout(500);
         await shot("1-first-picture-00");
         await page.goto(`/?loader=0.5&${base}`, { waitUntil: "load" });

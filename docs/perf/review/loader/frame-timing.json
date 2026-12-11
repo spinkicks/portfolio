@@ -1,0 +1,228 @@
+{
+  "note": "Headless Chrome, production build. rAF intervals and long-animation-frame entries between loader:expand-start and loader:end (the 1100 ms expansion plus the 450 ms hold before it). Real-display smoothness is not measured here.",
+  "desktop-natural": {
+    "marks": {
+      "start": 535.6999999880791,
+      "sixty": 1638.5,
+      "cut": 1638.6000000238419,
+      "expandStart": 1638.8999999761581,
+      "end": 3196.600000023842
+    },
+    "expansion": {
+      "frames": 163,
+      "worstFrameMs": 91.59999999999991,
+      "over20ms": 5,
+      "over33ms": 2
+    },
+    "cutToEnd": {
+      "frames": 163,
+      "worstFrameMs": 91.59999999999991,
+      "over20ms": 5,
+      "over33ms": 2
+    },
+    "wholeLoader": {
+      "frames": 278,
+      "worstFrameMs": 108.39999999999998,
+      "over20ms": 8,
+      "over33ms": 3
+    },
+    "loafDuringCutToEnd": [
+      {
+        "start": 2744.600000023842,
+        "duration": 68,
+        "blocking": 5.1,
+        "scripts": [
+          "user-callback:1e6a028bfaf33d96.js:54"
+        ]
+      },
+      {
+        "start": 2863.800000011921,
+        "duration": 97.09999996423721,
+        "blocking": 0,
+        "scripts": []
+      }
+    ],
+    "loafWholeLoader": [
+      {
+        "start": 517.1000000238419,
+        "duration": 112,
+        "blocking": 61.3,
+        "scripts": [
+          "event-listener:e5ff04f7b94a277a.js:92",
+          "user-callback:1e6a028bfaf33d96.js:8",
+          "user-callback:1e6a028bfaf33d96.js:7"
+        ]
+      },
+      {
+        "start": 2744.600000023842,
+        "duration": 68,
+        "blocking": 5.1,
+        "scripts": [
+          "user-callback:1e6a028bfaf33d96.js:54"
+        ]
+      },
+      {
+        "start": 2863.800000011921,
+        "duration": 97.09999996423721,
+        "blocking": 0,
+        "scripts": []
+      }
+    ]
+  },
+  "desktop-hold-release": {
+    "marks": {
+      "start": 1089.6000000238419,
+      "sixty": 2230,
+      "cut": 2230.199999988079,
+      "expandStart": 3258.5,
+      "end": 4813.300000011921
+    },
+    "expansion": {
+      "frames": 179,
+      "worstFrameMs": 75,
+      "over20ms": 1,
+      "over33ms": 1
+    },
+    "cutToEnd": {
+      "frames": 292,
+      "worstFrameMs": 91.5,
+      "over20ms": 2,
+      "over33ms": 2
+    },
+    "wholeLoader": {
+      "frames": 409,
+      "worstFrameMs": 108.20000000000005,
+      "over20ms": 5,
+      "over33ms": 5
+    },
+    "loafDuringCutToEnd": [
+      {
+        "start": 2238.5,
+        "duration": 92.39999997615814,
+        "blocking": 0,
+        "scripts": []
+      },
+      {
+        "start": 3538.399999976158,
+        "duration": 75.20000004768372,
+        "blocking": 0,
+        "scripts": []
+      }
+    ],
+    "loafWholeLoader": [
+      {
+        "start": 1073.5,
+        "duration": 112,
+        "blocking": 60.7,
+        "scripts": [
+          "event-listener:e5ff04f7b94a277a.js:92",
+          "user-callback:1e6a028bfaf33d96.js:8",
+          "user-callback:1e6a028bfaf33d96.js:7"
+        ]
+      },
+      {
+        "start": 2238.5,
+        "duration": 92.39999997615814,
+        "blocking": 0,
+        "scripts": []
+      },
+      {
+        "start": 3538.399999976158,
+        "duration": 75.20000004768372,
+        "blocking": 0,
+        "scripts": []
+      }
+    ]
+  },
+  "phone-natural": {
+    "marks": {
+      "start": 407.19999998807907,
+      "sixty": 1812.2999999523163,
+      "cut": 1812.699999988079,
+      "expandStart": 1813.0999999642372,
+      "end": 3370.399999976158
+    },
+    "expansion": {
+      "frames": 185,
+      "worstFrameMs": 16.699999999999818,
+      "over20ms": 0,
+      "over33ms": 0
+    },
+    "cutToEnd": {
+      "frames": 185,
+      "worstFrameMs": 16.699999999999818,
+      "over20ms": 0,
+      "over33ms": 0
+    },
+    "wholeLoader": {
+      "frames": 331,
+      "worstFrameMs": 108.29999999999995,
+      "over20ms": 4,
+      "over33ms": 2
+    },
+    "loafDuringCutToEnd": [],
+    "loafWholeLoader": [
+      {
+        "start": 387.89999997615814,
+        "duration": 105.30000001192093,
+        "blocking": 54.9,
+        "scripts": [
+          "event-listener:e5ff04f7b94a277a.js:83",
+          "user-callback:1e6a028bfaf33d96.js:9",
+          "user-callback:1e6a028bfaf33d96.js:10"
+        ]
+      },
+      {
+        "start": 494.7999999523163,
+        "duration": 56.80000001192093,
+        "blocking": 0,
+        "scripts": [
+          "event-listener:e5ff04f7b94a277a.js:14",
+          "user-callback:1e6a028bfaf33d96.js:11",
+          "user-callback:1e6a028bfaf33d96.js:11"
+        ]
+      }
+    ]
+  },
+  "phone-hold-release": {
+    "marks": {
+      "start": 1104.6000000238419,
+      "sixty": 2363.7000000476837,
+      "cut": 2364,
+      "expandStart": 3426,
+      "end": 4989
+    },
+    "expansion": {
+      "frames": 188,
+      "worstFrameMs": 10.400000000000091,
+      "over20ms": 0,
+      "over33ms": 0
+    },
+    "cutToEnd": {
+      "frames": 310,
+      "worstFrameMs": 25,
+      "over20ms": 1,
+      "over33ms": 0
+    },
+    "wholeLoader": {
+      "frames": 450,
+      "worstFrameMs": 83.20000000000005,
+      "over20ms": 3,
+      "over33ms": 1
+    },
+    "loafDuringCutToEnd": [],
+    "loafWholeLoader": [
+      {
+        "start": 1082.2000000476837,
+        "duration": 91.89999997615814,
+        "blocking": 35.8,
+        "scripts": [
+          "event-listener:e5ff04f7b94a277a.js:5",
+          "event-listener:e5ff04f7b94a277a.js:68",
+          "user-callback:1e6a028bfaf33d96.js:7",
+          "user-callback:1e6a028bfaf33d96.js:7"
+        ]
+      }
+    ]
+  }
+}

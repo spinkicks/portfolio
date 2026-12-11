@@ -142,8 +142,16 @@ test.describe("loader", () => {
 
     // Release it: the counter finishes at 60, then the reveal happens.
     await page.evaluate(() => (window as any).__loader.finish("gate"));
-    await waitPhase(page, "cut");
+    // Without a hold the cut and the start of the expansion are the same moment.
+    await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
     expect((await loaderState(page)).display).toBe(60);
+    const marks = await page.evaluate(() => ({
+      sixty: performance.getEntriesByName("loader:sixty")[0]?.startTime,
+      cut: performance.getEntriesByName("loader:cut")[0]?.startTime,
+      expand: performance.getEntriesByName("loader:expand-start")[0]?.startTime,
+    }));
+    expect(marks.cut! - marks.sixty!).toBeLessThan(50);
+    expect(marks.expand! - marks.sixty!).toBeLessThan(100);
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
     const values = await counterValues(page);
@@ -428,6 +436,45 @@ test.describe("loader", () => {
     expect(loaderDiff.size).toBe(true);
     expect(loaderDiff.differing).toBeLessThanOrEqual(noiseDiff.differing);
     expect(loaderDiff.maxDiff).toBeLessThanOrEqual(Math.max(noiseDiff.maxDiff, 0));
+  });
+});
+
+test.describe("expansion", () => {
+  test("the last frame of the expansion and the first frame after the loader unmounts are the same picture", async ({
+    browser,
+  }) => {
+    test.setTimeout(120_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 844 }, deviceScaleFactor: 1 });
+    const page = await context.newPage();
+    try {
+      await open(page, "?loader=hold&freeze=4000&seed=1&without=hero-particles");
+      await waitPhase(page, "cut");
+      // The withheld parts and DAVID arrive after the unmount by design: hide them in both frames.
+      await page.addStyleTag({
+        content:
+          '[data-loader-withhold]{display:none!important}[data-hero-stage]>div[aria-hidden="true"].z-\\[2\\]{visibility:hidden!important}',
+      });
+      await page.evaluate(() => (window as any).__loader.release());
+      await waitPhase(page, "expanding", 5_000);
+      // Hold every animation at its very end.
+      await page.evaluate(() => {
+        document.getAnimations().forEach((a) => {
+          a.pause();
+          a.currentTime = 450 + 1100;
+        });
+      });
+      await page.waitForTimeout(400);
+      const last = await page.screenshot();
+      await page.evaluate(() => document.getAnimations().forEach((a) => a.play()));
+      await page.waitForFunction(() => !document.querySelector("[data-loader]"), null, { timeout: 15_000 });
+      const after = await page.screenshot();
+      const diff = await decodeStats(browser, last, after);
+      console.log(`[loader] last expansion frame vs first frame after unmount: ${JSON.stringify(diff)}`);
+      expect(diff.size).toBe(true);
+      expect(diff.differing).toBe(0);
+    } finally {
+      await context.close();
+    }
   });
 });
 

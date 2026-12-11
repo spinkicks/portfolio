@@ -76,6 +76,9 @@ html:has(.studio-loader) {
   position: absolute;
   inset: 0;
   display: block;
+}
+/* A picture that is not the current one. The current one inherits, so hiding the window content hides it too. */
+.studio-loader-pic[data-on="false"] {
   visibility: hidden;
 }
 .studio-loader-pic > img {
@@ -83,9 +86,6 @@ html:has(.studio-loader) {
   width: 100%;
   height: 100%;
   object-fit: cover;
-}
-.studio-loader-pic[data-on="true"] {
-  visibility: visible;
 }
 
 /* After the final cut the window shows the live Hero behind it. */
