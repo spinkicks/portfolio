@@ -50,6 +50,13 @@ export interface LoopStats extends LoopKey {
   pendingMs: number;
   /** The tick in progress follows a sleep. Internal. */
   pendingResume: boolean;
+  /**
+   * Ticks begun after a sleep but within REARM_WINDOW_MS of the previous tick's
+   * end (their gap counted as an interval): a loop with any is input-driven.
+   */
+  rearms: number;
+  /** Time of the last reset; a tick that began before it is not counted. Internal. */
+  resetAtMs: number;
 }
 
 export interface LoopProbe {
@@ -85,7 +92,7 @@ export interface TaskStats {
 export interface LoopStatsJson
   extends Omit<
     LoopStats,
-    "interval" | "cost" | "prevEndMs" | "slept" | "wakeMs" | "pendingMs" | "pendingResume"
+    "interval" | "cost" | "prevEndMs" | "slept" | "wakeMs" | "pendingMs" | "pendingResume" | "resetAtMs"
   > {
   interval: number[];
   cost: number[];
@@ -98,10 +105,18 @@ export interface PerfBatch {
   tasks: TaskStats[];
   counters: Record<string, number>;
   sentAtMs: number;
-  /** "timer": the 500 ms batch loop; "flush": answer to `perfFlush`. */
-  reason: "timer" | "flush";
+  /** "timer": the 500 ms batch loop; "flush": answer to `perfFlush`; "load": sent once, when the registry has loaded. */
+  reason: "timer" | "flush" | "load";
   /** Epoch of the last `perfReset` the worker handled (0 before any). The main thread drops older batches. */
   epoch: number;
+  /**
+   * Time the registry's load blocked the worker, ms: its chunk's `importScripts`
+   * (after an asynchronous prefetch, so a cache hit) up to the start of the replay.
+   * `null` when the bundler did not load a chunk.
+   */
+  registryBlockMs?: number | null;
+  /** Time spent replaying the calls queued before the registry loaded, ms. */
+  registryReplayMs?: number;
 }
 
 /** Messages the main thread sends to a worker initialized with `perf: true`. */

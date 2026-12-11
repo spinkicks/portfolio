@@ -19,6 +19,15 @@ const S = perfState;
 let tracker: ContextTracker;
 let syncMissing: Thread[] = [];
 const loaf = { count: 0, maxMs: 0 };
+/** Overlay mode only: [end, duration] of long animation frames, for the panel's "last 5 s" figure. */
+let loafRecent: [number, number][] | null = PERF_MODE === "overlay" ? [] : null;
+/** Worst long animation frame that ended within the last `windowMs`, or null (overlay mode). */
+function recentLoafMs(windowMs: number): number | null {
+  const now = performance.now();
+  if (!loafRecent) return null;
+  loafRecent = loafRecent.filter(([end]) => now - end <= windowMs);
+  return loafRecent.length ? Math.max(...loafRecent.map(([, ms]) => ms)) : null;
+}
 /** Live listeners by `"<type>|<passive>|<target>"` (added − removed). */
 const listenerCounts: Record<string, number> = {};
 const listenerIds = new WeakMap<object, number>();
@@ -48,7 +57,28 @@ function regKeyOf(type: string, listener: object, options: unknown) {
   return `${type}|${capture}|${id}`;
 }
 
+/**
+ * React DOM's root event delegation: the bound dispatchers it adds to its root
+ * container (here `document`) after marking it `_reactListening<random>`.
+ * Whether they are added before or after `installPerf()` wraps
+ * `addEventListener` varies between loads (the Studio chunk may be evaluated
+ * before or after `hydrateRoot`), so they are never counted: the listener
+ * counts hold every other listener added after `installPerf()` (P0-03
+ * follow-up 2), the same on every load.
+ */
+const reactRoots = new WeakMap<object, boolean>();
+function isReactRootListener(target: object, listener: object): boolean {
+  if (typeof listener !== "function" || !listener.name.startsWith("bound ")) return false;
+  let marked = reactRoots.get(target);
+  if (!marked) {
+    marked = Object.keys(target).some((k) => k.startsWith("_reactListening"));
+    if (marked) reactRoots.set(target, true);
+  }
+  return marked;
+}
+
 function onListener(added: boolean, target: object, type: string, listener: object, options: unknown) {
+  if (isReactRootListener(target, listener)) return;
   const regKey = regKeyOf(type, listener, options);
   let regs = registrations.get(target);
   if (added) {
@@ -81,9 +111,12 @@ function onListener(added: boolean, target: object, type: string, listener: obje
 const epochs = new WeakMap<WorkerRecord, number>();
 let staleBatches = 0;
 const epochOf = (record: WorkerRecord) => epochs.get(record) ?? 0;
+/** Workers whose registry has loaded (any batch arrived). Only these are flushed. */
+const reporting = new WeakSet<WorkerRecord>();
 
 function onWorkerMessage(record: WorkerRecord, data: { type?: string; batch?: PerfBatch } | null) {
   const type = data?.type;
+  if (type === "perf" && data?.batch) reporting.add(record);
   if (type === "perf" && data?.batch && (data.batch.epoch ?? 0) !== epochOf(record)) {
     staleBatches++;
   } else if (type === "perf" && data?.batch) {
@@ -174,9 +207,16 @@ function waitFor(
   });
 }
 
+/**
+ * Asks every live worker for a fresh batch and waits up to 1 s for each.
+ * `syncMissing` then lists the threads that did not answer, including every
+ * thread whose registry has not loaded (not flushed: a flush would only be
+ * queued there).
+ */
 function sync(): Promise<void> {
   return Promise.all(
     liveRecords().map(async (record) => {
+      if (!reporting.has(record)) return record.thread;
       const epoch = epochOf(record);
       const reply = waitFor(
         record,
@@ -195,12 +235,14 @@ function sync(): Promise<void> {
 }
 
 function reset(): void {
-  for (const s of S.loops.values()) resetLoopStats(s);
+  const now = performance.now();
+  for (const s of S.loops.values()) resetLoopStats(s, now);
   S.counters = {};
   S.marks = [];
   S.tasks = [];
   loaf.count = 0;
   loaf.maxMs = 0;
+  if (loafRecent) loafRecent = [];
   for (const record of S.workers) {
     record.latest = null;
     record.timerSentAt = [];
@@ -245,7 +287,16 @@ function snapshot() {
   const workers: Partial<
     Record<
       Thread,
-      { ageMs: number | null; batch: PerfBatch | null; timerSentAt: number[]; terminated: boolean }
+      {
+        ageMs: number | null;
+        batch: PerfBatch | null;
+        timerSentAt: number[];
+        terminated: boolean;
+        /** The registry chunk has loaded in this worker (a batch arrived). */
+        loaded: boolean;
+        /** Time the registry's load blocked the worker thread, ms (`PerfBatch.registryBlockMs`). */
+        registryBlockMs: number | null;
+      }
     >
   > = {};
   const perThread: Partial<Record<Thread, ContextStats>> = {};
@@ -287,6 +338,8 @@ function snapshot() {
       batch,
       timerSentAt: record.timerSentAt.slice(),
       terminated: record.terminated,
+      loaded: reporting.has(record),
+      registryBlockMs: batch?.registryBlockMs ?? null,
     };
     if (!batch) continue;
     loops.push(...batch.loops);
@@ -314,7 +367,14 @@ function snapshot() {
     },
     listeners: { ...listenerCounts },
     loaf: { ...loaf },
-    cssAnimations: cssAnimationStats(),
+    /**
+     * Read when accessed: `document.getAnimations()` brings style up to date,
+     * which costs a style recalculation while the page is still loading. The
+     * overlay's 1 Hz snapshot never reads it (P0-04 follow-up).
+     */
+    get cssAnimations() {
+      return cssAnimationStats();
+    },
     marks: S.marks.slice(),
     counters: mergedCounters,
     tasks: allTasks,
@@ -333,6 +393,11 @@ function observeLoaf() {
       for (const entry of list.getEntries()) {
         loaf.count++;
         if (entry.duration > loaf.maxMs) loaf.maxMs = entry.duration;
+        if (loafRecent) {
+          const end = entry.startTime + entry.duration;
+          loafRecent = loafRecent.filter(([e]) => end - e <= 60_000);
+          loafRecent.push([end, entry.duration]);
+        }
       }
     }).observe({ type: "long-animation-frame", buffered: true });
   } catch {
@@ -367,7 +432,7 @@ export function startPerfApi(api: Record<string, unknown>): void {
   if (PERF_MODE === "overlay") {
     const mount = () =>
       void import("./perfOverlay").then(
-        (m) => m.mountPerfOverlay(api as unknown as PerfApi),
+        (m) => m.mountPerfOverlay(api as unknown as PerfApi, recentLoafMs),
         (cause) => console.warn("[perf] perfOverlay failed to load", cause)
       );
     if (document.readyState === "loading") listenNative(document, "DOMContentLoaded", mount);

@@ -76,6 +76,15 @@ export type PerfEvent = unknown[];
 
 const QUEUE_MAX = 65536;
 
+/**
+ * `perfApi.ts` not loaded this long after the request: give up (P0-03 follow-up 2).
+ * It is requested during hydration, competing with the page's own requests; 15 s
+ * covers a ~4 KB chunk on a slow mobile link, and stays under the 20 s the tests
+ * and the harness wait for `__perf.ready`. Until then the queue grows by at most
+ * a few hundred KB, bounded by QUEUE_MAX.
+ */
+const API_LOAD_TIMEOUT_MS = 15_000;
+
 /** Registry state shared with `perfApi.ts`. Populated only when `PERF`. */
 export const perfState = {
   /** Filled by `perfApi.ts`. */
@@ -246,13 +255,19 @@ export function installPerf(): void {
   // `perfApi.ts` replays the queued events and adds snapshot, reset, sync and
   // debug to `api`. `ready`: Hero settled, API loaded, and every attached
   // worker has answered one flush (its first batch is in).
-  // If it never loads, drop the queue (and what it holds), stop queuing, warn,
-  // and reject `ready`.
-  const loaded = import("./perfApi").then(
+  // If it fails or has not loaded in API_LOAD_TIMEOUT_MS, drop the queue (and
+  // what it holds), stop queuing (later events are only counted, see
+  // `__perf.queueDropped()`), warn once, and reject `ready`.
+  const loaded = Promise.race([
+    import("./perfApi"),
+    new Promise<never>((_, no) => setTimeout(no, API_LOAD_TIMEOUT_MS, "no answer in 15 s")),
+  ]).then(
     (m) => m.startPerfApi(api),
     (cause) => {
+      perfState.queueDropped += perfState.queue.length;
       perfState.queue = [];
-      perfState.emit = () => {};
+      perfState.emit = () => void perfState.queueDropped++;
+      api.queueDropped = () => perfState.queueDropped;
       console.warn("[perf] perfApi failed to load; __perf.ready rejects", cause);
       throw new Error(`[perf] perfApi failed to load: ${cause}`);
     }

@@ -9,21 +9,25 @@
  * Its own cost, kept off the site's hot paths:
  * - One `setTimeout` tick per second (skipped while the tab is hidden): a
  *   non-blocking `__perf.sync()`, one `snapshot()`, one `getBoundingClientRect`
- *   per `[data-zone]` element (the only layout reads, never inside a frame,
- *   scroll or pointer callback), and one `innerHTML` write inside the shadow
- *   root, whose host has `contain: content`.
+ *   per `[data-zone]` element and one `elementsFromPoint` at the viewport
+ *   center (the only layout reads, never inside a frame, scroll or pointer
+ *   callback), and one `innerHTML` write inside the shadow root, whose host
+ *   has `contain: content`. The first tick waits for the page's `load` event (1 s at most).
  *   The tick is registered as `perf-overlay:tick` (layer "diagnostics").
  * - A `requestAnimationFrame` loop that only records timestamps for the
  *   refresh estimate, registered as `perf-overlay:raf` (layer "diagnostics")
  *   so it can be subtracted. It runs only while the panel is open; while
  *   minimized it runs one pair of consecutive frames per second.
+ * - The worst long animation frame of the last 5 s comes from the registry's
+ *   own `PerformanceObserver` (`perfApi.ts`); the overlay adds no observer.
  * - It adds no event listener: its buttons use `onclick` properties, so the
  *   registry's listener counts are unchanged. A hidden tab pauses the rAF and
  *   the tick skips its work.
  */
 
 import type { PerfApi, PerfSnapshot } from "./perfApi";
-import { loopProbe } from "./perfProbe";
+import { loopProbe, perfState, task } from "./perfProbe";
+import { HIST_BUCKETS } from "./perfLoop";
 import {
   buildReport,
   contextRows,
@@ -37,6 +41,7 @@ import {
   type LoopRow,
   type Pct,
   type ReportEnv,
+  type ZoneInfo,
 } from "./perfReport";
 
 /** Marker searched for in chunk bodies by `tests/studio/perf-overlay.spec.ts`. */
@@ -45,6 +50,9 @@ export const OVERLAY_MARKER = "perf-overlay-v1";
 const REFRESH_WINDOW_MS = 2000;
 const TICK_MS = 1000;
 const DIAGNOSTICS_LAYER = "diagnostics";
+/** "Recent": the worst long frame and each loop's longest interval over this window. */
+const RECENT_MS = 5000;
+const FIRST_TICK_MAX_MS = 1000;
 
 const CSS = `
 :host{all:initial;position:fixed;right:12px;bottom:12px;z-index:2147483000;pointer-events:auto;contain:content;
@@ -80,7 +88,8 @@ h3{font-size:12px}
 button{min-width:44px;min-height:44px;padding:0 10px}
 :host(.min){left:auto;right:8px;bottom:8px}
 :host(.min) .badge{min-height:44px;padding:0 14px}
-}`;
+}
+@media (pointer:coarse){button{min-width:44px;min-height:44px;padding:0 10px}:host(.min) .badge{min-height:44px;padding:0 14px}}`;
 
 function esc(s: unknown): string {
   return String(s).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -95,7 +104,7 @@ function median(values: number[]): number | null {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-export function mountPerfOverlay(perf: PerfApi): () => void {
+export function mountPerfOverlay(perf: PerfApi, loafWithin: (windowMs: number) => number | null): () => void {
   const host = document.createElement("div");
   host.setAttribute("data-perf-overlay", OVERLAY_MARKER);
   const root = host.attachShadow({ mode: "open" });
@@ -163,8 +172,45 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
   // --- Per-second rates and zone ------------------------------------------
   let prev = new Map<string, { ticks: number; draws: number; at: number }>();
   let rates: ReportEnv["rates"] = {};
-  let zones: string[] = [];
+  let zones: ZoneInfo = { top: null, inView: [], studio: true };
   let lastSnapshot: PerfSnapshot | null = null;
+
+  // Worst long animation frame of the last RECENT_MS, next to the worst since
+  // load or reset (`snapshot().loaf.maxMs`), so a hitch now is visible even
+  // after a long load-time frame.
+  const recentLoafMs = () => loafWithin(RECENT_MS);
+
+  // Each loop's longest interval over the last RECENT_MS: the histogram as it
+  // was then, subtracted from now; the exact max when it grew in the window.
+  type Past = { at: number; ticks: number; iv: number[]; max: number };
+  let history = new Map<string, Past[]>();
+  let recent: ReportEnv["recentIntervalMs"] = {};
+  const updateRecent = (s: PerfSnapshot) => {
+    const next = new Map<string, Past[]>();
+    const out: ReportEnv["recentIntervalMs"] = {};
+    for (const l of s.loops) {
+      const key = `${l.id}@${l.thread}`;
+      const past = (history.get(key) ?? []).filter((p) => s.at - p.at <= RECENT_MS && p.ticks <= l.ticks);
+      const base = past[0];
+      if (base) {
+        let v: Pct = null;
+        if (l.maxIntervalMs > base.max) v = Math.round(l.maxIntervalMs * 10) / 10;
+        else {
+          for (let b = l.interval.length - 1; b >= 0; b--) {
+            if (l.interval[b] > (base.iv[b] ?? 0)) {
+              v = HIST_BUCKETS[b] === Infinity ? ">100" : Math.round(HIST_BUCKETS[b] * 10) / 10;
+              break;
+            }
+          }
+        }
+        out[key] = v;
+      }
+      past.push({ at: s.at, ticks: l.ticks, iv: Array.from(l.interval), max: l.maxIntervalMs });
+      next.set(key, past);
+    }
+    history = next;
+    recent = out;
+  };
 
   const updateRates = (s: PerfSnapshot) => {
     const next = new Map<string, { ticks: number; draws: number; at: number }>();
@@ -191,26 +237,44 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
   };
 
   /**
-   * The `[data-zone]` elements whose boxes contain the viewport center, in
-   * document order. Zones overlap (negative margins) and a later zone stacks
-   * above an earlier one, so the last is the one covering the center; the
-   * others are under it (at the top of the page the transparent monolith zone
-   * is pulled up over the Hero). Runs in the 1 Hz tick only, never in a frame,
-   * scroll or pointer callback: one `getBoundingClientRect` per zone.
+   * `top`: the zone of the topmost element at the viewport center that hit
+   * testing finds (`elementsFromPoint`, skipping this overlay), i.e. what is
+   * on top there, whatever the document order. `inView`: every
+   * `[data-zone]` whose box intersects the viewport, in document order, with
+   * no claim about stacking. No zone at all: the Studio view is not mounted
+   * (another version is shown). Runs in the 1 Hz tick only, never in a frame,
+   * scroll or pointer callback.
    */
   const readZone = () => {
-    const mid = innerHeight / 2;
-    const found: string[] = [];
-    for (const el of document.querySelectorAll("[data-zone]")) {
+    const all = document.querySelectorAll("[data-zone]");
+    const inView: string[] = [];
+    for (const el of all) {
       const r = el.getBoundingClientRect();
-      if (r.top <= mid && r.bottom > mid) found.push(el.getAttribute("data-zone") ?? "");
+      if (r.bottom > 0 && r.top < innerHeight) inView.push(el.getAttribute("data-zone") ?? "");
     }
-    zones = found;
+    let top: string | null = null;
+    for (const el of document.elementsFromPoint(innerWidth / 2, innerHeight / 2)) {
+      if (host.contains(el)) continue;
+      const z = el.closest("[data-zone]");
+      if (z) {
+        top = z.getAttribute("data-zone");
+        break;
+      }
+    }
+    zones = { top, inView, studio: all.length > 0 };
   };
 
   const env = (): ReportEnv => {
     const r = refreshHz();
-    return { refreshHz: r.hz, refreshSamples: r.samples, rates, zones, scrollY };
+    return {
+      refreshHz: r.hz,
+      refreshSamples: r.samples,
+      rates,
+      recentIntervalMs: recent,
+      recentLoafMs: recentLoafMs(),
+      zones,
+      scrollY,
+    };
   };
 
   // --- Render ---------------------------------------------------------------
@@ -218,13 +282,17 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
     const active = rows.filter((r) => r.active);
     const idle = rows.filter((r) => !r.active);
     let html =
-      "<table><tr><th>loop @thread</th><th>t/s</th><th>d/s</th><th>cost p50/95/99</th><th>int p50/95</th><th>res</th></tr>";
+      "<table><tr><th>loop @thread</th><th>t/s</th><th>d/s</th><th>cost p50/95/99</th><th>int p50/95</th><th>int max 5s</th><th>res</th></tr>";
     for (const r of active) {
-      html += `<tr><td>${esc(r.id)} <span class="off">@${esc(r.thread)}</span></td><td>${fmt(r.ticksPerS)}</td><td>${fmt(
-        r.drawsPerS
-      )}</td><td>${fmt(r.cost.p50)}/${fmt(r.cost.p95)}/${fmt(r.cost.p99)}</td><td>${fmt(r.interval.p50)}/${fmt(
-        r.interval.p95
-      )}</td><td>${r.interval.resumes}</td></tr>`;
+      // Input-driven loops tick at the input's rate: their intervals are not frame gaps.
+      const iv = r.onDemand
+        ? `<td class="off">${fmt(r.interval.p50)}/${fmt(r.interval.p95)}</td><td class="off">input</td>`
+        : `<td>${fmt(r.interval.p50)}/${fmt(r.interval.p95)}</td><td>${fmt(r.interval.recentMax)}</td>`;
+      html += `<tr><td>${esc(r.id)} <span class="off">@${esc(r.thread)}${r.onDemand ? " · input-driven" : ""}</span></td><td>${fmt(
+        r.ticksPerS
+      )}</td><td>${fmt(r.drawsPerS)}</td><td>${fmt(r.cost.p50)}/${fmt(r.cost.p95)}/${fmt(r.cost.p99)}</td>${iv}<td>${
+        r.interval.resumes
+      }</td></tr>`;
     }
     html += "</table>";
     if (idle.length) {
@@ -252,11 +320,12 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
   const render = (s: PerfSnapshot) => {
     const r = refreshHz();
     const hzText = r.hz === null ? "measuring" : `${r.hz.toFixed(1)} Hz (~${nearestRate(r.hz)})`;
-    const rows = loopRows(s, rates);
+    const rows = loopRows(s, rates, recent);
     const worst = worstActive(rows);
+    const hitch = recentLoafMs();
     badge.textContent = `${r.hz === null ? "–" : nearestRate(r.hz)} Hz · p95 ${
       worst ? `${fmt(worst.cost.p95)} ms ${worst.id}` : "–"
-    }`;
+    }${hitch === null ? "" : ` · long frame ${Math.round(hitch)} ms`}`;
     if (minimized) return;
 
     const d = readDevice(s);
@@ -298,9 +367,11 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
       mem ? `${mem.usedMb} / ${mem.limitMb} MB` : "not available"
     }</span></div>
 <h3>Contexts</h3>${ctxHtml}
-<h3>Loops</h3>${loopTable(rows)}<div class="note">ms; bucket upper edges. int = interval between ticks while running; res = resumes after a sleep (not in int)</div>
-<h3>Long frames</h3><div class="kv"><b>LoAF</b><span>${s.loaf.count} · max ${s.loaf.maxMs.toFixed(1)} ms</span></div>
-<h3>Scroll</h3><div class="kv"><b>zone</b><span>${esc(zoneText(zones))} · y ${Math.round(scrollY / 10) * 10}</span></div>`;
+<h3>Loops</h3>${loopTable(rows)}<div class="note">ms; bucket upper edges. int = interval between ticks while running; int max 5s = longest of the last 5 s; input-driven loops tick when input arrives, so their intervals follow the input rate, not frames; res = resumes after a sleep (not in int)</div>
+<h3>Long frames</h3><div class="kv"><b>last 5 s</b><span>${
+      hitch === null ? "none" : `worst ${hitch.toFixed(1)} ms`
+    }</span><b>since load/reset</b><span>${s.loaf.count} · worst ${s.loaf.maxMs.toFixed(1)} ms</span></div>
+<h3>Scroll</h3><div class="kv"><b>zone</b><span>${esc(zoneText(zones))}${zones.studio ? ` · y ${Math.round(scrollY / 10) * 10}` : ""}</span></div>`;
   };
 
   // --- Tick ------------------------------------------------------------------
@@ -315,6 +386,7 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
         const s = perf.snapshot();
         lastSnapshot = s;
         updateRates(s);
+        updateRecent(s);
         readZone();
         render(s);
       } catch {
@@ -340,6 +412,8 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
       startRaf();
     }
     if (lastSnapshot) render(lastSnapshot);
+    // Keyboard and switch users stay on the control that undoes this.
+    (on ? badge : (root.querySelector('[data-act="min"]') as HTMLElement)).focus();
   };
 
   const showFallback = (text: string) => {
@@ -363,8 +437,14 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
       text = `report failed: ${String(error)}`;
     }
     // Called from the click handler only (clipboard writes need a user gesture).
-    const write = navigator.clipboard?.writeText(text);
-    if (!write) return showFallback(text);
+    // Any failure, thrown at once or rejected later, shows the fallback.
+    let write: Promise<void> | undefined;
+    try {
+      write = navigator.clipboard?.writeText(text);
+    } catch {
+      write = undefined;
+    }
+    if (!write || typeof write.then !== "function") return showFallback(text);
     write.then(
       () => {
         copyBox.textContent = "";
@@ -383,6 +463,8 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
         perf.reset();
         prev = new Map();
         rates = {};
+        history = new Map();
+        recent = {};
       } else if (act === "min") setMinimized(true);
       else if (act === "max") setMinimized(false);
     };
@@ -391,7 +473,58 @@ export function mountPerfOverlay(perf: PerfApi): () => void {
   document.body.appendChild(host);
   tickProbe.setActive(true);
   startRaf();
-  tick();
+  // The first pass runs this code for the first time (compiling it) and
+  // fills the panel: about 8-11 ms in one task. It is split into three idle
+  // tasks, each recorded as `perf-overlay:first-<n>` in `snapshot().tasks`,
+  // and starts after the page's load event (1 s at most), when a tick no
+  // longer pays for the page's pending style and layout. Ticks follow, 1 s apart.
+  const idle = (fn: () => void) =>
+    typeof requestIdleCallback === "function" ? requestIdleCallback(fn, { timeout: 300 }) : setTimeout(fn, 0);
+  const firstSteps = [
+    () => {
+      void perf.sync().catch(() => {});
+      const s = perf.snapshot();
+      lastSnapshot = s;
+      updateRates(s);
+      updateRecent(s);
+    },
+    () => {
+      readZone();
+      loopRows(lastSnapshot!, rates, recent);
+      contextRows(lastSnapshot!);
+      readDevice(lastSnapshot!);
+    },
+    () => render(lastSnapshot!),
+  ];
+  const first = (n: number) => {
+    timer = null;
+    if (disposed) return;
+    if (n >= firstSteps.length) {
+      timer = setTimeout(tick, TICK_MS);
+      return;
+    }
+    const t0 = performance.now();
+    try {
+      firstSteps[n]();
+    } catch {
+      // A diagnostics failure must never break the page.
+    }
+    task(`perf-overlay:first-${n + 1}`, performance.now() - t0);
+    idle(() => first(n + 1));
+  };
+  let started = false;
+  const start = () => {
+    if (started || disposed) return;
+    started = true;
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    idle(() => first(0));
+  };
+  if (document.readyState === "complete") start();
+  else {
+    timer = setTimeout(start, FIRST_TICK_MAX_MS);
+    perfState.nativeAdd?.call(window, "load", start, { once: true });
+  }
 
   return () => {
     disposed = true;

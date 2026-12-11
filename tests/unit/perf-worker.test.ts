@@ -41,6 +41,10 @@ test.describe("worker registry shell", () => {
     const batch = posted.find((m) => m.type === "perf")!.batch!;
     expect(batch.reason).toBe("flush");
     expect(batch.epoch).toBe(0);
+    // Then the batch that tells the main thread this worker reports, with the load's cost.
+    const load = posted.find((m) => m.batch?.reason === "load")!.batch!;
+    expect(load.registryBlockMs).toBeNull(); // Node: no bundler chunk was loaded
+    expect(load.registryReplayMs).toBeGreaterThanOrEqual(0);
     const loop = batch.loops.find((l) => l.id === "koi:frame")!;
     expect(loop.ticks).toBe(5);
     expect(loop.interval.reduce((n, v) => n + v, 0)).toBe(4);
@@ -62,27 +66,40 @@ test.describe("worker registry shell", () => {
     perf.stop();
   });
 
-  test("a flush requested before the load is answered before the worker's later messages", async () => {
-    const g = globalThis as unknown as { postMessage?: (m: unknown) => void };
-    const original = g.postMessage;
+  test("a flush requested before the load is answered before a message posted after loaded()", async () => {
     const order: string[] = [];
-    g.postMessage = (m) => order.push((m as { type: string }).type);
-    try {
-      // As in awardsMineralWorker.ts: flush, then "done", in one synchronous task.
-      const perf = createWorkerPerf("mineral", (m) => g.postMessage!(m));
-      perf.task("awards-arena:mineral:grain", 5);
-      g.postMessage({ type: "limestoneGrain" });
-      perf.handle({ type: "perfFlush" });
-      g.postMessage({ type: "done" });
-      expect(order).toEqual(["limestoneGrain"]);
-      await until(() => order.length >= 3);
-      expect(order).toEqual(["limestoneGrain", "perf", "done"]);
-      g.postMessage({ type: "after" });
-      expect(order[3]).toBe("after");
-      perf.stop();
-    } finally {
-      g.postMessage = original;
-    }
+    const post = (m: unknown) =>
+      order.push((m as { type: string; batch?: PerfBatch }).batch?.reason ?? (m as { type: string }).type);
+    // As in awardsMineralWorker.ts: flush, then "done" once the registry has loaded.
+    const perf = createWorkerPerf("mineral", post);
+    perf.task("awards-arena:mineral:grain", 5);
+    post({ type: "limestoneGrain" });
+    perf.handle({ type: "perfFlush" });
+    const done = perf.loaded().then(() => post({ type: "done" }));
+    expect(order).toEqual(["limestoneGrain"]);
+    await done;
+    expect(order).toEqual(["limestoneGrain", "flush", "load", "done"]);
+    // Already loaded: resolves at once, and the same promise.
+    expect(perf.loaded()).toBe(perf.loaded());
+    perf.stop();
+  });
+
+  test("a reset replayed from the queue resets as of its own time", async () => {
+    const posted: { type: string; batch?: PerfBatch }[] = [];
+    const perf = createWorkerPerf("koi", (m) => posted.push(m as (typeof posted)[number]));
+    const probe = perf.loopProbe({ id: "koi:frame", layer: "koi" });
+    probe.setActive(true);
+    const before = probe.begin(); // begins before the reset, ends after it
+    perf.handle({ type: "perfReset", epoch: 1 });
+    probe.end(before, true);
+    const t0 = probe.begin();
+    probe.end(t0, true);
+    perf.handle({ type: "perfFlush" });
+    await perf.loaded();
+    const batch = posted.find((m) => m.batch?.reason === "flush")!.batch!;
+    expect(batch.epoch).toBe(1);
+    expect(batch.loops[0].ticks).toBe(1);
+    perf.stop();
   });
 
   test("a full queue keeps the first calls and counts the rest", async () => {
@@ -90,10 +107,10 @@ test.describe("worker registry shell", () => {
     const perf = createWorkerPerf("wind", (m) => posted.push(m as (typeof posted)[number]));
     for (let i = 0; i < 9000; i++) perf.count("x");
     perf.handle({ type: "perfFlush" }); // queued past the limit: dropped
-    await until(() => false, 50);
-    expect(posted).toEqual([]);
+    await perf.loaded();
+    expect(posted.map((m) => m.batch?.reason)).toEqual(["load"]);
     perf.handle({ type: "perfFlush" });
-    const batch = posted.find((m) => m.type === "perf")!.batch!;
+    const batch = posted.find((m) => m.batch?.reason === "flush")!.batch!;
     expect(batch.counters.x).toBe(8192);
     expect(batch.counters["perf:queue-dropped"]).toBe(9000 + 1 - 8192);
     perf.stop();

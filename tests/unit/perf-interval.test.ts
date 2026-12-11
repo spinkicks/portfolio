@@ -197,12 +197,40 @@ test.describe("frame registry interval rule", () => {
     probe.setActive(true);
     tick(clock, probe);
     clock.t += 5000;
-    resetLoopStats(s);
+    resetLoopStats(s, clock.t);
     tick(clock, probe);
     clock.t += FRAME_MS;
     tick(clock, probe);
     expect(s.ticks).toBe(2);
     expect(total(s)).toBe(1);
     expect(s.maxIntervalMs).toBeLessThan(FRAME_MS + 1);
+  });
+
+  test("reset is exact: a tick begun before it and ended after it is not counted", () => {
+    const { clock, s, probe } = setup();
+    probe.setActive(true);
+    tick(clock, probe);
+    clock.t += FRAME_MS;
+    // The tick straddles the reset: begin, reset 2 ms later, end 30 ms later.
+    const t0 = probe.begin();
+    clock.t += 2;
+    resetLoopStats(s, clock.t);
+    clock.t += 30;
+    probe.end(t0, true);
+    expect(s.ticks).toBe(0);
+    expect(s.draws).toBe(0);
+    expect(s.cost.reduce((n, v) => n + v, 0)).toBe(0);
+    expect(s.maxCostMs).toBe(0);
+    expect(total(s)).toBe(0);
+    // The next tick has no interval (nothing before the reset to measure from);
+    // the one after it measures from a begin after the reset.
+    clock.t += FRAME_MS;
+    tick(clock, probe);
+    clock.t += FRAME_MS;
+    tick(clock, probe);
+    expect(s.ticks).toBe(2);
+    expect(total(s)).toBe(1);
+    expect(s.maxIntervalMs).toBeLessThan(FRAME_MS + 1);
+    expect(s.maxCostMs).toBeLessThan(1);
   });
 });

@@ -539,3 +539,278 @@ test.describe("frame registry on (?perf=headless)", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// P0-03 follow-up 2: the registry chunks arrive late or never.
+
+/** Marker strings that exist only in perfWorkerApi.ts and perfApi.ts. */
+const WORKER_API_MARKER = "perf:queue-dropped";
+const MAIN_API_MARKER = "long-animation-frame";
+
+type ChunkPlan = { workerDelayMs?: number; workerHang?: boolean; mainHang?: boolean };
+
+/**
+ * Routes every `/_next/static/chunks/*.js` request of the context (page and
+ * workers). Routing turns Chrome's HTTP cache off, so the cache is modelled:
+ * the first request for a URL takes `workerDelayMs`, requests for it while
+ * that one is in flight wait for it, later ones are answered at once. A hung
+ * chunk is never answered.
+ */
+async function routeChunks(page: Page, plan: ChunkPlan) {
+  const first = new Map<string, Promise<void>>();
+  const seen: { kind: string; url: string }[] = [];
+  await page.context().route(/\/_next\/static\/chunks\/.*\.js/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.body();
+    const text = body.toString("utf8");
+    const url = route.request().url();
+    const isWorkerApi = text.includes(WORKER_API_MARKER);
+    const isMainApi = text.includes(MAIN_API_MARKER);
+    if (isWorkerApi || isMainApi) seen.push({ kind: isWorkerApi ? "worker" : "main", url: new URL(url).pathname });
+    if ((isWorkerApi && plan.workerHang) || (isMainApi && plan.mainHang)) return; // never answered
+    if (isWorkerApi && plan.workerDelayMs) {
+      if (!first.has(url)) first.set(url, new Promise((r) => setTimeout(r, plan.workerDelayMs)));
+      await first.get(url);
+    }
+    await route.fulfill({ response, body }).catch(() => {});
+  });
+  return seen;
+}
+
+/** Records, per Worker the page creates, the time each message type first arrived (ms after creation). */
+async function recordWorkerMessages(page: Page) {
+  await page.addInitScript(() => {
+    const Original = window.Worker;
+    const list: { created: number; first: Record<string, number> }[] = [];
+    (window as any).__workerTimes = list;
+    const Wrapped = function (this: unknown, url: string | URL, options?: WorkerOptions) {
+      const worker = new Original(url, options);
+      const rec = { created: performance.now(), first: {} as Record<string, number> };
+      list.push(rec);
+      worker.addEventListener("message", (event: MessageEvent) => {
+        const type = (event.data as { type?: unknown } | null)?.type;
+        if (typeof type === "string" && !(type in rec.first)) rec.first[type] = performance.now() - rec.created;
+      });
+      return worker;
+    } as unknown as typeof Worker;
+    Wrapped.prototype = Original.prototype;
+    window.Worker = Wrapped;
+  });
+}
+
+async function workerTimes(page: Page) {
+  return page.evaluate(() =>
+    ((window as any).__workerTimes as { first: Record<string, number> }[]).map((r) =>
+      Object.fromEntries(Object.entries(r.first).map(([k, v]) => [k, Math.round(v)]))
+    )
+  );
+}
+
+/** Ready time (ms after creation) of each worker that posts "ready" (face and wind), in creation order. */
+const readyTimes = (times: Record<string, number>[]) =>
+  times.filter((t) => "ready" in t).map((t) => t.ready);
+
+test.describe("frame registry chunks late or missing (?perf=headless)", () => {
+  test("worker registry chunk delayed 2 s: worker start-up unchanged, every thread reports", async ({
+    browser,
+  }) => {
+    test.setTimeout(180_000);
+    const run = async (delay: number) => {
+      const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", (e) => errors.push(e.message));
+      await recordWorkerMessages(page);
+      const seen = await routeChunks(page, { workerDelayMs: delay });
+      await openStudio(page, "?perf=headless");
+      await page.waitForFunction(() => "__perf" in window, null, { timeout: 10_000 });
+      await page.waitForTimeout(4_000);
+      const times = await workerTimes(page);
+      // Every attached worker's registry loads after its chunk arrives and reports.
+      const s = await waitForSnapshot(
+        page,
+        (snap) =>
+          snap.syncMissing.length === 0 &&
+          Object.values(snap.workers as Record<string, { loaded: boolean }>).every((w) => w.loaded),
+        20_000
+      );
+      const block = Object.fromEntries(
+        Object.entries(s.workers as Record<string, { registryBlockMs: number | null }>).map(([k, w]) => [
+          k,
+          w.registryBlockMs === null ? null : Math.round(w.registryBlockMs * 10) / 10,
+        ])
+      );
+      await context.close();
+      return { times, s, block, seen, errors };
+    };
+    // Interleaved: undelayed, delayed, undelayed, delayed.
+    const plain = [await run(0)];
+    const late = [await run(2_000)];
+    plain.push(await run(0));
+    late.push(await run(2_000));
+    for (const [name, runs] of [["undelayed", plain], ["delayed 2 s", late]] as const) {
+      for (const r of runs) {
+        log(`${name}: message times`, r.times);
+        log(`${name}: registryBlockMs`, r.block);
+        log(`${name}: syncMissing / threads`, { missing: r.s.syncMissing, threads: Object.keys(r.s.workers) });
+      }
+    }
+    expect(late[0].seen.some((x) => x.kind === "worker"), "the worker registry chunk was requested").toBe(true);
+    const plainReady = plain.flatMap((r) => readyTimes(r.times));
+    const lateReady = late.flatMap((r) => readyTimes(r.times));
+    expect(lateReady.length, "workers that post ready").toBeGreaterThan(0);
+    expect(lateReady.length).toBe(plainReady.length);
+    // Before this change a 2 s delay moved every ready by about 2 s. Within noise now.
+    const worstPlain = Math.max(...plainReady);
+    for (const t of lateReady) expect(t, "ready time with the chunk 2 s late").toBeLessThan(worstPlain + 300);
+    for (const r of late) {
+      expect(r.s.syncMissing).toEqual([]);
+      expect(r.errors).toEqual([]);
+      for (const ms of Object.values(r.block)) if (ms !== null) expect(ms).toBeLessThan(100);
+    }
+  });
+
+  test("worker registry chunk never answered: workers render, syncMissing lists them, no uncaught error", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const errors: string[] = [];
+    const warnings: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.text().includes("perfWorkerApi failed to load")) warnings.push(m.text());
+    });
+    await recordWorkerMessages(page);
+    await routeChunks(page, { workerHang: true });
+    await openPerf(page);
+    // Loads start 1 s after a worker is created; they give up 10 s later. The
+    // wind worker starts later than the others: wait for every thread's warning.
+    await page.waitForTimeout(12_000);
+    let s = await syncedSnapshot(page);
+    for (let i = 0; i < 30; i++) {
+      const threads = Object.keys(s.workers);
+      if (threads.every((t) => warnings.some((w) => w.includes(` ${t} `)))) break;
+      await page.waitForTimeout(500);
+      s = await syncedSnapshot(page);
+    }
+    const times = await workerTimes(page);
+    const threads = Object.keys(s.workers);
+    log("hung worker chunk: message times", times);
+    log("hung worker chunk: syncMissing / threads", { missing: s.syncMissing, threads });
+    log("hung worker chunk: warnings", warnings);
+    // The face worker still starts and renders: ready, then settled.
+    expect(readyTimes(times).length, "workers posted ready").toBeGreaterThan(0);
+    expect(times.some((t) => "settled" in t), "hero particles settled").toBe(true);
+    // Main-thread loops keep counting.
+    expect(findLoop(s, "hero-clouds:loop", "main")?.ticks ?? 0).toBeGreaterThan(0);
+    // Every worker thread is listed, none has loaded, one warning per thread.
+    expect(threads.length).toBeGreaterThan(0);
+    expect([...s.syncMissing].sort()).toEqual([...threads].sort());
+    for (const t of threads) expect(s.workers[t].loaded, `${t} loaded`).toBe(false);
+    for (const t of threads) {
+      const mine = warnings.filter((w) => w.includes(` ${t} `));
+      expect(mine.length, `warnings for ${t}`).toBe(1);
+      expect(mine[0], `cause named for ${t}`).toMatch(/timed out/i);
+    }
+    expect(errors).toEqual([]);
+  });
+
+  test("main-thread registry chunk never answered: __perf.ready rejects after the timeout, the queue stops growing", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const warnings: string[] = [];
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => {
+      if (m.text().includes("perfApi failed to load")) warnings.push(m.text());
+    });
+    await routeChunks(page, { mainHang: true });
+    await openStudio(page, "?perf=headless");
+    await page.waitForFunction(() => "__perf" in window, null, { timeout: 10_000 });
+    const ready: any = await page.evaluate(() =>
+      Promise.race([
+        (window as any).__perf.ready.then(
+          () => ({ state: "resolved", at: performance.now() }),
+          (e: Error) => ({ state: "rejected", at: performance.now(), message: String(e?.message ?? e) })
+        ),
+        new Promise((r) => setTimeout(() => r({ state: "pending", at: performance.now() }), 25_000)),
+      ])
+    );
+    log("hung main chunk: ready", ready);
+    expect(ready.state).toBe("rejected");
+    expect(ready.message).toContain("perfApi failed to load");
+    expect(ready.at, "rejected after the 15 s timeout").toBeGreaterThan(15_000);
+
+    // Nothing is queued any more: events are only counted, and the heap stays flat.
+    const cdp = await page.context().newCDPSession(page);
+    const heap = async () => {
+      await cdp.send("HeapProfiler.collectGarbage");
+      return (await cdp.send("Runtime.getHeapUsage")).usedSize as number;
+    };
+    const dropped = () => page.evaluate(() => (window as any).__perf.queueDropped() as number);
+    const scrollFor = async (ms: number) => {
+      const end = Date.now() + ms;
+      let dir = 1;
+      while (Date.now() < end) {
+        const [y, max] = await page.evaluate((d) => {
+          window.scrollBy(0, d * 300);
+          return [window.scrollY, document.documentElement.scrollHeight - window.innerHeight];
+        }, dir);
+        if (y >= max) dir = -1;
+        if (y <= 0) dir = 1;
+        await page.waitForTimeout(100);
+      }
+    };
+    await scrollFor(3_000);
+    const h0 = await heap();
+    const d0 = await dropped();
+    await scrollFor(20_000);
+    const h1 = await heap();
+    const d1 = await dropped();
+    log("hung main chunk: heap (KB) / dropped", { heapKB: [Math.round(h0 / 1024), Math.round(h1 / 1024)], dropped: [d0, d1] });
+    expect(d1, "events after the timeout are counted, not kept").toBeGreaterThan(d0);
+    expect(h1 - h0, "heap growth over 20 s of scrolling").toBeLessThan(1024 * 1024);
+    expect(warnings.length, "one warning").toBe(1);
+    expect(warnings[0]).toContain("no answer in 15 s");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("listener count (?perf=headless)", () => {
+  test("the registry's listener total is the same on 10 loads", async ({ browser }) => {
+    test.setTimeout(300_000);
+    const totals: number[] = [];
+    const maps: Record<string, number>[] = [];
+    for (let i = 0; i < 10; i++) {
+      const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const page = await context.newPage();
+      // Only page.evaluate: locators and waitForFunction install Playwright's own
+      // window listeners in the page, before or after the registry depending on timing.
+      const until = async (fn: () => boolean, what: string) => {
+        for (let t = 0; t < 300; t++) {
+          if (await page.evaluate(fn)) return;
+          await page.waitForTimeout(100);
+        }
+        throw new Error(`timed out waiting for ${what}`);
+      };
+      await page.goto("/?perf=headless", { waitUntil: "commit" });
+      await until(() => typeof (window as any).__perf?.snapshot === "function", "__perf");
+      await page.evaluate(() => (window as any).__perf.ready.catch(() => {}));
+      await until(() => !document.querySelector("[data-entry-curtain]"), "curtain");
+      await page.waitForTimeout(1_000);
+      const l = await page.evaluate(() => (window as any).__perf.snapshot().listeners as Record<string, number>);
+      maps.push(l);
+      totals.push(Object.values(l).reduce((n, v) => n + v, 0));
+      await context.close();
+    }
+    log("listener totals over 10 loads", totals);
+    log("listener keys (first load)", maps[0]);
+    for (let i = 1; i < maps.length; i++) {
+      const keys = new Set([...Object.keys(maps[0]), ...Object.keys(maps[i])]);
+      const diff = [...keys].filter((k) => (maps[0][k] ?? 0) !== (maps[i][k] ?? 0)).map((k) => `${k}:${maps[0][k] ?? 0}->${maps[i][k] ?? 0}`);
+      if (diff.length) log(`listener keys differing in load ${i + 1}`, diff);
+    }
+    expect(new Set(totals).size, "one value").toBe(1);
+  });
+});

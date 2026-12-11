@@ -10,7 +10,8 @@ import { HIST_BUCKETS } from "./perfLoop";
 import type { PerfSnapshot } from "./perfApi";
 import { HOOKS } from "./testHooks";
 
-export const REPORT_SCHEMA = 1;
+/** 2: `scroll` names the hit-tested zone and the zones in view (no stacking claim); loops carry `onDemand` and `interval.recentMax`; `longFrames.recentMaxMs`. */
+export const REPORT_SCHEMA = 2;
 
 /** Common display refresh rates the estimate snaps to. */
 export const COMMON_RATES = [60, 75, 90, 120, 144, 165, 240];
@@ -41,11 +42,20 @@ export function percentile(hist: readonly number[], p: number): Pct {
   return ">100";
 }
 
-/** "monolith (over hero)" from the zones containing the viewport center. */
-export function zoneText(zones: string[]): string {
-  if (!zones.length) return "–";
-  const top = zones[zones.length - 1];
-  return zones.length > 1 ? `${top} (over ${zones.slice(0, -1).reverse().join(", ")})` : top;
+/** Zones as the overlay reads them once a second. */
+export interface ZoneInfo {
+  /** Zone of the topmost element hit-tested at the viewport center; null if none. */
+  top: string | null;
+  /** Zones whose boxes intersect the viewport, document order (no stacking implied). */
+  inView: string[];
+  /** False when the page has no `[data-zone]`: another portfolio version is shown. */
+  studio: boolean;
+}
+
+/** "hero · in view: hero, monolith", or a plain note when the Studio view is not mounted. */
+export function zoneText(z: ZoneInfo): string {
+  if (!z.studio) return "Studio view not mounted (another version is shown); the registry keeps running";
+  return `${z.top ?? "–"}${z.inView.length ? ` · in view: ${z.inView.join(", ")}` : ""}`;
 }
 
 export function nearestRate(hz: number): number {
@@ -62,8 +72,11 @@ export interface ReportEnv {
   refreshSamples: number;
   /** Ticks and presented draws per second over the last second, by `"<id>@<thread>"`. */
   rates: Record<string, { ticks: number; draws: number }>;
-  /** `data-zone` elements containing the viewport center, document order; the last covers the others. */
-  zones: string[];
+  /** Longest interval of the last 5 s, by `"<id>@<thread>"` (bucket upper edge, or exact when it set the max). */
+  recentIntervalMs: Record<string, Pct>;
+  /** Worst long animation frame of the last 5 s, ms; null if none. */
+  recentLoafMs: number | null;
+  zones: ZoneInfo;
   scrollY: number;
 }
 
@@ -205,15 +218,29 @@ export interface LoopRow {
   ticks: number;
   draws: number;
   cost: { p50: Pct; p95: Pct; p99: Pct; max: number };
-  /** Interval percentiles follow the interval rule (CONVENTIONS.md): gaps after a sleep are `resumes`, not intervals. */
-  interval: { p50: Pct; p95: Pct; max: number; resumes: number };
+  /**
+   * Interval percentiles follow the interval rule (CONVENTIONS.md): gaps after a sleep are `resumes`, not intervals.
+   * `recentMax`: longest interval of the last 5 s (null until measured).
+   */
+  interval: { p50: Pct; p95: Pct; max: number; recentMax: Pct; resumes: number };
+  /**
+   * The loop runs only while input arrives: it has been re-armed within the
+   * re-arm window after sleeping (`rearms` > 0). Its intervals follow the
+   * input's rate, so they are not frame gaps and do not mark it slow.
+   */
+  onDemand: boolean;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-export function loopRows(snapshot: PerfSnapshot, rates: ReportEnv["rates"]): LoopRow[] {
+export function loopRows(
+  snapshot: PerfSnapshot,
+  rates: ReportEnv["rates"],
+  recent: ReportEnv["recentIntervalMs"] = {}
+): LoopRow[] {
   const rows = (snapshot.loops as LoopStatsJson[]).map((l): LoopRow => {
-    const rate = rates[`${l.id}@${l.thread}`];
+    const key = `${l.id}@${l.thread}`;
+    const rate = rates[key];
     return {
       id: l.id,
       thread: l.thread,
@@ -233,8 +260,10 @@ export function loopRows(snapshot: PerfSnapshot, rates: ReportEnv["rates"]): Loo
         p50: percentile(l.interval, 0.5),
         p95: percentile(l.interval, 0.95),
         max: r1(l.maxIntervalMs),
+        recentMax: recent[key] ?? null,
         resumes: l.resumes,
       },
+      onDemand: (l.rearms ?? 0) > 0,
     };
   });
   return rows.sort((a, b) => Number(b.active) - Number(a.active) || a.id.localeCompare(b.id));
@@ -296,9 +325,14 @@ export interface PerfReport {
   contexts: ThreadContexts[];
   totals: { liveWebgl: number; live2d: number; canvasPixels: number };
   loops: LoopRow[];
-  longFrames: { count: number; maxMs: number };
-  /** `zone` covers the center; `under` are zones beneath it there (overlapping sections). */
-  scroll: { zone: string | null; under: string[]; scrollY: number };
+  /** `maxMs`: since load or the last reset; `recentMaxMs`: last 5 s (null if none). */
+  longFrames: { count: number; maxMs: number; recentMaxMs: number | null };
+  /**
+   * `zone`: hit-tested at the viewport center (what is on top there); `inView`:
+   * zones intersecting the viewport, document order; `studioMounted` false when
+   * another portfolio version is shown (then `zone` is null and `inView` empty).
+   */
+  scroll: { zone: string | null; inView: string[]; studioMounted: boolean; scrollY: number };
   switches: Record<string, unknown>;
   registry: { syncMissing: string[]; staleBatches: number; queueDropped: number };
 }
@@ -336,11 +370,16 @@ export function buildReport(snapshot: PerfSnapshot, env: ReportEnv): PerfReport 
     memory: readMemory() ?? "not available",
     contexts: contextRows(snapshot),
     totals: snapshot.totals,
-    loops: loopRows(snapshot, env.rates),
-    longFrames: { count: snapshot.loaf.count, maxMs: r1(snapshot.loaf.maxMs) },
+    loops: loopRows(snapshot, env.rates, env.recentIntervalMs),
+    longFrames: {
+      count: snapshot.loaf.count,
+      maxMs: r1(snapshot.loaf.maxMs),
+      recentMaxMs: env.recentLoafMs === null ? null : r1(env.recentLoafMs),
+    },
     scroll: {
-      zone: env.zones.length ? env.zones[env.zones.length - 1] : null,
-      under: env.zones.slice(0, -1).reverse(),
+      zone: env.zones.top,
+      inView: env.zones.inView,
+      studioMounted: env.zones.studio,
       scrollY: Math.round(env.scrollY / 10) * 10,
     },
     switches: readSwitches(),
@@ -357,7 +396,7 @@ export function formatReport(r: PerfReport): string {
   return [
     `Studio perf report v${r.schema}`,
     `${r.date} · ${r.browser} · ${r.os} · ${hz} · tier ${r.device.tier}${r.device.tierForced ? " (forced)" : ""}`,
-    "Times in ms: histogram bucket upper edges. Interval percentiles skip gaps after a sleep (counted as resumes).",
+    "Times in ms: histogram bucket upper edges. Interval percentiles skip gaps after a sleep (counted as resumes). onDemand loops are input-driven: their intervals follow the input rate.",
     "",
     JSON.stringify(r, null, 1),
     "",
