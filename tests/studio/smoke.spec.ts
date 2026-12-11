@@ -50,6 +50,8 @@ async function runSmoke(page: Page, usesTouch: boolean) {
   await page.goto("/", { waitUntil: "commit" });
 
   // The loader unmounts when the site is ready and the reveal has ended (no time cap; headless software GL needs about 12 s).
+  // After "commit" the document can still be empty: without this the wait below passes before the loader's markup arrives.
+  await page.waitForLoadState("domcontentloaded");
   await expect(page.locator("[data-loader]")).toHaveCount(0, { timeout: 45_000 });
   // The withheld Hero parts fade in over 0.5 s and the loader hands over 0.7 s after that.
   await page.waitForTimeout(1_200);

@@ -17,7 +17,10 @@ type LoaderState = {
 
 const LOADER = "[data-loader]";
 
-/** Records every distinct value of the counter, with the time it appeared. */
+/**
+ * Records every distinct value of the counter, with the time of the frame that showed it: the
+ * frame clock the counter itself steps by (a late callback would otherwise shorten the next gap).
+ */
 const COUNTER_LOG_SCRIPT = () => {
   const w = window as unknown as { __counterLog: { v: string; t: number }[] };
   w.__counterLog = [];
@@ -26,7 +29,7 @@ const COUNTER_LOG_SCRIPT = () => {
     if (!el) return;
     const v = el.textContent ?? "";
     const last = w.__counterLog[w.__counterLog.length - 1];
-    if (!last || last.v !== v) w.__counterLog.push({ v, t: performance.now() });
+    if (!last || last.v !== v) w.__counterLog.push({ v, t: Number(document.timeline.currentTime ?? performance.now()) });
   });
   mo.observe(document, { childList: true, characterData: true, subtree: true });
 };
