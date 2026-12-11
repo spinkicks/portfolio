@@ -1,7 +1,13 @@
 // Loader pictures export (P3-03).
 //
-//   node tools/loader-pictures.mjs            export public/loader/* and the manifest
-//   node tools/loader-pictures.mjs --check    verify the exported set (exit 1 on failure)
+//   node tools/loader-pictures.mjs                      export public/loader/* and the manifest
+//   node tools/loader-pictures.mjs --from 9              export only pictures numbered 9 and up (keeps the earlier manifest entries and files)
+//   node tools/loader-pictures.mjs --from 9 --budget 12=70000   per-picture 840 AVIF/WebP byte budget override (repeatable)
+//   node tools/loader-pictures.mjs --check               verify the exported set (exit 1 on failure)
+//
+// Two groups: pictures 1 to 8 (set budget 300 KB AVIF / 420 KB WebP at 840 wide)
+// and pictures 9 to 16 (more detailed subjects; about 60 KB per 840 file, reported
+// but not a hard limit). The loop set is chosen in the loader's own list.
 //
 // Sources live in docs/perf/loader/source/<nn>-<slug>.(png|webp). Each is cut
 // to three widths and written as AVIF and WebP. Quality is searched per picture
@@ -27,6 +33,17 @@ const WEBP_SET_MAX = 430080; // 420 KB, eight WebP files at 840
 const WEBP_SHARE_TIGHT = 37500;
 const WEBP_SHARE_WIDE = WEBP_SET_MAX / 8; // 53,760
 const AVIF_SEARCH_SHARE = 37500;
+const GROUP_B_SHARE = 60000; // pictures 9 to 16, per 840 file
+const args = process.argv.slice(2);
+const fromArg = args.indexOf("--from");
+const FROM = fromArg >= 0 ? Number(args[fromArg + 1]) : 1;
+const OVERRIDES = new Map();
+args.forEach((a, i) => {
+  if (a === "--budget") {
+    const [n, b] = args[i + 1].split("=");
+    OVERRIDES.set(Number(n), Number(b));
+  }
+});
 const WEBP_MIN_QUALITY = 60;
 
 function listSources() {
@@ -78,14 +95,17 @@ async function exportAll() {
   let bitdepth = null;
   for (const file of listSources()) {
     const [, nn, slug] = file.match(/^(\d\d)-([a-z-]+)\./);
+    if (Number(nn) < FROM) continue;
+    const groupB = Number(nn) > 8;
+    const share = OVERRIDES.get(Number(nn)) ?? (groupB ? GROUP_B_SHARE : AVIF_SEARCH_SHARE);
     const srcPath = path.join(srcDir, file);
     const img = sharp(srcPath).removeAlpha();
     const meta = await sharp(srcPath).metadata();
     if (bitdepth === null) bitdepth = await detectBitdepth(img);
-    const avif = await bestQuality(img, "avif", AVIF_SEARCH_SHARE, bitdepth);
-    let webp = await bestQuality(img, "webp", WEBP_SHARE_TIGHT, 8);
-    let webpBudget = WEBP_SHARE_TIGHT;
-    if (webp.quality < WEBP_MIN_QUALITY) {
+    const avif = await bestQuality(img, "avif", share, bitdepth);
+    let webp = await bestQuality(img, "webp", groupB ? share : WEBP_SHARE_TIGHT, 8);
+    let webpBudget = groupB ? share : WEBP_SHARE_TIGHT;
+    if (!groupB && webp.quality < WEBP_MIN_QUALITY) {
       webp = await bestQuality(img, "webp", WEBP_SHARE_WIDE, 8);
       webpBudget = WEBP_SHARE_WIDE;
     }
@@ -104,16 +124,16 @@ async function exportAll() {
       source: file,
       sourceSize: { width: meta.width, height: meta.height },
       ...(old.generatorNativeSize ? { generatorNativeSize: old.generatorNativeSize } : {}),
-      avif: { quality: avif.quality, bitdepth },
+      avif: { quality: avif.quality, bitdepth, budget840Bytes: share },
       webp: { quality: webp.quality, budget840Bytes: webpBudget },
       files,
     });
     console.log(`${nn}-${slug}: avif q${avif.quality} ${avif.buf.length} B, webp q${webp.quality} ${webp.buf.length} B`);
   }
   const manifest = {
-    note: "P3-03. Served files: public/loader/<nn>-<slug>-<width>.(avif|webp), widths 420, 840, 1260. Inline the order and names; do not fetch this JSON at runtime.",
+    note: "P3-03. Served files: public/loader/<nn>-<slug>-<width>.(avif|webp), widths 420, 840, 1260. Inline the order and names; do not fetch this JSON at runtime. The loop set is chosen in the loader's own list: this manifest lists every available picture (1 to 8 dawn landscapes, 9 to 16 varied nature subjects), not necessarily the order or subset the loader shows.",
     widths: WIDTHS.map((x) => x.w),
-    pictures,
+    pictures: [...prev.pictures.filter((p) => !pictures.some((q) => q.order === p.order)), ...pictures].sort((a, b) => a.order - b.order),
   };
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
   console.log("manifest written");
@@ -123,9 +143,8 @@ async function check() {
   const problems = [];
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   let present = 0;
-  let avif840 = 0;
-  let webp840 = 0;
-  if (manifest.pictures.length !== 8) problems.push(`expected 8 pictures, manifest has ${manifest.pictures.length}`);
+  const sums = { A: { avif: 0, webp: 0 }, B: { avif: 0, webp: 0 } };
+  if (manifest.pictures.length !== 16) problems.push(`expected 16 pictures, manifest has ${manifest.pictures.length}`);
   for (const p of manifest.pictures) {
     const nn = String(p.order).padStart(2, "0");
     for (const { w, h } of WIDTHS) {
@@ -140,17 +159,16 @@ async function check() {
         if (m.width !== w || m.height !== h) problems.push(`${path.basename(f)} is ${m.width}x${m.height}, expected ${w}x${h}`);
         if (m.exif || m.xmpAsString || m.xmp) problems.push(`${path.basename(f)} carries EXIF or XMP`);
         const size = fs.statSync(f).size;
-        if (w === 840 && ext === "avif") avif840 += size;
-        if (w === 840 && ext === "webp") webp840 += size;
+        if (w === 840) sums[p.order > 8 ? "B" : "A"][ext] += size;
       }
     }
   }
   console.log(`${present} files present`);
-  console.log(`840 AVIF sum: ${avif840} B (max ${AVIF_SET_MAX})`);
-  console.log(`840 WebP sum: ${webp840} B (max ${WEBP_SET_MAX})`);
-  if (present !== 48) problems.push(`expected 48 files, found ${present}`);
-  if (avif840 > AVIF_SET_MAX) problems.push("AVIF 840 sum over budget");
-  if (webp840 > WEBP_SET_MAX) problems.push("WebP 840 sum over budget");
+  console.log(`Pictures 1-8 at 840: AVIF ${sums.A.avif} B (max ${AVIF_SET_MAX}), WebP ${sums.A.webp} B (max ${WEBP_SET_MAX})`);
+  console.log(`Pictures 9-16 at 840: AVIF ${sums.B.avif} B, WebP ${sums.B.webp} B (reported, no hard limit)`);
+  if (present !== 96) problems.push(`expected 96 files, found ${present}`);
+  if (sums.A.avif > AVIF_SET_MAX) problems.push("pictures 1-8 AVIF 840 sum over budget");
+  if (sums.A.webp > WEBP_SET_MAX) problems.push("pictures 1-8 WebP 840 sum over budget");
   if (problems.length) {
     for (const x of problems) console.error("FAIL: " + x);
     process.exit(1);
