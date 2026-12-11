@@ -15,6 +15,7 @@ import { attachWorker, PERF } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { hooksField } from "./core/testHooksCore";
 import { isWarmMessage, type WarmResult } from "./core/warmMessage";
+import { noParallelCompileRequested } from "./core/noParallelCompile";
 import { clearPipelineWarm, reportPipelineWarm } from "./loader/items";
 
 type FaceTextSpec = {
@@ -144,6 +145,7 @@ function getOrCreateMonolithWorker(
       height,
       dpr,
       gpuTier,
+      ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
       ...(PERF ? { perf: true } : null),
       ...hooksField(),
     };

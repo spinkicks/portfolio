@@ -14,6 +14,7 @@ import type {
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 import { hooksField } from "./core/testHooksCore";
 import { isWarmMessage, type WarmResult } from "./core/warmMessage";
+import { noParallelCompileRequested } from "./core/noParallelCompile";
 
 const MAX_DPR = 1.5;
 const POINTER_THROTTLE_MS = 8;
@@ -115,6 +116,7 @@ function getOrCreateKoiPondWorker(
       gpuTier,
       revealPx: initialReveal,
       ...(scissorProbeRequested() ? { scissorProbe: true } : null),
+      ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
       ...(PERF ? { perf: true } : null),
       ...hooksField(),
     };
@@ -366,6 +368,7 @@ export default function AsciiKoiPondCanvas({
             gpuTier,
             revealPx,
             scissorProbe: scissorProbeRequested(),
+            noParallelCompile: noParallelCompileRequested(),
             onWarm: deliverWarm,
             ...(PERF ? { loopProbe, task } : null),
           });

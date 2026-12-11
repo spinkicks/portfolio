@@ -15,6 +15,7 @@ import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import { frameDt, frameTime, isFrozen, layerNull, NULL_FILL, type TestHooks } from "./core/testHooksCore";
 import { holdForHooks } from "./core/testHooksWorker";
 import { warmMessage, type WarmResult } from "./core/warmMessage";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
 
 export type MonolithWorkerIn =
   | {
@@ -30,6 +31,8 @@ export type MonolithWorkerIn =
       hooks?: TestHooks;
       /** Present (true) only under `?scissorProbe=1`: unrevealed rows are painted magenta. */
       scissorProbe?: boolean;
+      /** Present (true) only under `?noParallelCompile=1`: behave as without KHR_parallel_shader_compile. */
+      noParallelCompile?: boolean;
     }
   | {
       type: "textures";
@@ -206,6 +209,7 @@ let inView = false;
 /** CSS px the wave has revealed from the canvas bottom (0 = nothing, so no loop) or "all". */
 let revealPx: number | "all" = 0;
 let scissorProbe = false;
+let noParallelCompile = false;
 let targetAngleY = -0.28;
 let currentAngleY = -0.28;
 let dragOffsetY = 0;
@@ -531,6 +535,7 @@ async function initScene(
     canvas.addEventListener("webglcontextlost", onContextLost);
     canvas.addEventListener("webglcontextrestored", onContextRestored);
 
+    if (noParallelCompile) hideParallelCompileOn(canvas);
     renderer = new THREE.WebGLRenderer({
       canvas: canvas as unknown as HTMLCanvasElement,
       alpha: true,
@@ -756,6 +761,7 @@ if (isDedicatedWorker) {
         if (holdForHooks(msg.hooks, e)) return;
         nullFill = layerNull("terrarium");
         scissorProbe = msg.scissorProbe === true;
+        noParallelCompile = msg.noParallelCompile === true;
         if (msg.perf && !perf) {
           perf = createWorkerPerf("monolith", (m) => self.postMessage(m));
           tickProbe = perf.loopProbe({ id: "terrarium:tick", layer: "terrarium" });

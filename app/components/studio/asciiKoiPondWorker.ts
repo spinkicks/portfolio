@@ -6,6 +6,7 @@ import { holdForHooks } from "./core/testHooksWorker";
 import { NOOP_PROBE, type LoopProbe, type LoopProbeFactory } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import { warmMessage, type WarmResult } from "./core/warmMessage";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
 
 // ============================================================================
 // DEDICATED OFFSCREENCANVAS WEBGL2 WORKER — HYBRID PAINTERLY-TO-ASCII KOI POND
@@ -45,6 +46,8 @@ export type KoiPondWorkerIn =
       revealPx?: KoiRevealPx;
       /** Present (true) only under `?scissorProbe=1`: unrevealed rows are painted magenta. */
       scissorProbe?: boolean;
+      /** Present (true) only under `?noParallelCompile=1`: behave as without KHR_parallel_shader_compile. */
+      noParallelCompile?: boolean;
     }
   | {
       type: "resize";
@@ -1380,6 +1383,8 @@ export interface AsciiKoiPondEngineOptions {
   revealPx?: KoiRevealPx;
   /** `?scissorProbe=1`: unrevealed rows are painted magenta. */
   scissorProbe?: boolean;
+  /** `?noParallelCompile=1`: the extension is not used (test switch). */
+  noParallelCompile?: boolean;
   /** Frame registry hooks (P0-03); absent unless `?perf`. */
   loopProbe?: LoopProbeFactory;
   task?: (id: string, ms: number) => void;
@@ -1555,6 +1560,7 @@ export class AsciiKoiPondEngine {
     canvas.addEventListener("webglcontextlost", this.onContextLost);
     canvas.addEventListener("webglcontextrestored", this.onContextRestored);
 
+    if (options.noParallelCompile) hideParallelCompileOn(canvas);
     this.gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
@@ -2295,6 +2301,7 @@ if (isWorkerScope) {
           gpuTier: msg.gpuTier,
           revealPx: msg.revealPx,
           scissorProbe: msg.scissorProbe,
+          noParallelCompile: msg.noParallelCompile,
           onWarm: (result) => self.postMessage(warmMessage("koi", result)),
           ...(perf ? { loopProbe: perf.loopProbe, task: perf.task } : null),
         });

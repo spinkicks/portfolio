@@ -228,6 +228,27 @@ test.describe("loader", () => {
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
   });
 
+  test("without KHR_parallel_shader_compile (?noParallelCompile=1) koi and terrarium still report warm and the reveal happens", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=hold&noParallelCompile=1");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitPhase(page, "cut", 120_000);
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.failures).toEqual([]);
+    for (const id of ["koi", "terrarium"]) {
+      expect(snap.items.find((i: { id: string }) => i.id === id)?.status, id).toBe("done");
+    }
+    await page.evaluate(() => (window as any).__loader.release());
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
+  });
+
   test("a failed koi or terrarium does not hang the loader, and the failure is logged", async ({ page }) => {
     test.setTimeout(90_000);
     const warnings: string[] = [];
