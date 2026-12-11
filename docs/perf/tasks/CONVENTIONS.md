@@ -208,6 +208,7 @@ The briefs define these beyond the tables above. Each is created by the task nam
 | `?wasm=0\|1` | Chooses WASM or JS kernels | P5-02 |
 | `?precision=mediump` | Tests shader precision | P5-04 |
 | `?sda=0\|1` | Scroll-driven animations on or off | P5-06 |
+| `?scroll=native\|wheel` | Test-only feel switch for the wheel damper. `native`: damper off, wheel events are not intercepted. `wheel`: mouse-wheel notches are smoothed, touchpad streams (pixel mode, first event of a gesture under 75 device px) pass through natively. Parsed in `SmoothScrollDamper.tsx` with `parseScrollMode`; no parameter, no change | scroll damper fix |
 
 ### Registry and test hooks
 

@@ -98,6 +98,7 @@ app/
         ├── StudioSections.tsx              # StudioFeaturedH2 + StudioGalleryBackdrop(ArchiveM3, ExperienceP3, Awards)
         ├── studioData.ts                   # Distilled Studio data (identity, featuredWorks[4], archiveWorks[7], protoExperiences[7], protoAwards[5])
         ├── SmoothScrollDamper.tsx          # Global 0.75x wheel damper (data-no-nested-scroll fast-path + cached bounds)
+        ├── scrollDamperCore.ts             # Damper maths (real-dt exponential step, device-pixel settle, ?scroll switch, wheel/touchpad classifier); unit-tested
         ├── CustomWindCursor.tsx            # C01 wind fluid bridge + C04 crosshair/brackets (+ windFluidWorker.ts)
         ├── FaceParticleStage.tsx           # Particle bridge (+ worker.ts, softwareFaceWorker.ts, particleEngine.ts, introTextTargets.ts)
         ├── DavidBackdrop.tsx               # Pre-rasterized Cormorant "DAVID" backdrop
