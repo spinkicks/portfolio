@@ -5,8 +5,8 @@
  * `public/loader/<nn>-<slug>-<width>.avif` and `.webp` at 420, 840 and 1260 px
  * wide (already encoded at the served sizes by `tools/loader-pictures.mjs`).
  * `LOADER_PICTURE_STEMS` is the one list that decides which manifest pictures the
- * loader loops through, in order (`<nn>-<slug>`, `nn` being the manifest's
- * `order`). Edit it here only; `tests/unit/loader-pictures.test.ts` checks every
+ * loader loops through, in the order they are shown (`<nn>-<slug>`, `nn` being the
+ * manifest's `order`; the list order is the loop order). Edit it here only; `tests/unit/loader-pictures.test.ts` checks every
  * stem against `docs/perf/loader/source/manifest.json` and the files on disk.
  * The manifest is not fetched at runtime and not bundled.
  *
@@ -28,14 +28,14 @@ export interface LoaderPicture {
 }
 
 export const LOADER_PICTURE_STEMS: readonly string[] = [
-  "01-lake-mist",
-  "02-pine-fog",
+  "09-forest-tall-trees",
+  "10-mossy-rocks",
   "03-cloud-sea",
-  "04-river-meadow",
-  "05-terraced-slopes",
-  "06-far-mountain",
-  "07-stone-stream",
-  "08-reed-pond",
+  "11-birch-grove",
+  "12-waterfall-ravine",
+  "14-rocky-coast",
+  "16-snow-pines",
+  "13-alpine-wildflowers",
 ];
 
 export const PICTURE_WIDTHS = [420, 840, 1260] as const;

@@ -5,7 +5,7 @@ import { LOADER_PICTURES, LOADER_PICTURE_STEMS, PICTURE_WIDTHS } from "../../app
 
 const ROOT = path.resolve(__dirname, "../..");
 
-test("every loop picture is in the manifest, in manifest order, with no repeats", () => {
+test("every loop picture is in the manifest, with no repeats", () => {
   const manifest = JSON.parse(
     fs.readFileSync(path.join(ROOT, "docs/perf/loader/source/manifest.json"), "utf8")
   ) as { widths: number[]; pictures: { order: number; slug: string }[] };
@@ -14,8 +14,6 @@ test("every loop picture is in the manifest, in manifest order, with no repeats"
   const manifestStems = manifest.pictures.map(stemOf);
   expect(new Set(LOADER_PICTURE_STEMS).size).toBe(LOADER_PICTURE_STEMS.length);
   for (const stem of LOADER_PICTURE_STEMS) expect(manifestStems, stem).toContain(stem);
-  const indexes = LOADER_PICTURE_STEMS.map((s) => manifestStems.indexOf(s));
-  expect(indexes).toEqual([...indexes].sort((a, b) => a - b));
   expect(LOADER_PICTURE_STEMS.length).toBeGreaterThan(0);
 });
 

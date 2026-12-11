@@ -57,10 +57,12 @@ export function startExpansion(
       )
     );
   };
-  slide("top", "Y", -g.y0);
-  slide("bottom", "Y", g.y0);
-  slide("left", "X", -g.x0);
-  slide("right", "X", g.x0);
+  // One pixel further than the edge, so the anti-aliased edge column of each
+  // panel's raster does not stay on screen at the end.
+  slide("top", "Y", -(g.y0 + 1));
+  slide("bottom", "Y", g.y0 + 1);
+  slide("left", "X", -(g.x0 + 1));
+  slide("right", "X", g.x0 + 1);
 
   // Label, counter and notice fade in the first 200 ms of the expansion.
   root.querySelectorAll<HTMLElement>("[data-loader-fade]").forEach((el) => {
