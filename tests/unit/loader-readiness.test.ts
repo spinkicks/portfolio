@@ -166,6 +166,66 @@ test("the stepper never skips, never goes down, one step per call, at most 90 pe
   expect(s60.value).toBe(60);
 });
 
+test("below 60 frames per second the counter keeps up with wall-clock time at 60 steps per second", () => {
+  for (const fps of [5, 10, 20, 30, 45]) {
+    const s = new CounterStepper();
+    const frameMs = 1000 / fps;
+    let t = 1234; // the chase starts at the first frame
+    const t0 = t;
+    let prev = 0;
+    let reachedAt = -1;
+    for (let frame = 0; frame < 200 && s.value < 60; frame++) {
+      s.step(t, 60);
+      expect(s.value).toBeGreaterThanOrEqual(prev); // never goes down
+      prev = s.value;
+      // never more than one step behind 60 steps per second
+      expect(s.value).toBeGreaterThanOrEqual(Math.min(60, Math.floor(((t - t0) * 60) / 1000) - 1));
+      if (s.value >= 60) reachedAt = t - t0;
+      t += frameMs;
+    }
+    expect(reachedAt).toBeGreaterThanOrEqual(0);
+    // 00 to 60 takes one second of wall-clock time plus at most one frame, whatever the frame rate
+    expect(reachedAt).toBeLessThanOrEqual(1000 + frameMs);
+  }
+
+  // A freeze of 1.5 s in the middle of the chase is caught up in one frame
+  const s = new CounterStepper();
+  let t = 0;
+  for (let i = 0; i < 10; i++) {
+    t += 1000 / 30;
+    s.step(t, 60);
+  }
+  const before = s.value;
+  t += 1500;
+  s.step(t, 60);
+  expect(s.value).toBe(60);
+  expect(s.value).toBeGreaterThan(before + 1);
+
+  // Idle time is not banked: after a long idle at the target, a new target takes one step in its first frame
+  const idle = new CounterStepper();
+  idle.step(0, 10);
+  for (let i = 1; i < 12; i++) idle.step(i * 16.7, 10);
+  expect(idle.value).toBe(10);
+  expect(idle.step(60_000, 10)).toBe(false);
+  idle.step(60_016, 40);
+  expect(idle.value).toBe(11);
+});
+
+test("at 60 Hz and above the wall-clock rule never adds a step", () => {
+  for (const hz of [60, 75, 90, 120, 144, 165, 240]) {
+    const s = new CounterStepper();
+    let t = 0;
+    let steps = 0;
+    for (let frame = 0; frame < 4000 && s.value < 60; frame++) {
+      t += 1000 / hz;
+      const before = s.value;
+      if (s.step(t, 60)) steps++;
+      expect(s.value - before).toBeLessThanOrEqual(1);
+    }
+    expect(steps).toBe(60);
+  }
+});
+
 test("two-digit text", () => {
   expect([0, 4, 37, 60].map(twoDigits)).toEqual(["00", "04", "37", "60"]);
 });
