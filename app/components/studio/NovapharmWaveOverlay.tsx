@@ -15,7 +15,6 @@ export const NOVAPHARM_WAVE_SAMPLES = 48;
  * long, and the next scroll event wakes it. The water drift pauses while parked and
  * resumes from the same phase, so nothing jumps.
  */
-const WAVE_PARK_IDLE_MS = 100;
 
 /** Scroll distance (as a fraction of viewport height) over which the wave sweeps bottom -> top. */
 export const NOVAPHARM_WAVE_SPAN_VH = 0.96;
@@ -545,11 +544,6 @@ export default function NovapharmWaveOverlay({
     // styles this frame, so the read forced a style recalculation every frame. The scroll event
     // (which fires before the frame callbacks, with clean styles) keeps this copy current.
     let scrollYCache = window.scrollY;
-    // Parking (hardware tiers): the loop stops once scrollY has been still for WAVE_PARK_IDLE_MS.
-    let lastMoveMs = 0;
-    let lastActiveSy = -1;
-    let parkedAtMs: number | null = null;
-    let parkOffsetMs = 0;
 
     const clearPrewarmTimer = () => {
       if (prewarmTimerId !== null) {
@@ -809,10 +803,7 @@ export default function NovapharmWaveOverlay({
         }
       }
 
-      // Time since the page was last parked is not counted, so the drift resumes in place.
-      const timeSec = prefersReducedMotion
-        ? 0
-        : frameTime(nowMs - parkOffsetMs) * 0.001;
+      const timeSec = prefersReducedMotion ? 0 : frameTime(nowMs) * 0.001;
 
       let minNormY = 1;
       let maxNormY = 0;
@@ -842,33 +833,19 @@ export default function NovapharmWaveOverlay({
 
       drawLiquidCrest(timeSec, progress, stripTopCss, maxNormY);
 
-      // Keep smooth live water drift while the scroll position moves (or the shader is still
-      // linking); park once it has been still for WAVE_PARK_IDLE_MS. Scroll-driven on software.
-      if (sy !== lastActiveSy) {
-        lastActiveSy = sy;
-        lastMoveMs = nowMs;
-      }
-      const shaderPending = !programReady && !programFailed;
-      if (
-        !isSoftware &&
-        (!prefersReducedMotion || shaderPending) &&
-        (shaderPending || nowMs - lastMoveMs < WAVE_PARK_IDLE_MS)
-      ) {
+      // Keep the water drifting while any of it is on screen, at rest or not. The loop parks only
+      // on the paths above that return early: wave not yet entered (below), fully passed (above)
+      // or the tab hidden. Scroll-driven on software.
+      if (!isSoftware && (!prefersReducedMotion || (!programReady && !programFailed))) {
         rafId = window.requestAnimationFrame(renderFrame);
       } else {
-        if (!isSoftware && !prefersReducedMotion) parkedAtMs = nowMs;
         frameProbe.setActive(false);
       }
       frameProbe.end(t0, true);
     };
 
     const ensureRunning = () => {
-      lastMoveMs = performance.now();
       if (!rafId && !document.hidden) {
-        if (parkedAtMs !== null) {
-          parkOffsetMs += Math.max(0, lastMoveMs - parkedAtMs);
-          parkedAtMs = null;
-        }
         rafId = window.requestAnimationFrame(renderFrame);
         frameProbe.setActive(true);
       }
