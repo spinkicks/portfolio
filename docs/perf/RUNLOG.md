@@ -14,7 +14,8 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | P0-03 frame registry | Done, pushed | `2df8ec2`, `351322e`, `a628a86` (merge `57691c1`) | Pass with follow-ups (twice) |
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
 | P0-05 follow-up 2 | In progress on `perf/lane-0-hooks` | | |
-| P0-04 diagnostics overlay | In progress on `perf/lane-0-overlay` | | |
+| P0-04 diagnostics overlay | Committed on `perf/lane-0-overlay`, not merged | `d996929` | In progress |
+| P0-03 follow-up 2 (items 1 to 3 below) | In progress on `perf/lane-0-registry-2`, stacked on P0-04 | | |
 | P0-06 benchmark harness | In progress on `perf/lane-0-harness` | | |
 | P0-09 static guards | Committed on `perf/lane-0-guards`, not merged | `39d45d4` | In progress |
 | P0-07 visual baselines | Waits for P0-06 | | |
@@ -26,7 +27,7 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 
 These must close before Phase 0 ends.
 
-1. **Registry, worker start-up.** Under `?perf` each worker loads its registry chunk with a blocking `importScripts` (`core/perfWorker.ts`, the `import("./perfWorkerApi")` call), so worker start-up time includes the chunk fetch, and a request that never answers stalls the worker. Fix: load it only after the worker's own start-up has finished and its ready message is out. Runs after P0-04 merges, because both touch `core/perf*.ts`.
+1. **Registry, worker start-up.** Under `?perf` each worker loads its registry chunk with a blocking `importScripts` (`core/perfWorker.ts`, the `import("./perfWorkerApi")` call), so worker start-up time includes the chunk fetch, and a request that never answers stalls the worker. Fix: load it only after the worker's own start-up has finished and its ready message is out. In progress, stacked on the P0-04 commit because both touch `core/perf*.ts`.
 2. **Registry, hung request.** If the main-thread registry chunk request hangs instead of failing, `__perf.ready` never settles and the event queue fills to its cap (`core/perfProbe.ts`). Add a timeout. Same task as item 1.
 3. **Registry, minor.** A tick that straddles `reset()` keeps one tick and its cost. Same task.
 4. **Unexplained start-up interval.** In one cold run `hero-particles:tick@face` recorded a 1,659 ms interval during start-up. P0-10 investigates.
@@ -42,9 +43,9 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | Folder | Branch | Use |
 | --- | --- | --- |
 | (repository) | `perf/studio-v3` | Integration only: merges and documentation |
-| `wt-a` | `perf/lane-0-overlay` | P0-04 |
+| `wt-a` | `perf/lane-0-registry-2` | P0-03 follow-up 2 (branch `perf/lane-0-overlay` holds P0-04) |
 | `wt-b` | `perf/lane-0-harness` | P0-06 |
 | `wt-c` | `perf/lane-0-guards` | P0-09 |
 | `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
 | `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
-| `verify`, `verify-3` | detached | Verification |
+| `verify`, `verify-3` | detached | Verification (P0-09, P0-04) |
