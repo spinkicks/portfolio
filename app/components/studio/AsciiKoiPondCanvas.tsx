@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import {
   createSoftwareKoiPond,
@@ -9,6 +9,7 @@ import {
 import type {
   AsciiKoiPondEngine,
   KoiPondWorkerIn,
+  KoiRevealPx,
 } from "./asciiKoiPondWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 import { hooksField } from "./core/testHooksCore";
@@ -27,6 +28,11 @@ type KoiPondBridge = {
 
 const koiPondBridges = new WeakMap<HTMLCanvasElement, KoiPondBridge>();
 
+/** `?scissorProbe=1`: unrevealed rows are painted magenta (see CONVENTIONS.md). */
+function scissorProbeRequested(): boolean {
+  return new URLSearchParams(window.location.search).get("scissorProbe") === "1";
+}
+
 function measureCanvasMetrics(canvas: HTMLCanvasElement) {
   // Use clientWidth/clientHeight (immune to parent rotate(15deg) CSS transform)
   const cssWidth = Math.max(
@@ -44,7 +50,8 @@ function measureCanvasMetrics(canvas: HTMLCanvasElement) {
 function getOrCreateKoiPondWorker(
   canvas: HTMLCanvasElement,
   initialActive: boolean,
-  gpuTier: GpuTier
+  gpuTier: GpuTier,
+  initialReveal: KoiRevealPx
 ): KoiPondBridge | null {
   const existing = koiPondBridges.get(canvas);
   if (existing) {
@@ -89,6 +96,8 @@ function getOrCreateKoiPondWorker(
       dpr,
       active: initialActive,
       gpuTier,
+      revealPx: initialReveal,
+      ...(scissorProbeRequested() ? { scissorProbe: true } : null),
       ...(PERF ? { perf: true } : null),
       ...hooksField(),
     };
@@ -100,14 +109,23 @@ function getOrCreateKoiPondWorker(
   }
 }
 
+export type KoiRevealSetter = (revealPx: KoiRevealPx) => void;
+
 export default function AsciiKoiPondCanvas({
   active = true,
   ready = true,
   className = "pointer-events-none absolute inset-0 h-full w-full select-none",
+  revealRef,
 }: {
   active?: boolean;
   ready?: boolean;
   className?: string;
+  /**
+   * Hardware tiers: when given, the pond draws only the rows the owner reveals through
+   * the setter (CSS px from the canvas bottom, 0 = none, "all"), starting with none.
+   * Ignored on the software tier (it has its own cheap pond). Without it every row draws.
+   */
+  revealRef?: React.MutableRefObject<KoiRevealSetter | null>;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const activeRef = useRef(active);
@@ -190,9 +208,35 @@ export default function AsciiKoiPondCanvas({
       };
     }
 
-    const bridge = getOrCreateKoiPondWorker(canvas, initialEffectiveActive, gpuTier);
+    // The owner pushes the reveal through `revealRef`; until it does, nothing is revealed.
+    let revealPx: KoiRevealPx = revealRef ? 0 : "all";
+    const bridge = getOrCreateKoiPondWorker(
+      canvas,
+      initialEffectiveActive,
+      gpuTier,
+      revealPx
+    );
     let fallbackEngine: AsciiKoiPondEngine | null = null;
     let fallbackLastActive = initialEffectiveActive;
+
+    const setReveal: KoiRevealSetter = (next) => {
+      if (disposed || next === revealPx) return;
+      revealPx = next;
+      if (bridge) {
+        const msg: KoiPondWorkerIn = { type: "reveal", revealPx: next };
+        bridge.worker.postMessage(msg);
+      } else {
+        fallbackEngine?.setReveal(next);
+      }
+    };
+    if (revealRef) {
+      revealRef.current = setReveal;
+      // A reused bridge (StrictMode remount) may hold the previous mount's reveal.
+      if (bridge) {
+        const msg: KoiPondWorkerIn = { type: "reveal", revealPx };
+        bridge.worker.postMessage(msg);
+      }
+    }
 
     const sendPointer = (x: number, y: number) => {
       if (bridge) {
@@ -282,6 +326,8 @@ export default function AsciiKoiPondCanvas({
             dpr,
             active: effectiveActive,
             gpuTier,
+            revealPx,
+            scissorProbe: scissorProbeRequested(),
             ...(PERF ? { loopProbe, task } : null),
           });
           syncPointerListener(effectiveActive);
@@ -305,6 +351,9 @@ export default function AsciiKoiPondCanvas({
 
     return () => {
       disposed = true;
+      if (revealRef && revealRef.current === setReveal) {
+        revealRef.current = null;
+      }
       if (syncActiveRef.current === syncActive) {
         syncActiveRef.current = null;
       }
@@ -331,7 +380,7 @@ export default function AsciiKoiPondCanvas({
         fallbackEngine = null;
       }
     };
-  }, [ready]);
+  }, [ready, revealRef]);
 
   return <canvas ref={canvasRef} className={className} aria-hidden="true" />;
 }
