@@ -10,14 +10,15 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | --- | --- | --- | --- |
 | P0-01 docs correction | Done, pushed | `f85d7bd` | Checks re-run by the orchestrator |
 | P0-02 test server, lock, gates | Done, pushed | `4c9c6cf` | Pass with follow-ups |
-| P0-02 lock hardening | Round 2 in progress on `perf/lane-0-lock` | `c59b12c` (round 1) | Round 1 FAILED: two kill-safety defects under PID reuse. Not merged |
+| P0-02 lock hardening | Round 2 committed on `perf/lane-0-lock`, not merged | `c59b12c`, `31972eb` | Round 1 FAILED (two kill-safety defects under PID reuse). Round 2 in progress |
 | P0-03 frame registry | Done, pushed | `2df8ec2`, `351322e`, `a628a86` (merge `57691c1`) | Pass with follow-ups (twice) |
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
 | P0-05 follow-up 2 | In progress on `perf/lane-0-hooks` | | |
 | P0-04 diagnostics overlay | Committed on `perf/lane-0-overlay`, not merged | `d996929` | In progress |
 | P0-03 follow-up 2 (items 1 to 3 below) | In progress on `perf/lane-0-registry-2`, stacked on P0-04 | | |
 | P0-06 benchmark harness | In progress on `perf/lane-0-harness` | | |
-| P0-09 static guards | Committed on `perf/lane-0-guards`, not merged | `39d45d4` | In progress |
+| P0-09 static guards | Done, pushed | `39d45d4` (merge `f35ce0d`) | Pass with follow-ups |
+| P0-09 follow-up (ruling O11) | In progress on `perf/lane-0-guards` | | |
 | P0-07 visual baselines | Waits for P0-06 | | |
 | P0-08 structural tests | Waits for P0-06 | | |
 | P0-10 baseline report | Waits for all of the above | | |
@@ -31,7 +32,7 @@ These must close before Phase 0 ends.
 2. **Registry, hung request.** If the main-thread registry chunk request hangs instead of failing, `__perf.ready` never settles and the event queue fills to its cap (`core/perfProbe.ts`). Add a timeout. Same task as item 1.
 3. **Registry, minor.** A tick that straddles `reset()` keeps one tick and its cost. Same task.
 4. **Unexplained start-up interval.** In one cold run `hero-particles:tick@face` recorded a 1,659 ms interval during start-up. P0-10 investigates.
-5. **Budget headroom.** Budgets are measured size plus 5%. The P0-09 verifier is asked for the smallest headroom that does not fail falsely; ruling follows.
+5. **Guards.** Ruling O11: budget headroom drops from 5% to the larger of 1,024 B or 0.5%; raises need a recorded reason; the hot-path rule must follow calls (it misses 14 real hot-path reads in 8 files and its 2 current findings are false); the CSS patterns must cover Tailwind and shorthand forms. In progress.
 6. **After the hardened lock merges.** Remove landed scripts from `tests/perf/pending-scripts.json` (`test:unit`, `perf:budget`, the `perf:*` scripts), and regenerate the lint and CSS baselines after each lane merge with `node eslint-rules/collect-baseline.mjs`.
 7. **Lock fairness.** The lock does not serve waiters in arrival order; verifiers waited 60 to 80 minutes. Added to lock round 2.
 8. **`CONVENTIONS.md`.** Add the names from P0-09 and the hardened lock when they merge.
@@ -48,4 +49,5 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `wt-c` | `perf/lane-0-guards` | P0-09 |
 | `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
 | `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
-| `verify`, `verify-3` | detached | Verification (P0-09, P0-04) |
+| `verify` | detached | Free |
+| `verify-3`, `verify-4` | detached | Verification (P0-04, lock round 2) |

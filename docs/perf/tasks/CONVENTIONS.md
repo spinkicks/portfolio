@@ -309,3 +309,21 @@ Every floor proof (`docs/perf/floors/<layer-id>.md`) uses these headings, in thi
 P4-19 also writes `docs/perf/floors/SUMMARY.md` and `docs/perf/floors/whole-page.md`.
 
 **Budget unit.** Per-layer budgets in the Phase 4 briefs are milliseconds per frame at p99 on the `uncapped` profile: GPU time plus main-thread time attributable to the layer. Worker CPU time is a separate per-thread budget and is not added to an anchor's sum. The per-anchor sums live in P4-19. All budgets are proposals until the Phase 0 baseline (P0-10) revises them.
+
+## Static guards (P0-09)
+
+Ruling O11 in [`../DECISIONS.md`](../DECISIONS.md) governs these. Proof and per-file ceilings: [`../proofs/P0-09.md`](../proofs/P0-09.md).
+
+| Guard | Where | Run by |
+| --- | --- | --- |
+| Lint ratchet `perf/ratchet`: per-file counts of frame callbacks, scroll listeners and layout reads may not rise | `eslint-rules/perf-plugin.mjs`, ceilings in `eslint-rules/perf-ratchet-baseline.json` | `npm run lint` |
+| Hot-path rule `perf/no-layout-read-in-hot-path` | `eslint-rules/perf-plugin.mjs` | `npm run lint` |
+| CSS cost counts (`willChange`, `mask`, `backdrop`, `filterBlur`, `infiniteAnimation`) | `tests/unit/css-cost.test.ts`, ceilings in `tests/unit/css-cost-baseline.json` | `npm run test:unit` |
+| GPU tier table | `tests/unit/gpu-tier.test.ts` (calls the real `detectGpuTierFromContext`) | `npm run test:unit` |
+| Bundle and asset budgets | `tests/guards/budget.mjs`, budgets in `docs/perf/baseline/budgets.json` | `npm run gates -- "npm run perf:budget"` (needs a build) |
+
+- **Regenerate, never hand-edit:** `node eslint-rules/collect-baseline.mjs` (add `--check` to verify only) and `npm run gates -- "node tests/guards/budget.mjs --write" "npm run perf:budget"`. Both are deterministic. `--write` only lowers a budget.
+- **Budget item IDs:** `initial`, `three`, `worker:<face|face-sw|monolith|koi|wind|arena|mineral>`, `on-demand:<perf-api|perf-contexts|perf-worker-api|test-hooks-api>`, `worker-entry-total`, `studio-total`, `all-static-js`, `public/<path>`. An on-demand module found in the first download fails the budget. A marker that matches no chunk, or the wrong number of chunks, fails.
+- **A task that reduces a size or a count lowers the ceiling in the same commit.**
+- **Unit runner:** `playwright.unit.config.ts`; no browser, no server, about 30 s.
+- **Known limits until the P0-09 follow-up lands** (verifier findings): the hot-path rule does not follow calls; regenerating the lint baseline accepts increases; a file moved into `core/` leaves the ratchet; the CSS patterns miss most Tailwind and shorthand forms; `--raise` records no reason.
