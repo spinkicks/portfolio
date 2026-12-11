@@ -713,6 +713,7 @@ export default function ScrollMonolithSection({
   return (
     <section
       ref={runwayRef}
+      data-zone="monolith"
       aria-label="Highlights 3D Monolith"
       className="pointer-events-none relative z-10 h-[580lvh] w-full bg-transparent text-white"
     >

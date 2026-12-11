@@ -494,6 +494,7 @@ export default function StudioGalleryBackdrop({
   return (
     <div
       ref={rootRef}
+      data-zone="gallery"
       data-no-nested-scroll="true"
       className="pointer-events-auto relative z-[1] w-full overflow-x-clip bg-[#F7F4EC]"
     >

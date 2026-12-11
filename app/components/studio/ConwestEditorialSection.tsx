@@ -356,6 +356,7 @@ export default function ConwestEditorialSection({
   return (
     <section
       ref={sectionRef}
+      data-zone="editorial"
       aria-label="Editorial photography and engineering ethos"
       className="pointer-events-auto relative min-h-[calc(380lvh+var(--conwest-tail,0px))] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[calc(460lvh+var(--conwest-tail,0px))]"
       style={

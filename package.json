@@ -9,7 +9,18 @@
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "lint": "eslint",
     "test:parity": "playwright test tests/content-parity.spec.ts --workers=1",
-    "benchmark:animation-lag": "playwright test tests/animation-lag-benchmark.spec.ts --workers=1"
+    "benchmark:animation-lag": "playwright test tests/animation-lag-benchmark.spec.ts --workers=1",
+    "perf:serve": "node tests/perf/serve.mjs",
+    "gates": "node tests/perf/gates.mjs",
+    "test:studio": "playwright test -c playwright.studio.config.ts --project=studio --project=studio-phone --project=studio-gpu",
+    "test:unit": "playwright test -c playwright.unit.config.ts",
+    "test:visual": "playwright test -c playwright.studio.config.ts --project=visual --project=visual-phone tests/visual/stills.spec.ts",
+    "test:visual:update": "node tests/visual/update.mjs",
+    "perf:bench": "node tests/perf/run.mjs bench",
+    "perf:compare": "node tests/perf/run.mjs compare",
+    "perf:floor": "node tests/perf/run.mjs floor",
+    "perf:baseline:update": "node tests/perf/run.mjs baseline",
+    "perf:budget": "node tests/guards/budget.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^1.6.1",

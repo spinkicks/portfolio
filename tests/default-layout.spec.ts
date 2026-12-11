@@ -1,32 +1,33 @@
 import { expect, test } from "@playwright/test";
+import { openView, switchView, versionTrigger, viewMarker } from "./support/views";
 
 const baseUrl = process.env.PORTFOLIO_URL ?? "http://127.0.0.1:8422";
 
 /** Unique Terminal masthead copy; not present in the synthwave layout. */
 const TERMINAL_MASTHEAD = "visitor@spinkicks:~$";
 
-test("fresh visits default to synthwave and terminal requires an explicit switch", async ({
+test("fresh visits default to studio and other views require an explicit switch", async ({
   browser,
 }) => {
   for (let attempt = 0; attempt < 6; attempt += 1) {
     const context = await browser.newContext();
     const page = await context.newPage();
     await page.goto(baseUrl, { waitUntil: "commit" });
-    await expect(page.getByRole("button", { name: "Terminal view" })).toBeVisible();
+    await expect(versionTrigger(page)).toBeVisible({ timeout: 30_000 });
+    await expect(viewMarker(page, "v3")).toBeAttached();
     await context.close();
   }
 
   const context = await browser.newContext();
   const page = await context.newPage();
-  await page.goto(baseUrl, { waitUntil: "commit" });
+  await openView(page, "v1", baseUrl);
+  await expect(page.getByRole("banner").getByText(TERMINAL_MASTHEAD)).toBeVisible();
 
-  await page.getByRole("button", { name: "Terminal view" }).click();
-  // Preload keeps synthwave mounted; the switch control stays a button.
-  await expect(page.getByRole("link", { name: "Synthwave layout" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Synthwave layout" })).toBeVisible();
-
+  // The view is not persisted (`useState("studio")` in app/page.tsx).
   await page.reload({ waitUntil: "commit" });
-  await expect(page.getByRole("button", { name: "Terminal view" })).toBeVisible();
+  await expect(versionTrigger(page)).toBeVisible({ timeout: 30_000 });
+  await expect(viewMarker(page, "v3")).toBeAttached();
+  await expect(page.getByRole("banner").getByText(TERMINAL_MASTHEAD)).toHaveCount(0);
   await context.close();
 });
 
@@ -41,24 +42,19 @@ test("terminal layout and rain shader stay idle until the visitor switches", asy
   });
 
   await page.goto(baseUrl, { waitUntil: "load" });
-  await expect(page.getByRole("button", { name: "Terminal view" })).toBeVisible();
+  await expect(versionTrigger(page)).toBeVisible({ timeout: 30_000 });
   expect(matrixRainRequests).toEqual([]);
 
-  await page.getByRole("button", { name: "Terminal view" }).click();
-  await expect(
-    page.getByRole("button", { name: "Terminal view" }).or(page.getByRole("button", { name: "Synthwave layout" }))
-  ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Synthwave layout" })).toHaveCount(0);
+  await switchView(page, "v1");
   await expect(page.getByRole("banner").getByText(TERMINAL_MASTHEAD)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Synthwave layout" })).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Synthwave layout" }).click();
-  await expect(page.getByRole("button", { name: "Terminal view" })).toBeVisible();
+  await switchView(page, "v2");
+  await expect(viewMarker(page, "v2")).toBeVisible();
 });
 
 test("synthwave hero uses location without repeating the role", async ({ page }) => {
-  await page.goto(baseUrl, { waitUntil: "commit" });
+  await openView(page, "v2", baseUrl);
   const hero = page.locator(".hero-marquee");
 
   await expect(hero.getByText("Austin, TX", { exact: true })).toBeVisible();

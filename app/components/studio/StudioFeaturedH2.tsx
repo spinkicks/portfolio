@@ -1014,6 +1014,7 @@ export default function StudioFeaturedH2() {
     <section
       ref={sectionRef}
       data-no-nested-scroll="true"
+      data-zone="featured"
       aria-label="Projects"
       className="pointer-events-none relative z-0 min-h-[max(190lvh,calc(92lvh+480px))] w-full bg-transparent text-[#13202E] md:min-h-[480lvh]"
     >

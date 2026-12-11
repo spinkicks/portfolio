@@ -334,6 +334,7 @@ export default function MonumentRidgelineFooter() {
   return (
     <div
       ref={spacerRef}
+      data-zone="footer"
       className="pointer-events-none relative z-30 w-full"
       style={{
         marginTop: `-${TOTAL_SPACER_DVH}lvh`,
