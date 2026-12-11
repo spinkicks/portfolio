@@ -494,7 +494,7 @@ export default function ScrollMonolithSection({
       const runwayRect = runway.getBoundingClientRect();
       const runwayTop = runwayRect.top + window.scrollY;
       runwayIntersecting = runwayRect.bottom > 0 && runwayRect.top < nextVh;
-      // Runway is h-[580vh]; derive exact CSS 100vh in px so overlap & spin stay synced with -mt-[200vh]
+      // Runway is h-[580lvh]; derive exact CSS 100lvh in px so overlap & spin stay synced with -mt-[200lvh]
       const lvh = Math.max(runway.offsetHeight / 5.8, stableVh, 1);
       heroRevealStart = runwayTop + 4;
       // StudioFeaturedH2 overlaps the final 200vh of this runway so this stage stays pinned while it tilts flat
@@ -632,11 +632,11 @@ export default function ScrollMonolithSection({
     <section
       ref={runwayRef}
       aria-label="Highlights 3D Monolith"
-      className="pointer-events-none relative z-10 h-[580vh] w-full bg-transparent text-white"
+      className="pointer-events-none relative z-10 h-[580lvh] w-full bg-transparent text-white"
     >
       <div
         ref={stageRef}
-        className="pointer-events-none sticky top-0 h-dvh w-full overflow-hidden"
+        className="pointer-events-none sticky top-0 h-lvh w-full overflow-hidden"
       >
         {/* Flush Koi Pond + 3D Crystal Terrarium stage clipped dynamically along the rising Novapharm liquid wave */}
         <div
@@ -670,7 +670,7 @@ export default function ScrollMonolithSection({
           <canvas
             ref={canvasRef}
             aria-label="Interactive spinning 3D optical crystal botanical terrarium"
-            className="relative z-20 block h-[min(88dvh,780px)] w-[min(94vw,780px)] select-none"
+            className="relative z-20 block h-[min(86svh,780px)] w-[min(94vw,780px)] select-none"
           />
         </div>
 

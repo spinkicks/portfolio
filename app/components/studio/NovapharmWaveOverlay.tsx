@@ -322,8 +322,8 @@ export default function NovapharmWaveOverlay({
     let contextLost = false;
 
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
-    let vw = Math.max(1, window.innerWidth);
-    let vh = Math.max(1, window.innerHeight);
+    let vw = Math.max(1, canvas.clientWidth || window.innerWidth);
+    let vh = Math.max(1, canvas.clientHeight || window.innerHeight);
     let stableWaveVh = vh;
     let pw = vw;
     let ph = vh;
@@ -453,8 +453,8 @@ export default function NovapharmWaveOverlay({
     clipParts[NOVAPHARM_WAVE_SAMPLES + 2] = "0% 102%";
 
     const resizeCanvas = () => {
-      const nextVw = Math.max(1, window.innerWidth);
-      const nextVh = Math.max(1, window.innerHeight);
+      const nextVw = Math.max(1, canvas.clientWidth || window.innerWidth);
+      const nextVh = Math.max(1, canvas.clientHeight || window.innerHeight);
       if (
         !coarsePointer ||
         nextVw !== vw ||
@@ -693,6 +693,12 @@ export default function NovapharmWaveOverlay({
       }, 1200);
     }
 
+    const canvasRo =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(onResize)
+        : null;
+    canvasRo?.observe(canvas);
+
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onResize, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -703,6 +709,7 @@ export default function NovapharmWaveOverlay({
     return () => {
       clearPrewarmTimer();
       stopLoop();
+      canvasRo?.disconnect();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibilityChange);

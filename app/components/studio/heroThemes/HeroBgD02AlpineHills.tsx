@@ -885,11 +885,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <div
-            className="absolute inset-x-0 bottom-0 h-[25%] sm:hidden"
-            style={{ backgroundColor: "#3d6431" }}
-          />
-          <div className="absolute inset-0 -translate-y-[21%] sm:translate-y-0">
+          <div className="absolute inset-0 translate-y-[3%] sm:translate-y-0">
             <Image
               src="/hero/d02/mid-emerald-hills.webp"
               alt=""
@@ -918,14 +914,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <div
-            className="absolute inset-x-0 bottom-0 h-[28%] sm:hidden"
-            style={{
-              background:
-                "linear-gradient(105deg, #3c5b34 0%, #557343 45%, #7c8e58 78%, #a6ad78 100%)",
-            }}
-          />
-          <div className="absolute inset-0 -translate-y-[13%] [mask-image:linear-gradient(to_bottom,#000_0%,#000_88%,transparent_100%)] sm:translate-y-0 sm:[mask-image:none]">
+          <div className="absolute inset-0 -translate-y-[1%] sm:translate-y-0">
             <Image
               src="/hero/d02/fg-emerald-ridge.webp"
               alt=""

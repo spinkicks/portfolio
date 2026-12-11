@@ -109,14 +109,14 @@ export default function StudioSite({
       <SmoothScrollDamper />
       <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
-      <div className="relative z-0 h-[200vh] w-full bg-[#F7F4EC]">
-        {/* 98vh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}
+      <div className="relative z-0 h-[200lvh] w-full bg-[#041315]">
+        {/* 98lvh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}
         <div
           ref={heroSentinelRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[98vh]"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[98lvh]"
         />
-        <section className="sticky top-0 h-dvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]">
+        <section className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]">
           {/* Top-left copy-email utility & top-right view switchers — anchored inside Hero so they vanish cleanly under the rising liquid wave */}
           <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 sm:left-6 sm:top-6">
             <HeroCopyEmail />
@@ -162,9 +162,9 @@ export default function StudioSite({
       </div>
 
       {/* Novapharm liquid wave Koi Pond -> +15deg slanted crisp white paper Projects -> Recognition -> Conwest Editorial */}
-      <div className="pointer-events-none relative z-10 -mt-[200vh] w-full">
+      <div className="pointer-events-none relative z-10 -mt-[200lvh] w-full">
         <ScrollMonolithSection heroSettled={settled} />
-        <div className="pointer-events-none relative z-20 -mt-[200vh]">
+        <div className="pointer-events-none relative z-20 -mt-[200lvh]">
           <StudioSections />
           <div className="pointer-events-auto relative z-10 bg-white">
             <ConwestEditorialSection tailHoldVh={MONUMENT_FOOTER_RUNWAY_DVH} />

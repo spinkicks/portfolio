@@ -534,7 +534,7 @@ export default function StudioGalleryBackdrop({
             WebkitMaskSize: "100% 100%",
           }}
         >
-          <div className="sticky top-0 h-dvh w-full overflow-hidden">
+          <div className="sticky top-0 h-lvh w-full overflow-hidden">
             <canvas ref={skyCanvasRef} width={1} height={1} className="block h-full w-full" />
           </div>
         </div>

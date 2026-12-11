@@ -17,7 +17,6 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     paddingBlock: "0.08em",
     fontOpticalSizing: "auto",
     fontFeatureSettings: '"kern" 1, "liga" 1',
-    transform: "translateY(-5%)",
   };
 
   return (
@@ -37,7 +36,7 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     >
       {/* Monumental letterforms in evenly inked architectural dark-graphite */}
       <span
-        className="whitespace-nowrap text-center text-transparent"
+        className="translate-y-[7%] whitespace-nowrap text-center text-transparent sm:-translate-y-[5%]"
         style={{
           ...typeStyle,
           backgroundImage:

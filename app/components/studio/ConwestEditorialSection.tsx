@@ -344,14 +344,14 @@ export default function ConwestEditorialSection({
     <section
       ref={sectionRef}
       aria-label="Editorial photography and engineering ethos"
-      className="pointer-events-auto relative min-h-[calc(380vh+var(--conwest-tail,0px))] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[calc(460vh+var(--conwest-tail,0px))]"
+      className="pointer-events-auto relative min-h-[calc(380lvh+var(--conwest-tail,0px))] w-full overflow-x-clip bg-white text-[#1D1D1D] md:min-h-[calc(460lvh+var(--conwest-tail,0px))]"
       style={
         tailHoldVh > 0
-          ? ({ "--conwest-tail": `${tailHoldVh}vh` } as React.CSSProperties)
+          ? ({ "--conwest-tail": `${tailHoldVh}lvh` } as React.CSSProperties)
           : undefined
       }
     >
-      <div className="sticky top-0 grid h-dvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]">
+      <div className="sticky top-0 grid h-lvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]">
         {/* Background Editorial Headline (z-1) */}
         <h2
           ref={headlineRef}

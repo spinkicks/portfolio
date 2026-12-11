@@ -336,13 +336,13 @@ export default function MonumentRidgelineFooter() {
       ref={spacerRef}
       className="pointer-events-none relative z-30 w-full"
       style={{
-        marginTop: `-${TOTAL_SPACER_DVH}vh`,
-        height: `${TOTAL_SPACER_DVH}vh`,
+        marginTop: `-${TOTAL_SPACER_DVH}lvh`,
+        height: `${TOTAL_SPACER_DVH}lvh`,
       }}
     >
       <div
         ref={stickyRef}
-        className="sticky top-0 h-dvh w-full overflow-hidden"
+        className="sticky top-0 h-lvh w-full overflow-hidden"
       >
         {/* Soft outgoing dim veil (max 0.18) over Conwest's upper-half portraits */}
         <div
@@ -359,7 +359,7 @@ export default function MonumentRidgelineFooter() {
         {/* 1:1 monument.tv 6-vertex mountain-ridge polygonal reveal anchored to bottom half */}
         <div
           ref={clipRef}
-          className="absolute inset-x-0 bottom-0 z-10 h-[50svh] min-h-[360px] max-h-[520px] w-full border-t border-[#14211a]/10 bg-[#f3f8f5] will-change-[clip-path]"
+          className="absolute inset-x-0 bottom-0 z-10 h-[50lvh] min-h-[360px] max-h-[520px] w-full border-t border-[#14211a]/10 bg-[#f3f8f5] will-change-[clip-path]"
           style={{
             clipPath: INITIAL_POLYGON,
             visibility: "hidden",

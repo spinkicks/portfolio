@@ -401,6 +401,7 @@ layout(location = 4) in vec2 aPos;
 layout(location = 5) in vec2 aVel;
 
 uniform vec2 uScale;
+uniform float uOffsetY;
 uniform float uPointSizeBase;
 uniform float uTime;
 uniform float uMorphTime;
@@ -442,7 +443,7 @@ void main() {
     float disp = length(aPos - aHome);
     float energy = clamp(disp * 2.0 + length(aVel) * 0.35, 0.0, 1.0) * smoothstep(0.85, 1.0, morph);
     float microZ = 0.05 + age * 0.15 - energy * 0.45;
-    gl_Position = vec4(aPos * uScale, clamp(microZ, -0.95, 0.95), 1.0);
+    gl_Position = vec4(aPos * uScale + vec2(0.0, uOffsetY), clamp(microZ, -0.95, 0.95), 1.0);
     gl_PointSize = clamp(uPointSizeBase * mix(0.95, 0.48, age) * (0.7 + 0.5 * aSeed), 1.6, 8.5);
 
     float baseTone = mix(mix(0.14, 0.48, shade), 0.10, energy * 0.55);
@@ -459,7 +460,7 @@ void main() {
   }
 
   float microZ = (aSeed - 0.5) * 0.08 - energy * 0.52 - uVortex * energy * 0.25;
-  gl_Position = vec4(aPos * uScale, clamp(microZ, -0.95, 0.95), 1.0);
+  gl_Position = vec4(aPos * uScale + vec2(0.0, uOffsetY), clamp(microZ, -0.95, 0.95), 1.0);
 
   float grainVar = mix(0.84, 1.16, aSeed);
   float edgeScale = mix(1.0, 0.84, smoothstep(0.3, 0.9, loose));
@@ -606,6 +607,7 @@ export class FaceParticleEngine {
 
   private uRender: {
     scale: WebGLUniformLocation | null;
+    offsetY: WebGLUniformLocation | null;
     pointSizeBase: WebGLUniformLocation | null;
     time: WebGLUniformLocation | null;
     morphTime: WebGLUniformLocation | null;
@@ -617,6 +619,7 @@ export class FaceParticleEngine {
   private dpr = 1;
   private scaleX = 0.84;
   private scaleY = 0.84;
+  private offsetY = 0;
   private time = 0;
   private morphTime = 0;
   private smoothDt = 1 / 60;
@@ -688,6 +691,7 @@ export class FaceParticleEngine {
 
     this.uRender = {
       scale: gl.getUniformLocation(this.renderProg, "uScale"),
+      offsetY: gl.getUniformLocation(this.renderProg, "uOffsetY"),
       pointSizeBase: gl.getUniformLocation(this.renderProg, "uPointSizeBase"),
       time: gl.getUniformLocation(this.renderProg, "uTime"),
       morphTime: gl.getUniformLocation(this.renderProg, "uMorphTime"),
@@ -910,19 +914,28 @@ export class FaceParticleEngine {
     this.gl.viewport(0, 0, this.width, this.height);
 
     const aspect = this.width / Math.max(this.height, 1);
-    const fit = 0.86;
-    if (aspect >= 1.0) {
-      this.scaleX = fit / aspect;
-      this.scaleY = fit;
+    if (aspect >= 0.85) {
+      const fit = 0.86;
+      this.offsetY = 0;
+      if (aspect >= 1.0) {
+        this.scaleX = fit / aspect;
+        this.scaleY = fit;
+      } else {
+        this.scaleX = fit;
+        this.scaleY = fit * aspect;
+      }
     } else {
+      const fit = 0.98;
       this.scaleX = fit;
       this.scaleY = fit * aspect;
+      // Lower portrait bust on tall phones so torso settles between the low alpine hills
+      this.offsetY = -0.29;
     }
   }
 
   setPointerNdc(ndcX: number, ndcY: number, active: boolean) {
     const nx = ndcX / Math.max(this.scaleX, 1e-4);
-    const ny = ndcY / Math.max(this.scaleY, 1e-4);
+    const ny = (ndcY - this.offsetY) / Math.max(this.scaleY, 1e-4);
     this.targetPtrX = nx;
     this.targetPtrY = ny;
     this.pointerOver = active;
@@ -1007,6 +1020,7 @@ export class FaceParticleEngine {
 
     gl.useProgram(this.renderProg);
     gl.uniform2f(this.uRender.scale, this.scaleX, this.scaleY);
+    gl.uniform1f(this.uRender.offsetY, this.offsetY);
     gl.uniform1f(this.uRender.pointSizeBase, pointSizeBase);
     gl.uniform1f(this.uRender.time, time);
     gl.uniform1f(this.uRender.morphTime, morphTime);

@@ -849,8 +849,8 @@ export default function StudioFeaturedH2() {
     };
 
     const measure = () => {
-      const nextVw = Math.max(1, window.innerWidth);
-      const nextVh = Math.max(1, window.innerHeight);
+      const nextVw = Math.max(1, viewportEl.clientWidth || window.innerWidth);
+      const nextVh = Math.max(1, viewportEl.clientHeight || window.innerHeight);
       if (
         !coarsePointer ||
         nextVw !== lastMeasuredVw ||
@@ -1004,12 +1004,12 @@ export default function StudioFeaturedH2() {
       ref={sectionRef}
       data-no-nested-scroll="true"
       aria-label="Projects"
-      className="pointer-events-none relative min-h-[198vh] w-full bg-transparent text-[#13202E] md:min-h-[480vh]"
+      className="pointer-events-none relative min-h-[198lvh] w-full bg-transparent text-[#13202E] md:min-h-[480lvh]"
     >
       <div
         ref={viewportRef}
         style={{ contain: "layout style" }}
-        className="pointer-events-none sticky top-0 h-dvh w-full overflow-hidden [isolation:isolate]"
+        className="pointer-events-none sticky top-0 h-lvh w-full overflow-hidden [isolation:isolate]"
       >
         {/* 1:1 thelinestudio.com +15deg slanted Dawn Sky -> Kozo Washi paper sheet rising OVER the pinned Koi Pond */}
         <div
@@ -1030,7 +1030,7 @@ export default function StudioFeaturedH2() {
               backgroundColor: "#F7F4EC",
               backgroundImage:
                 "radial-gradient(66% 36% at 18% 4%, rgba(255, 255, 255, 0.56) 0%, rgba(235, 242, 247, 0) 74%), linear-gradient(180deg, #EBF2F7 0%, #F3F6F6 48%, #F7F4EC 100%)",
-              backgroundSize: "100% 100dvh, 100% 100dvh",
+              backgroundSize: "100% 100lvh, 100% 100lvh",
               backgroundRepeat: "no-repeat, no-repeat",
               backgroundPosition: "0 0, 0 0",
             }}
