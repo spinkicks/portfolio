@@ -1,10 +1,14 @@
 /**
  * Main-thread frame registry, synchronous part (P0-03). This is the only part
- * in the initial JS: mode detection, the loop registry and its hot path,
- * `task` / `count` / `mark` recording, `attachWorker`, and the prototype wraps
- * that must exist before the first canvas, observer or listener. Everything
- * else (`snapshot`, `reset`, `sync`, `debug`, context bookkeeping, listener
- * counts, LoAF) lives in `perfApi.ts`, imported on demand by `installPerf()`.
+ * in the initial JS: mode detection, `loopProbe` (probes that queue their
+ * calls with timestamps until `perfApi.ts` gives them the real hot path from
+ * `perfLoop.ts`), `task` / `count` / `mark` recording, `attachWorker`, and the
+ * prototype wraps that must exist before the first canvas, observer or
+ * listener. Everything else (`snapshot`, `reset`, `sync`, `debug`, loop
+ * statistics, context bookkeeping, listener counts, LoAF) lives in
+ * `perfApi.ts`, imported on demand by `installPerf()`. The pre-load queue is
+ * bounded (`QUEUE_MAX`); if `perfApi.ts` fails to load, the queue is dropped,
+ * a console warning names the cause and `__perf.ready` rejects.
  *
  * Off unless the page URL carries `?perf` (`?perf`, `?perf=1` → "overlay";
  * `?perf=headless` → "headless"). When off: no `window.__perf`, nothing is
@@ -16,8 +20,6 @@
  */
 
 import {
-  createLoopStats,
-  createProbe,
   NOOP_PROBE,
   type LoopKey,
   type LoopProbe,
@@ -65,14 +67,18 @@ export type WorkerRecord = {
 };
 
 /**
- * A raw event recorded by a wrap: `["c", canvas, type, ctx]` (context
+ * A raw event recorded by a wrap or a probe: `["p", key]` (probe created),
+ * `["b" | "e" | "s", id, t, args]` (begin, end, setActive), `["c", canvas, type, ctx]` (context
  * created), `["a" | "r", target, type, listener, options]` (listener added or
  * removed), `["m", record, data]` (worker message).
  */
 export type PerfEvent = unknown[];
 
+const QUEUE_MAX = 65536;
+
 /** Registry state shared with `perfApi.ts`. Populated only when `PERF`. */
 export const perfState = {
+  /** Filled by `perfApi.ts`. */
   loops: new Map<string, LoopStats>(),
   probes: new Map<string, LoopProbe>(),
   workers: [] as WorkerRecord[],
@@ -81,11 +87,16 @@ export const perfState = {
   tasks: [] as TaskStats[],
   io: { created: 0, disconnected: 0 },
   ro: { created: 0, disconnected: 0 },
-  /** Events recorded before `perfApi.ts` arrived, replayed in order when it does. */
+  /** Events recorded before `perfApi.ts` arrived, replayed in order when it does. At most `QUEUE_MAX`. */
   queue: [] as PerfEvent[],
-  /** Event sink; `perfApi.ts` replaces it with the real handler. */
+  /** Events not queued because the queue was full (`snapshot().queueDropped`). */
+  queueDropped: 0,
+  /** Event sink; `perfApi.ts` replaces it with the real handler, a failed import with a no-op. */
   emit: (event: PerfEvent) => {
-    perfState.queue.push(event);
+    if (perfState.queue.push(event) > QUEUE_MAX) {
+      perfState.queue.pop();
+      perfState.queueDropped++;
+    }
   },
   /** The unwrapped `addEventListener`, for the registry's own listeners. */
   nativeAdd: null as EventTarget["addEventListener"] | null,
@@ -96,14 +107,26 @@ let resolveSettled: () => void = () => {};
 // ---------------------------------------------------------------------------
 // Public API
 
+/**
+ * Until `perfApi.ts` arrives, a probe queues its calls with their timestamps
+ * (`["b" | "e" | "s", id, t, args]`); `perfApi.ts` replays them and replaces
+ * the probe's methods in place with the real ones (`perfLoop.ts`).
+ */
 export function loopProbe(key: Omit<LoopKey, "thread">): LoopProbe {
   if (!PERF) return NOOP_PROBE;
-  let probe = perfState.probes.get(key.id);
+  const id = key.id;
+  let probe = perfState.probes.get(id);
   if (!probe) {
-    const stats = createLoopStats({ id: key.id, layer: key.layer, thread: "main" });
-    perfState.loops.set(key.id, stats);
-    probe = createProbe(stats);
-    perfState.probes.set(key.id, probe);
+    const call =
+      (kind: string) =>
+      (...args: unknown[]) => {
+        const t = performance.now();
+        perfState.emit([kind, id, t, args]);
+        return t;
+      };
+    probe = { begin: call("b"), end: call("e"), setActive: call("s") };
+    perfState.probes.set(id, probe);
+    perfState.emit(["p", key]);
   }
   return probe;
 }
@@ -223,8 +246,20 @@ export function installPerf(): void {
   // `perfApi.ts` replays the queued events and adds snapshot, reset, sync and
   // debug to `api`. `ready`: Hero settled, API loaded, and every attached
   // worker has answered one flush (its first batch is in).
-  const loaded = import("./perfApi").then((m) => m.startPerfApi(api));
-  api.ready = Promise.all([settled, loaded]).then(() => (api.sync as () => Promise<void>)());
+  // If it never loads, drop the queue (and what it holds), stop queuing, warn,
+  // and reject `ready`.
+  const loaded = import("./perfApi").then(
+    (m) => m.startPerfApi(api),
+    (cause) => {
+      perfState.queue = [];
+      perfState.emit = () => {};
+      console.warn("[perf] perfApi failed to load; __perf.ready rejects", cause);
+      throw new Error(`[perf] perfApi failed to load: ${cause}`);
+    }
+  );
+  const ready = Promise.all([settled, loaded]).then(() => (api.sync as () => Promise<void>)());
+  ready.catch(() => {}); // rejects for whoever awaits it, never as an unhandled rejection
+  api.ready = ready;
   Object.defineProperty(globalThis, "__perf", {
     value: api,
     enumerable: false,
