@@ -573,9 +573,14 @@ if (isDedicatedWorker) {
       ]);
     }
 
-    // The bridge terminates this worker on "done": send the registry batch first.
-    if (perf) perf.handle({ type: "perfFlush" });
+    // The bridge terminates this worker on "done": send the registry batch first
+    // (it loads on demand; "done" follows once it has loaded or given up).
     const doneMsg: AwardsMineralWorkerOut = { type: "done" };
-    workerSelf.postMessage(doneMsg);
+    if (perf) {
+      perf.handle({ type: "perfFlush" });
+      void perf.loaded().then(() => workerSelf.postMessage(doneMsg));
+    } else {
+      workerSelf.postMessage(doneMsg);
+    }
   };
 }

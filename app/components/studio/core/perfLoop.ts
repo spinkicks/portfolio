@@ -78,6 +78,7 @@ export function createLoopStats(key: LoopKey): LoopStats {
     wakeMs: 0,
     pendingMs: -1,
     pendingResume: false,
+    resetAtMs: -Infinity,
   };
 }
 
@@ -108,6 +109,9 @@ export function beginTick(s: LoopStats, nowMs: number): number {
 
 /** End of the tick that began at `startMs`. Allocation-free. */
 export function recordTick(s: LoopStats, startMs: number, endMs: number, drew: boolean): void {
+  // Begun before the last reset: none of it counts (not the tick, its cost, or
+  // an interval from its begin).
+  if (startMs < s.resetAtMs) return;
   const gap = s.pendingMs;
   if (gap >= 0) {
     s.interval[bucketOf(gap)]++;
@@ -140,7 +144,9 @@ export function setLoopActive(s: LoopStats, a: boolean, nowMs: number): void {
   s.active = a;
 }
 
-export function resetLoopStats(s: LoopStats): void {
+/** Reset as of `nowMs`: a tick in progress then (begun earlier, ended later) is not counted. */
+export function resetLoopStats(s: LoopStats, nowMs: number): void {
+  s.resetAtMs = nowMs;
   s.ticks = 0;
   s.draws = 0;
   s.interval.fill(0);

@@ -28,6 +28,11 @@ type GlLike = { getExtension(name: string): unknown; isContextLost?: () => boole
 
 /** Called once by the shell when this module arrives. */
 export function startWorkerPerf(shell: WorkerPerfShell): void {
+  // From just before the shell's `importScripts` of this chunk to here: the
+  // time the registry load blocked this worker (P0-03 follow-up 2).
+  const startMs = performance.now();
+  const registryBlockMs = shell.blockAt === undefined ? null : startMs - shell.blockAt;
+  let registryReplayMs = 0;
   const { thread, post } = shell;
   const loops = new Map<string, LoopStats>();
   const probes = new Map<string, LoopProbe>();
@@ -39,6 +44,8 @@ export function startWorkerPerf(shell: WorkerPerfShell): void {
   let postedVersion = -1;
   let postedTicks = -1;
   let epoch = 0;
+  /** While replaying: the queued call's time (`perfReset` resets as of then); else -1. */
+  let replayAt = -1;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -66,6 +73,8 @@ export function startWorkerPerf(shell: WorkerPerfShell): void {
     sentAtMs: performance.now(),
     reason,
     epoch,
+    registryBlockMs,
+    registryReplayMs,
   });
 
   const send = (reason: PerfBatch["reason"]) => {
@@ -138,7 +147,8 @@ export function startWorkerPerf(shell: WorkerPerfShell): void {
       if (type === "perfReset") {
         const next = (msg as { epoch?: unknown }).epoch;
         epoch = typeof next === "number" ? next : epoch + 1;
-        for (const s of loops.values()) resetLoopStats(s);
+        const at = replayAt >= 0 ? replayAt : performance.now();
+        for (const s of loops.values()) resetLoopStats(s, at);
         tasks = [];
         counters = {};
         version++;
@@ -195,9 +205,9 @@ export function startWorkerPerf(shell: WorkerPerfShell): void {
   // Replay what the shell queued, in order, with the original timestamps.
   const queued = shell.q ?? [];
   shell.q = null;
-  const postHeld = shell.unhold();
   const statsByProbe = new Map<unknown, LoopStats>();
   for (const [t, name, args, probe] of queued as [number, string, unknown[], LoopProbe | undefined][]) {
+    replayAt = t;
     try {
       if (name === "p") {
         // A probe handed out before this module arrived gets its real methods in place.
@@ -215,8 +225,11 @@ export function startWorkerPerf(shell: WorkerPerfShell): void {
       // Counting must never break the worker.
     }
   }
+  replayAt = -1;
   if (shell.dropped > 0) perf.count("perf:queue-dropped", shell.dropped);
   shell.impl = perf;
-  postHeld();
+  registryReplayMs = performance.now() - startMs;
+  // A first batch at once: the main thread flushes only workers that have reported.
+  send("load");
   schedule();
 }
