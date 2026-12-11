@@ -16,13 +16,25 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | P0-05 follow-up 2 | Committed on `perf/lane-0-hooks`, not merged. Two size budgets missed (worker files 4,318 B over, first download +156 B); ruling waits for the verifier's per-visitor figures | `5be422f` | In progress |
 | P0-04 diagnostics overlay | Done, pushed | `d996929` (merge `1df1db2`) | Pass with follow-ups |
 | P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | Committed on `perf/lane-0-registry-2`, not merged | `6297495`, `ba6d913` | In progress |
-| P0-06 benchmark harness | In progress on `perf/lane-0-harness` | | |
+| P0-06 benchmark harness | Partly done on `perf/lane-0-harness`, not merged. The harness exists and its power-restore check passes, but no timing run was accepted: the machine was never quiet (13 to 44% background CPU against a 10% limit). Calibration, the noise floor and four self-test checks are held in `held/P0-06.md`. A crash-proof power restore is being added | `565447c` | Code review in progress |
 | P0-09 static guards | Done, pushed | `39d45d4` (merge `f35ce0d`) | Pass with follow-ups |
 | P0-09 follow-up (ruling O11) | In progress on `perf/lane-0-guards` | | |
 | P0-07 visual baselines | Waits for P0-06 | | |
 | P0-08 structural tests | Waits for P0-06 | | |
 | P0-10 baseline report | Waits for all of the above | | |
 | P0-11 CI wiring | Waits for P0-10 | | |
+
+## Order of work from here
+
+Measurement needs the machine to itself, so the rest of Phase 0 runs mostly one task at a time:
+
+1. Finish and merge what is in flight (test switches, registry and overlay fixes, guards follow-up, lock redesign).
+2. Quiet window: P0-06 calibration, noise floor and self-test, alone. Then its independent verification, alone.
+3. P0-07 visual baselines and P0-08 structural tests.
+4. P0-10 baseline report, alone (8 to 12 hours).
+5. P0-11 CI wiring.
+
+After every agent report the orchestrator reads the processor cap with `powercfg` and confirms it is 100% on AC and on battery.
 
 ## Open follow-ups
 
@@ -52,4 +64,4 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
 | `verify` | detached | Verification (P0-05 follow-up 2) |
 | `verify-3` | detached | Verification (registry and overlay follow-ups) |
-| `verify-4` | detached | Free |
+| `verify-4` | detached | Review (P0-06 harness) |
