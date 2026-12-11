@@ -76,8 +76,11 @@ export default function HeroCopyEmail() {
           : `Copy email ${identity.email}`
       }
       title={copied ? "Copied" : `Copy ${identity.email}`}
-      className="inline-flex min-h-10 cursor-pointer items-center gap-2 border border-black/15 bg-white/85 px-3 font-mono text-xs text-[#0A0B0F]/75 transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9"
+      className="inline-flex min-h-10 cursor-pointer items-center gap-2 border border-black/15 bg-white/85 px-2.5 font-mono text-xs text-[#0A0B0F]/75 backdrop-blur-sm transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:px-3"
     >
+      <span aria-live="polite">
+        {copied ? "Copied" : identity.email}
+      </span>
       {copied ? (
         <svg
           width="13"
@@ -110,16 +113,6 @@ export default function HeroCopyEmail() {
           <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
         </svg>
       )}
-      <span aria-live="polite">
-        {copied ? (
-          "Copied"
-        ) : (
-          <>
-            <span className="hidden sm:inline">{identity.email}</span>
-            <span className="sm:hidden">Copy email</span>
-          </>
-        )}
-      </span>
     </button>
   );
 }

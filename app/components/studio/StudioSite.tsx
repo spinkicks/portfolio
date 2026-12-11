@@ -14,6 +14,12 @@ import ScrollMonolithSection from "./ScrollMonolithSection";
 import SmoothScrollDamper from "./SmoothScrollDamper";
 import StudioEntryCurtain from "./StudioEntryCurtain";
 import StudioSections from "./StudioSections";
+import { identity } from "./studioData";
+import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
+
+const GITHUB_HREF =
+  identity.links.find((l) => l.label === "GitHub")?.href ??
+  "https://github.com/spinkicks";
 
 const HERO_D02_URLS = [
   "/hero/d02/sky-dawn.webp",
@@ -117,38 +123,43 @@ export default function StudioSite({
           className="pointer-events-none absolute inset-x-0 top-0 h-[98lvh]"
         />
         <section className="sticky top-0 h-lvh w-full overflow-hidden bg-[#C4D4E0] [isolation:isolate]">
-          {/* Top-left copy-email utility & top-right view switchers — anchored inside Hero so they vanish cleanly under the rising liquid wave */}
-          <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 sm:left-6 sm:top-6">
+          {/* Top-left copy-email + GitHub utility & top-right unified "v" switcher — anchored inside Hero so they vanish cleanly under the rising liquid wave */}
+          <div className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex items-center gap-2 sm:left-6 sm:top-6">
             <HeroCopyEmail />
+            <a
+              href={GITHUB_HREF}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub profile"
+              title="GitHub"
+              className="inline-flex min-h-10 cursor-pointer items-center gap-1.5 border border-black/15 bg-white/85 px-2.5 font-mono text-xs text-[#0A0B0F]/75 backdrop-blur-sm transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:px-3"
+            >
+              <span
+                aria-hidden="true"
+                className="h-3.5 w-3.5 shrink-0 bg-current"
+                style={{
+                  maskImage: 'url("/icons/github.svg")',
+                  WebkitMaskImage: 'url("/icons/github.svg")',
+                  maskSize: "contain",
+                  WebkitMaskSize: "contain",
+                  maskRepeat: "no-repeat",
+                  WebkitMaskRepeat: "no-repeat",
+                  maskPosition: "center",
+                  WebkitMaskPosition: "center",
+                }}
+              />
+              <span className="hidden min-[380px]:inline">GitHub</span>
+            </a>
           </div>
-          <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-30 flex gap-2 sm:right-6 sm:top-6">
-            <button
-              type="button"
-              onClick={onToSynthwave}
-              aria-label="Switch to v2 (Synthwave)"
-              title="Switch to v2 (Synthwave)"
-              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center border border-black/15 bg-white/85 px-3 font-mono text-xs text-[#0A0B0F]/75 transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:min-w-0"
-            >
-              v2
-            </button>
-            <button
-              type="button"
-              onClick={onToTerminal}
-              aria-label="Switch to v1 (Terminal)"
-              title="Switch to v1 (Terminal)"
-              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center border border-black/15 bg-white/85 px-3 font-mono text-xs text-[#0A0B0F]/75 transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:min-w-0"
-            >
-              v1
-            </button>
-            <button
-              type="button"
-              onClick={onToV0}
-              aria-label="Switch to v0 (Original)"
-              title="Switch to v0 (Original)"
-              className="inline-flex min-h-10 min-w-10 cursor-pointer items-center justify-center border border-black/15 bg-white/85 px-3 font-mono text-xs text-[#0A0B0F]/75 transition-colors hover:border-black/45 hover:text-[#0A0B0F] sm:min-h-9 sm:min-w-0"
-            >
-              v0
-            </button>
+          <div className="absolute right-4 top-[max(1rem,env(safe-area-inset-top))] z-40 sm:right-6 sm:top-6">
+            <VersionSwitcher
+              current="v3"
+              onSelect={(v: PortfolioVersion) => {
+                if (v === "v2") onToSynthwave();
+                else if (v === "v1") onToTerminal();
+                else if (v === "v0") onToV0();
+              }}
+            />
           </div>
 
           <HeroBgD02AlpineHills paused={heroPaused} settled={settled} />

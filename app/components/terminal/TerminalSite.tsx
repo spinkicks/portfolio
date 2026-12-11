@@ -6,6 +6,7 @@ import Console from "./Console";
 import { SECTIONS, type ConsoleCtx } from "./commands";
 import ShaderScene from "../scenes/ShaderScene";
 import { MATRIX_RAIN } from "../scenes/shadertoy/specs";
+import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
 import {
   awards,
   experience,
@@ -127,38 +128,16 @@ export default function TerminalSite({
           keeps the same control. Square and hairline rather than a pill: the
           position is what carries the consistency, the styling still belongs to
           whichever layout it is in. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-end gap-2 p-4 sm:p-7">
-        {onOpenStudio && (
-          <button
-            type="button"
-            onClick={onOpenStudio}
-            aria-label="Switch to v3 (Studio)"
-            title="Switch to v3 (Studio)"
-            className="pointer-events-auto inline-flex min-h-9 cursor-pointer items-center border border-line-soft bg-ink-900/70 px-3 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
-          >
-            v3
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onSwitch}
-          aria-label="Switch to v2 (Synthwave)"
-          title="Switch to v2 (Synthwave)"
-          className="pointer-events-auto inline-flex min-h-9 cursor-pointer items-center border border-line-soft bg-ink-900/70 px-3 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
-        >
-          v2
-        </button>
-        {onOpenV0 && (
-          <button
-            type="button"
-            onClick={onOpenV0}
-            aria-label="Switch to v0 (Original)"
-            title="Switch to v0 (Original)"
-            className="pointer-events-auto inline-flex min-h-9 cursor-pointer items-center border border-line-soft bg-ink-900/70 px-3 text-xs text-dim backdrop-blur transition-colors duration-150 hover:border-lime/50 hover:text-lime"
-          >
-            v0
-          </button>
-        )}
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex justify-end p-4 sm:p-6">
+        <VersionSwitcher
+          current="v1"
+          className="pointer-events-auto"
+          onSelect={(v: PortfolioVersion) => {
+            if (v === "v3") onOpenStudio?.();
+            else if (v === "v2") onSwitch();
+            else if (v === "v0") onOpenV0?.();
+          }}
+        />
       </div>
 
       <div className="relative z-10">

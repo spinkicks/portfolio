@@ -2,6 +2,7 @@
 
 import V0SynthMoon from "./V0SynthMoon";
 import V0TypingTest from "./V0TypingTest";
+import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
 
 const V0_SCOPED_CSS = `
 .v0-root {
@@ -173,34 +174,15 @@ export default function V0Site({
     <div className="v0-root">
       <style>{V0_SCOPED_CSS}</style>
 
-      <div className="fixed right-4 top-4 z-50 flex gap-2">
-        <button
-          type="button"
-          onClick={onToStudio}
-          aria-label="Switch to v3 (Studio)"
-          title="Switch to v3 (Studio)"
-          className="glass-card btn-glow rounded-lg px-3 py-1.5 font-mono text-xs text-cyan-200 transition hover:text-cyan-100"
-        >
-          v3
-        </button>
-        <button
-          type="button"
-          onClick={onToSynthwave}
-          aria-label="Switch to v2 (Synthwave)"
-          title="Switch to v2 (Synthwave)"
-          className="glass-card btn-glow rounded-lg px-3 py-1.5 font-mono text-xs text-cyan-200 transition hover:text-cyan-100"
-        >
-          v2
-        </button>
-        <button
-          type="button"
-          onClick={onToTerminal}
-          aria-label="Switch to v1 (Terminal)"
-          title="Switch to v1 (Terminal)"
-          className="glass-card btn-glow rounded-lg px-3 py-1.5 font-mono text-xs text-cyan-200 transition hover:text-cyan-100"
-        >
-          v1
-        </button>
+      <div className="fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-50 sm:right-6 sm:top-6">
+        <VersionSwitcher
+          current="v0"
+          onSelect={(v: PortfolioVersion) => {
+            if (v === "v3") onToStudio();
+            else if (v === "v2") onToSynthwave();
+            else if (v === "v1") onToTerminal();
+          }}
+        />
       </div>
 
       <main className="relative min-h-[300vh] overflow-x-hidden bg-black">

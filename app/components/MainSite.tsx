@@ -3,7 +3,8 @@
 import { ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ArrowUpRight, ChevronLeft, ChevronRight, Mail, Moon, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowUpRight, ChevronLeft, ChevronRight, Mail, X } from "lucide-react";
+import VersionSwitcher, { type PortfolioVersion } from "./VersionSwitcher";
 import {
   Backdrop,
   BackdropSwitch,
@@ -150,40 +151,14 @@ function TopNav({
       }`}
     >
       <SectionNav />
-      {onOpenStudio && (
-        <button
-          type="button"
-          onClick={onOpenStudio}
-          aria-label="Switch to v3 (Studio)"
-          title="Switch to v3 (Studio)"
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line-soft bg-ink-800/70 px-3.5 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-cyan hover:text-fg"
-        >
-          <Sparkles size={14} aria-hidden="true" />
-          v3
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={onSwitch}
-        aria-label="Switch to v1 (Terminal)"
-        title="Switch to v1 (Terminal)"
-        className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line-soft bg-ink-800/70 px-3.5 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-magenta hover:text-fg"
-      >
-        <Terminal size={14} aria-hidden="true" />
-        v1
-      </button>
-      {onOpenV0 && (
-        <button
-          type="button"
-          onClick={onOpenV0}
-          aria-label="Switch to v0 (Original)"
-          title="Switch to v0 (Original)"
-          className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border border-line-soft bg-ink-800/70 px-3.5 font-mono text-xs tracking-wide text-dim backdrop-blur transition-colors duration-200 hover:border-cyan hover:text-fg"
-        >
-          <Moon size={14} aria-hidden="true" />
-          v0
-        </button>
-      )}
+      <VersionSwitcher
+        current="v2"
+        onSelect={(v: PortfolioVersion) => {
+          if (v === "v3") onOpenStudio?.();
+          else if (v === "v1") onSwitch();
+          else if (v === "v0") onOpenV0?.();
+        }}
+      />
     </header>
   );
 }
