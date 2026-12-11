@@ -189,7 +189,85 @@ What this does not show: the cause. No headed trace was taken (it was planned an
 
 Not done: headed registry intervals (`?perf` per zone), headed trace, headed `?without=` passes. They were stopped when the owner returned.
 
-## 10. Limits of the evidence
+## 10. Real display after the fixes
+
+Same machine, same method as section 9 (headed Chrome started by the script with only a debugging port and a temporary profile, 1440x822 viewport, DPR 2, 120 Hz panel, touchpad stream through all zones, one visible window at a time, machine otherwise idle). BEFORE is the commit measured in sections 1 to 9; AFTER is the branch with the loading screen, the rewritten wheel smoothing, the warm-up scheduler, the wave fix and the hero fix. Power setting PROCTHROTTLEMAX was 100/100 (AC/DC) at the start and at the end. Passes alternate B, A, B, A, each after a fresh page load and 20 s left alone (the AFTER loader gone first). Only two passes per build fit the time budget: medians below are of two, so the range is the whole spread. A pass lasts about 50 s; "stall" means a gap of 50 ms or more between two rAF callbacks.
+
+### 10.1 BEFORE vs AFTER, settled, touchpad (fps of moving frames; frames over 17.2 ms; stalls of 50 ms or more: count, total ms)
+
+| zone | BEFORE fps | AFTER fps | BEFORE >17.2 ms | AFTER >17.2 ms | BEFORE stalls | AFTER stalls |
+|---|---|---|---|---|---|---|
+| hero | 107.7-109.8 | 93.1-105.5 | 2-4 | 4-50 | 0 | 0-1 (50 ms) |
+| monolith | 120 | 116.8-116.9 | 0 | 2-3 | 0 | 1-2 (125-183 ms) |
+| featured | 117-118.7 | 111.8-112.9 | 5-7 | 12-13 | 0-1 (67 ms) | 2-4 (150-266 ms) |
+| gallery | 107.9-114.6 | 99.7-104.2 | 5-18 | 6-9 | 1-4 (150-358 ms) | 0-2 (0-208 ms) |
+| editorial | 120 | 120 | 0 | 0 | 0 | 0 |
+| footer | 120 | 119.8-120 | 0 | 0 | 0 | 0 |
+
+Stalls per pass: BEFORE 5 (425 ms) and 1 (150 ms), all but one in the gallery (y 6621-7458, the Awards and pine bake region); AFTER 7 (599 ms) and 5 (383 ms), spread over monolith, featured and the gallery start (y 0-6879), longest 150 ms. Measured, not a win: the gallery stalls of 150 to 358 ms are gone or smaller, but the AFTER build has as many or more 50 to 125 ms stalls elsewhere, and the settled AFTER passes have slightly lower fps in hero, monolith, featured. With n=2 per build I cannot call that difference real, only that AFTER is not measurably better on a settled page. Input to first motion p50 was 21 ms BEFORE and 24-26 ms AFTER; the tail after the stream stops (smoothing) is 332 ms in both.
+
+### 10.2 AFTER, realistic first visit (fresh profile, loader gone, scroll starts 1 s later)
+
+| zone | fresh fps | fresh >17.2 | fresh stalls | warm-profile fps | warm >17.2 | warm stalls |
+|---|---|---|---|---|---|---|
+| hero | 105.7 | 8 | 2 (183 ms at y 304, 58 ms at y 1088) | 105.9 | 9 | 1 (108 ms at y 0) |
+| monolith | 120 | 0 | 0 | 120 | 0 | 0 |
+| featured | 118.7 | 4 | 2 (50 at y 3208, 58 at y 6279) | 119.8 | 0 | 0 |
+| gallery | 117.1 | 1 | 0 | 118 | 0 | 0 |
+| editorial, footer | 120 | 0 | 0 | 120 | 0 | 0 |
+
+One pass each. The first visit is as smooth as the settled passes or smoother, and the gallery entry has no stall at all (the warm-up scheduler works there). Remaining first-visit stalls are in the hero.
+
+### 10.3 AFTER with `?scroll=native` (damper off), settled, one pass
+
+| zone | fps | frames over 17.2 | stalls of 50 ms or more |
+|---|---|---|---|
+| hero | 101.1 | 13 | 7 (558 ms, y 50-663) |
+| monolith | 114.4 | 3 | 1 (142 ms) |
+| featured | 116.1 | 7 | 3 (184 ms) |
+| gallery | 108.5 | 3 | 4 (2267 ms, one of 1867 ms at y 7525) |
+| editorial / footer | 119.7 / 117.9 | 1 / 2 | 0 |
+
+Native scrolling does not remove the stalls: it changes them. Input to first motion falls to 14 ms (from 24-26) and the 332 ms smoothing tail becomes 18 ms, but the hero shows a burst of 50 to 75 ms frames at y 650 to 740 (also in the traced native pass, section 10.4), so those stalls are not bound to main-thread scrolling. The 1867 ms gallery stall at y 7525 appeared once and did not repeat in the traced native pass; its cause is not known (no trace of it exists).
+
+### 10.4 Headed traces and what each stall waited for
+
+Two traces with source maps (settled pass, realistic first visit), plus the native pass. Script: `tests/perf/scroll/an_stalls.mjs`. For each stall it sums the busy time of every thread inside the gap (renderer main, compositor, raster, GPU main, Viz, workers) and prints what the GPU main thread and the main thread were doing. Traces were taken with the CPU profiler on, so fps in these passes differs a little from 10.1.
+
+Every stall of 50 ms or more, with the thread that was busy for the whole gap:
+
+| pass | stall (ms at y, zone) | what was busy |
+|---|---|---|
+| settled | 58 at y 0 hero | renderer main, 61 ms inside one `FunctionCall` of the measurement rAF callback (no child event over 4 ms, no resolvable app function) |
+| settled | 58 at y 3208 featured | GPU main thread: `Program::MainLinkLoadEvent::wait` 42 ms (shader program link) + `CompileEvent::wait` 6 ms; renderer main 3 ms busy |
+| settled | 58 at y 6248 featured | GPU main thread: shader link wait 38 ms + compile wait 5 ms; renderer main 5 ms |
+| settled | 58 at y 6678 gallery | GPU main thread: shader link wait 29 ms + compile wait 5 ms; renderer main 6 ms |
+| first visit | 58 at y 0 hero | nothing busy (no pipeline frame in the window: the very first scroll frame waited for the compositor) |
+| first visit | 117 at y 0 hero | renderer main, 121 ms inside one `FunctionCall` (same pattern as the settled pass); GPU main 29 ms (shader link wait 20 ms) |
+| first visit | 59 at y 276 hero | Awards arena worker (`awardsArenaWorker.ts` / `awardsMineralWorker.ts`) busy the whole gap; GPU main thread busy 58 ms (link wait 21 ms, GPU task 34 ms) |
+| first visit | 192 at y 387 hero | the same two workers busy the whole gap; GPU main thread in one unbroken `GPUTask` of 189 ms; renderer main 6 ms |
+| first visit | 75 at y 3217 featured | GPU main: shader link wait 58 ms |
+| first visit | 67 at y 6287 featured | GPU main: shader link wait 40 ms |
+| first visit | 50 at y 6537 featured | GPU main: shader link wait 32 ms |
+| native | 9 stalls of 50-75 ms at y 651-743 hero, 1 of 75 at y 7184 | GPU main thread: `Graphics.Pipeline` 32-68 ms per frame, renderer main 3-4 ms, compositor 3 ms, raster 0 |
+| native | 58 at y 0 | renderer main 58 ms (program idle samples, no app function) |
+
+In no stall was the compositor thread, the raster workers or the Viz thread the busy one (each at most 9 ms). The renderer main thread was the busy one only for the y 0 first-frame stalls; in all the others it was idle (3 to 7 ms of 50 to 190).
+
+Ranked causes, settled plus first-visit traces (11 stalls, 850 ms total), total stalled time:
+
+1. GPU process waiting on shader program link (ANGLE D3D11, `Program::MainLinkLoadEvent::wait`): 366 ms in 6 stalls, at y 3208-3217 (Featured start), 6248-6287, 6537, 6678 (gallery entry). Not our script time: the renderer main thread was idle. The trace does not say which program is linked (the link is requested earlier than the frame that waits for it). Candidates by scroll position are the Featured heading and wave surfaces (`app/components/studio/StudioFeaturedH2.tsx`, `featuredH2/skyAtmosphere.ts`, `NovapharmWaveOverlay.tsx`) and the gallery backdrop sprites (`StudioGalleryBackdrop.tsx`, `galleryBackdrop/kozoAndSkySprites.ts`); not proven.
+2. A worker holding the GPU: 251 ms in 2 stalls (hero y 276 and 387, first visit only): the Awards arena start-up (`app/components/studio/awardsArenaWorker.ts`, `awardsMineralWorker.ts`, started from `AwardsThrowableMedallions.tsx`) produced a single 189 ms GPU task while the page was already scrolling. The warm-up scheduler is meant to pause during scrolling, but this task, once started, is not interruptible.
+3. Renderer main thread inside the measurement rAF callback at the first frame of a scroll: 175 ms in 2 stalls (y 0). The slow frame is charged to my rAF probe (it reads `scrollY`), and the trace shows no child event, so I cannot tell a real layout or style cost on the first scroll frame from a probe artifact. Treat as unattributed.
+4. Nothing busy: 58 ms in 1 stall (first scroll frame, y 0).
+
+Native pass only: GPU `Graphics.Pipeline` frames of 32-68 ms at hero y 650-743 (508 ms in 9 stalls): the app frames running were `CloudShader.tsx` and `AsciiKoiPondCanvas.tsx`. The burst is GPU-bound; why the damper pass does not show it is not established (a difference in scroll speed or timing is possible).
+
+### 10.5 What was not done
+
+Three passes per build (two only), a BEFORE first-visit pass, a BEFORE trace, identification of which shader program is linked in cause 1 (needs GPU-process command-buffer ids), a repeat of the 1867 ms native stall, and a check with the instrumentation rAF probe removed (cause 3).
+
+## 11. Limits of the evidence
 
 - **Costs** (busy ms, task lengths, thread busy, forced style, layers, listeners, long tasks, decodes, attribution deltas) are measured and valid on this machine and GPU; they come from a headless Chrome with the real GPU and the same code paths as a visitor on this laptop. Numbers are from a loaded machine and vary pass to pass; ranges are given where there were several passes.
 - **Frame pacing** in headless is not a display. The page ran its requestAnimationFrame at 8.3 ms, but headless has no physical display to present to, so "120 fps, zero missed frames outside the gallery" is not a pacing claim. The only frame-pacing numbers are in section 9, from one headed window on the real panel, with other work possibly running; positions of the stalls changed between passes.

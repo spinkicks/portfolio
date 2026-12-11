@@ -46,7 +46,8 @@ export function analyse(f) {
   // presented-frame view: all rAF intervals while the page is moving (any frame with |dy|>0.01 or within 150 ms of one)
   const mv = {}; { let lastMove = -1e9; for (let i = 1; i < fr.length; i++) { const dt = fr[i][0] - fr[i - 1][0]; if (Math.abs(fr[i][1] - fr[i - 1][1]) > 0.01) lastMove = fr[i][0]; if (fr[i][0] - lastMove > 150) continue; const z = zoneOf(fr[i][1]); (mv[z] ??= { dts: [] }).dts.push(dt); } }
   res.moving = Object.fromEntries(ZR.map(([z]) => { const a = mv[z]?.dts; if (!a) return [z, null]; const mean = a.reduce((x, y) => x + y, 0) / a.length; return [z, { n: a.length, fps: +(1000 / mean).toFixed(1), p50: +q(a, .5).toFixed(2), p95: +q(a, .95).toFixed(2), p99: +q(a, .99).toFixed(2), max: +Math.max(...a).toFixed(1), gt9: a.filter((x) => x > 9).length, gt17: a.filter((x) => x > 17.2).length, gt33: a.filter((x) => x > 33.4).length }]; }));
-  const stalls = []; for (let i = 1; i < fr.length; i++) { const dt = fr[i][0] - fr[i - 1][0]; if (dt > 25) stalls.push([+dt.toFixed(0), Math.round(fr[i][1])]); } res.stalls = stalls.sort((a, b) => b[0] - a[0]).slice(0, 12);
+  const stalls = []; for (let i = 1; i < fr.length; i++) { const dt = fr[i][0] - fr[i - 1][0]; if (dt > 25) stalls.push([+dt.toFixed(0), Math.round(fr[i][1])]); } res.stalls50 = []; for (let i = 1; i < fr.length; i++) { const dt = fr[i][0] - fr[i - 1][0]; if (dt >= 50) res.stalls50.push({ ms: Math.round(dt), y: Math.round(fr[i][1]), zone: zoneOf(fr[i][1]) }); }
+  res.stalls = stalls.sort((a, b) => b[0] - a[0]).slice(0, 12);
   if (r.rec.loaf) { res.loaf = r.rec.loaf.filter((e) => e[1] >= 50).map((e) => ({ y: null, startMs: Math.round(e[0]), dur: Math.round(e[1]), block: Math.round(e[2]), scripts: (e[5] || []).map((x) => x.slice(0, 4).join(" ")).slice(0, 2) })); res.loafCount = r.rec.loaf.length; }
   res.meta = { dpr: r.meta && r.meta.dpr, iw: r.meta && r.meta.iw, ih: r.meta && r.meta.ih, renderer: r.meta && r.meta.renderer, scale: r.dsfScale, headed: r.headed };
   res.totalMs = r.totalMs; res.downDoneMs = r.downDoneMs;
@@ -55,4 +56,4 @@ export function analyse(f) {
   res.dyFractional = dys.filter((d) => Math.abs(d - Math.round(d)) > 0.01).length / dys.length;
   return res;
 }
-if (process.argv[2]) console.log(JSON.stringify(analyse(process.argv[2]), null, 1));
+if (process.argv[2] && /an_instr2\.mjs$/.test(process.argv[1])) console.log(JSON.stringify(analyse(process.argv[2]), null, 1));
