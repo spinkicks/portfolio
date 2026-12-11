@@ -327,3 +327,14 @@ Ruling O11 in [`../DECISIONS.md`](../DECISIONS.md) governs these. Proof and per-
 - **A task that reduces a size or a count lowers the ceiling in the same commit.**
 - **Unit runner:** `playwright.unit.config.ts`; no browser, no server, about 30 s.
 - **Known limits until the P0-09 follow-up lands** (verifier findings): the hot-path rule does not follow calls; regenerating the lint baseline accepts increases; a file moved into `core/` leaves the ratchet; the CSS patterns miss most Tailwind and shorthand forms; `--raise` records no reason.
+
+## Diagnostics overlay (P0-04)
+
+Proof: [`../proofs/P0-04.md`](../proofs/P0-04.md).
+
+- **Modules:** `core/perfOverlay.ts` (`mountPerfOverlay`, `OVERLAY_MARKER`) and `core/perfReport.ts` (`buildReport`, `formatReport`, `REPORT_SCHEMA`, `COMMON_RATES`). `core/perfApi.ts` imports the overlay on demand and exports the types `PerfSnapshot` and `PerfApi`. The overlay loads only with `?perf`, never with `?perf=headless`.
+- **DOM marker:** `[data-perf-overlay="perf-overlay-v1"]`, plain DOM in a shadow root.
+- **Its own loops:** `perf-overlay:raf` (every frame while open, 2 per second while minimized) and `perf-overlay:tick` (1 Hz), under layer `diagnostics`. Subtract them from any measurement taken with the overlay open; benchmarks use `?perf=headless`, where the overlay adds nothing.
+- **Report schema 1 keys:** `schema, date, build, browser, os, display, device, memory, contexts, totals, loops, longFrames, scroll{zone,under,scrollY}, switches, registry`. The report never contains the URL, user agent, referrer, cookies, storage, locale, time zone or any text from the site. The most identifying field is `device.renderer` (the GPU string).
+- **Tests:** `tests/studio/perf-overlay.spec.ts`, log prefix `[perf-overlay]`.
+- **Registry listener count:** about one load in eight counts 428 listeners instead of 290, because React attaches its 138 root listeners before or after the registry installs. Do not assert on the absolute count until P0-03 follow-up 2 lands.

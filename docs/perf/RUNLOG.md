@@ -14,8 +14,8 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | P0-03 frame registry | Done, pushed | `2df8ec2`, `351322e`, `a628a86` (merge `57691c1`) | Pass with follow-ups (twice) |
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
 | P0-05 follow-up 2 | In progress on `perf/lane-0-hooks` | | |
-| P0-04 diagnostics overlay | Committed on `perf/lane-0-overlay`, not merged | `d996929` | In progress |
-| P0-03 follow-up 2 (items 1 to 3 below) | In progress on `perf/lane-0-registry-2`, stacked on P0-04 | | |
+| P0-04 diagnostics overlay | Done, pushed | `d996929` (merge `1df1db2`) | Pass with follow-ups |
+| P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | In progress on `perf/lane-0-registry-2` | | |
 | P0-06 benchmark harness | In progress on `perf/lane-0-harness` | | |
 | P0-09 static guards | Done, pushed | `39d45d4` (merge `f35ce0d`) | Pass with follow-ups |
 | P0-09 follow-up (ruling O11) | In progress on `perf/lane-0-guards` | | |
@@ -35,6 +35,7 @@ These must close before Phase 0 ends.
 5. **Guards.** Ruling O11: budget headroom drops from 5% to the larger of 1,024 B or 0.5%; raises need a recorded reason; the hot-path rule must follow calls (it misses 14 real hot-path reads in 8 files and its 2 current findings are false); the CSS patterns must cover Tailwind and shorthand forms. In progress.
 6. **After the hardened lock merges.** Remove landed scripts from `tests/perf/pending-scripts.json` (`test:unit`, `perf:budget`, the `perf:*` scripts), and regenerate the lint and CSS baselines after each lane merge with `node eslint-rules/collect-baseline.mjs`.
 7. **Lock fairness.** The lock does not serve waiters in arrival order; verifiers waited 60 to 80 minutes. Added to lock round 2.
+9. **Overlay.** From its verification: a synchronous clipboard failure is uncaught; a 150 ms stall is nearly invisible in the panel; loops that run only during input read as jank; the "over" zone wording is sometimes inverted; the first updates after load cost 14 to 19 ms; phone landscape gets small buttons; the listener count varies between loads (a registry counting issue). In progress with item 1.
 8. **`CONVENTIONS.md`.** Add the names from P0-09 and the hardened lock when they merge.
 
 ## Checkouts
@@ -50,4 +51,5 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
 | `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
 | `verify` | detached | Free |
-| `verify-3`, `verify-4` | detached | Verification (P0-04, lock round 2) |
+| `verify-3` | detached | Free |
+| `verify-4` | detached | Verification (lock round 2) |
