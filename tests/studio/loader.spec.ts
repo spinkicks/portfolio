@@ -36,6 +36,9 @@ const COUNTER_LOG_SCRIPT = () => {
 
 async function open(page: Page, query = "") {
   await page.goto(`/${query}`, { waitUntil: "commit" });
+  // After "commit" the document can still be empty: a wait for `[data-loader]` to be gone
+  // would pass before the loader's markup arrived and the test would run during the loader.
+  await page.waitForLoadState("domcontentloaded");
 }
 
 async function loaderState(page: Page): Promise<LoaderState> {
