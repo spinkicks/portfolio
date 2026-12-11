@@ -48,6 +48,23 @@ export function evaluateNovapharmWaveY(
   return baseY - amp * combined;
 }
 
+/** Largest |combined| of `evaluateNovapharmWaveY` over every `u` and `timeSec`. */
+const NOVAPHARM_WAVE_COMBINED_MAX = (1 + 0.34 + 0.14) / 1.38;
+
+/**
+ * Highest crest row (normalized viewport height, 0 = top) the wave can reach at
+ * `progress`, whatever `u` and `timeSec` are: `baseY - amp * max|combined|`.
+ * The clip polygon only joins sampled crest points, so no row above this value
+ * is ever revealed. Koi and terrarium use it to draw only the revealed rows.
+ */
+export function novapharmWaveRevealTopNorm(progress: number): number {
+  const p = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+  const baseY = 1.08 - p * 1.17;
+  const env = Math.sin(p * Math.PI);
+  const amp = 0.072 * Math.pow(Math.max(env, 0), 0.78);
+  return baseY - amp * NOVAPHARM_WAVE_COMBINED_MAX;
+}
+
 const VERTEX_SHADER_SRC = `#version 300 es
 precision highp float;
 

@@ -23,6 +23,9 @@ import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 // and 0ms instant pause to 0% CPU/GPU via `setActive`.
 // ============================================================================
 
+/** Rows the wave has revealed: CSS px from the canvas bottom, 0 = none, "all" = every row. */
+export type KoiRevealPx = number | "all";
+
 export type KoiPondWorkerIn =
   | {
       type: "init";
@@ -37,12 +40,20 @@ export type KoiPondWorkerIn =
       perf?: boolean;
       /** Present only when a P0-05 test parameter is set. */
       hooks?: TestHooks;
+      /** Revealed rows at start (CSS px from the canvas bottom, or "all"); default "all". */
+      revealPx?: KoiRevealPx;
+      /** Present (true) only under `?scissorProbe=1`: unrevealed rows are painted magenta. */
+      scissorProbe?: boolean;
     }
   | {
       type: "resize";
       cssWidth: number;
       cssHeight: number;
       dpr: number;
+    }
+  | {
+      type: "reveal";
+      revealPx: KoiRevealPx;
     }
   | {
       type: "setActive";
@@ -1346,6 +1357,10 @@ export interface AsciiKoiPondEngineOptions {
   dpr: number;
   active: boolean;
   gpuTier?: GpuTier;
+  /** Revealed rows at start; default "all". */
+  revealPx?: KoiRevealPx;
+  /** `?scissorProbe=1`: unrevealed rows are painted magenta. */
+  scissorProbe?: boolean;
   /** Frame registry hooks (P0-03); absent unless `?perf`. */
   loopProbe?: LoopProbeFactory;
   task?: (id: string, ms: number) => void;
@@ -1403,6 +1418,9 @@ export class AsciiKoiPondEngine {
   private mouseEnergy = 0;
 
   private active = false;
+  /** CSS px the wave has revealed from the canvas bottom (0 = nothing, so no loop), or "all". */
+  private revealPx: KoiRevealPx = "all";
+  private readonly scissorProbe: boolean;
   private disposed = false;
   private contextLost = false;
   private hasRenderedOnce = false;
@@ -1434,7 +1452,7 @@ export class AsciiKoiPondEngine {
     if (this.initGLResources()) {
       this.applyResize();
       this.startAssetLoads();
-      if (this.active) {
+      if (this.isLooping()) {
         this.startLoop();
       }
     }
@@ -1443,7 +1461,7 @@ export class AsciiKoiPondEngine {
   private readonly onFrame = (now: number) => {
     const t0 = this.probe.begin();
     this.rafId = 0;
-    if (this.disposed || !this.active || this.contextLost) {
+    if (this.disposed || !this.isLooping() || this.contextLost) {
       this.probe.setActive(false);
       this.probe.end(t0, false);
       return;
@@ -1466,7 +1484,7 @@ export class AsciiKoiPondEngine {
         : 0.016
     );
     this.lastNow = now;
-    this.renderPass(dt);
+    this.renderPass(dt, this.revealRows());
 
     this.rafId = self.requestAnimationFrame(this.onFrame);
     this.probe.end(t0, true);
@@ -1483,6 +1501,8 @@ export class AsciiKoiPondEngine {
     this.cssHeight = Math.max(1, Math.round(options.cssHeight || 1));
     this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
     this.active = options.active;
+    this.revealPx = options.revealPx ?? "all";
+    this.scissorProbe = options.scissorProbe === true;
     this.probe = options.loopProbe
       ? options.loopProbe({ id: "koi:frame", layer: "koi" })
       : NOOP_PROBE;
@@ -1522,7 +1542,7 @@ export class AsciiKoiPondEngine {
     this.applyResize();
     this.startAssetLoads();
 
-    if (this.active) {
+    if (this.isLooping()) {
       this.startLoop();
     }
   }
@@ -1662,7 +1682,7 @@ export class AsciiKoiPondEngine {
             } else {
               this.pendingUploads.push(item);
             }
-            if (!this.active) {
+            if (!this.isLooping()) {
               this.scheduleIdleUploadDrain();
             }
           })
@@ -1671,7 +1691,7 @@ export class AsciiKoiPondEngine {
             if (gen === this.uploadGeneration && !this.disposed) {
               this.settledLoads += 1;
               if (
-                !this.active &&
+                !this.isLooping() &&
                 this.pendingUploads.length === 0 &&
                 this.settledLoads >= ASSET_MANIFEST.length
               ) {
@@ -1696,7 +1716,7 @@ export class AsciiKoiPondEngine {
           } else {
             this.pendingUploads.push(item);
           }
-          if (!this.active) {
+          if (!this.isLooping()) {
             this.scheduleIdleUploadDrain();
           }
         };
@@ -1730,7 +1750,7 @@ export class AsciiKoiPondEngine {
     if (
       this.disposed ||
       this.contextLost ||
-      this.active ||
+      this.isLooping() ||
       this.idleUploadTimer !== null ||
       this.pendingUploads.length === 0
     ) {
@@ -1739,7 +1759,7 @@ export class AsciiKoiPondEngine {
     // Stagger 1 GPU texture upload + mipmap generation every 20ms while pre-warming offscreen
     this.idleUploadTimer = setTimeout(() => {
       this.idleUploadTimer = null;
-      if (this.disposed || this.contextLost || this.active) return;
+      if (this.disposed || this.contextLost || this.isLooping()) return;
 
       this.drainOneUpload();
 
@@ -1848,7 +1868,7 @@ export class AsciiKoiPondEngine {
     this.dpr = nextDpr;
     this.applyResize();
 
-    if (!this.active && this.hasRenderedOnce && !this.contextLost) {
+    if (!this.isLooping() && this.hasRenderedOnce && !this.contextLost) {
       this.renderPass(0);
     }
   }
@@ -1857,13 +1877,33 @@ export class AsciiKoiPondEngine {
     if (this.disposed) return;
     this.mouseX = x;
     this.mouseY = y;
-    this.mouseEnergy = 1.0;
+    // A ripple kicked while nothing is drawn would have decayed before the wave shows it.
+    if (this.isLooping()) this.mouseEnergy = 1.0;
   }
 
   public setActive(active: boolean): void {
     if (this.disposed || active === this.active) return;
     this.active = active;
-    if (active) {
+    this.syncLoop();
+  }
+
+  /**
+   * Rows the wave has revealed (CSS px from the canvas bottom, or "all"). The loop
+   * runs only while some row is revealed, and each frame draws only those rows.
+   */
+  public setReveal(revealPx: KoiRevealPx): void {
+    if (this.disposed || revealPx === this.revealPx) return;
+    this.revealPx = revealPx;
+    this.syncLoop();
+  }
+
+  /** In the visible range (`active`) with at least one revealed row. */
+  private isLooping(): boolean {
+    return this.active && this.revealPx !== 0;
+  }
+
+  private syncLoop(): void {
+    if (this.isLooping()) {
       this.clearIdleUploadTimer();
       this.startLoop();
     } else {
@@ -1874,8 +1914,14 @@ export class AsciiKoiPondEngine {
     }
   }
 
+  /** Revealed rows in device px from the bottom (`heightPx` = the whole canvas). */
+  private revealRows(): number {
+    if (this.revealPx === "all") return this.heightPx;
+    return Math.min(this.heightPx, Math.max(0, Math.ceil(this.revealPx * this.dpr)));
+  }
+
   private startLoop(): void {
-    if (this.disposed || this.contextLost || !this.active || !this.gl || this.rafId) {
+    if (this.disposed || this.contextLost || !this.isLooping() || !this.gl || this.rafId) {
       return;
     }
     this.lastNow = 0;
@@ -1894,8 +1940,10 @@ export class AsciiKoiPondEngine {
   /** Plain-object loop state for the `debugState` message (P0-03). */
   public debugState(): Record<string, unknown> {
     return {
-      active: this.active && this.rafId !== 0,
+      active: this.isLooping() && this.rafId !== 0,
       wantsActive: this.active,
+      revealPx: this.revealPx,
+      revealRows: this.revealRows(),
       tier: this.gpuTier,
       canvas: { w: this.canvas.width, h: this.canvas.height },
       cssWidth: this.cssWidth,
@@ -1907,7 +1955,11 @@ export class AsciiKoiPondEngine {
     };
   }
 
-  private renderPass(dt: number): void {
+  /**
+   * One frame. `rowsPx` (device px from the bottom) restricts both passes to the rows
+   * the wave has revealed; the default draws the whole canvas (warm-up frames).
+   */
+  private renderPass(dt: number, rowsPx: number = this.heightPx): void {
     const gl = this.gl;
     if (
       !gl ||
@@ -1972,9 +2024,27 @@ export class AsciiKoiPondEngine {
 
     gl.bindVertexArray(this.vao);
 
+    const scissored = rowsPx < this.heightPx;
+    if (this.scissorProbe) {
+      // `?scissorProbe=1`: any revealed row that is not redrawn shows as magenta.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(1, 0, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
     // PASS 1: Render live painterly scene + material IDs to SCENE_FBO (2x cell grid)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
     gl.viewport(0, 0, this.sceneW, this.sceneH);
+    if (scissored) {
+      // The composite reads scene texels up to 3 rows above its last cell (Sobel).
+      const sceneRows = Math.min(
+        this.sceneH,
+        2 * Math.ceil(rowsPx / this.cellPx) + 4
+      );
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, 0, this.sceneW, sceneRows);
+    }
     gl.useProgram(this.sceneProgram);
     gl.uniform2f(this.locSceneSize, this.sceneW, this.sceneH);
     gl.uniform2f(this.locViewportSize, this.widthPx, this.heightPx);
@@ -1989,12 +2059,16 @@ export class AsciiKoiPondEngine {
     // PASS 2: Directional woven dual-color ASCII composite to screen
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.widthPx, this.heightPx);
+    if (scissored) {
+      gl.scissor(0, 0, this.widthPx, rowsPx);
+    }
     gl.useProgram(this.compProgram);
     gl.uniform1f(this.locCompCellPx, this.cellPx);
     gl.uniform2i(this.locCompGridSize, this.cols, this.rows);
     gl.uniform2i(this.locCompSceneSize, this.sceneW, this.sceneH);
     gl.uniform1f(this.locCompTime, this.elapsed);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (scissored) gl.disable(gl.SCISSOR_TEST);
 
     this.hasRenderedOnce = true;
   }
@@ -2064,11 +2138,16 @@ if (isWorkerScope) {
           dpr: msg.dpr,
           active: msg.active,
           gpuTier: msg.gpuTier,
+          revealPx: msg.revealPx,
+          scissorProbe: msg.scissorProbe,
           ...(perf ? { loopProbe: perf.loopProbe, task: perf.task } : null),
         });
         break;
       case "resize":
         engine?.resize(msg.cssWidth, msg.cssHeight, msg.dpr);
+        break;
+      case "reveal":
+        engine?.setReveal(msg.revealPx);
         break;
       case "setActive":
         engine?.setActive(msg.active);

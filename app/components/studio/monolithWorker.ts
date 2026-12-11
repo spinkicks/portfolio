@@ -27,6 +27,8 @@ export type MonolithWorkerIn =
       perf?: boolean;
       /** Present only when a P0-05 test parameter is set. */
       hooks?: TestHooks;
+      /** Present (true) only under `?scissorProbe=1`: unrevealed rows are painted magenta. */
+      scissorProbe?: boolean;
     }
   | {
       type: "textures";
@@ -59,6 +61,11 @@ export type MonolithWorkerIn =
   | {
       type: "visibility";
       inView: boolean;
+    }
+  | {
+      /** Rows the wave has revealed: CSS px from the canvas bottom, 0 = none, "all" = every row. */
+      type: "reveal";
+      revealPx: number | "all";
     }
   | {
       type: "dispose";
@@ -182,6 +189,9 @@ let canvasDpr = 1;
 let rafId = 0;
 let disposed = false;
 let inView = false;
+/** CSS px the wave has revealed from the canvas bottom (0 = nothing, so no loop) or "all". */
+let revealPx: number | "all" = 0;
+let scissorProbe = false;
 let targetAngleY = -0.28;
 let currentAngleY = -0.28;
 let dragOffsetY = 0;
@@ -204,6 +214,11 @@ function getMonolithDprCap(): number {
 /** `?only=terrarium&null=1` (P0-05): `renderer.clear()` to `NULL_FILL` instead of the scene. */
 let nullFill = false;
 
+/** In the visible range with at least one revealed row: the loop runs and draws. */
+function isDrawing(): boolean {
+  return inView && revealPx !== 0;
+}
+
 function present(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
   if (nullFill) {
     r.setClearColor(new THREE.Color(NULL_FILL), 1);
@@ -211,6 +226,25 @@ function present(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
     return;
   }
   r.render(s, c);
+}
+
+/** One frame of the loop: only the rows the wave has revealed (scissor), or all rows. */
+function presentRevealed(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
+  if (nullFill || revealPx === "all" || revealPx >= canvasH) {
+    present(r, s, c);
+    return;
+  }
+  if (scissorProbe) {
+    r.setScissorTest(false);
+    r.setClearColor(0xff00ff, 1);
+    r.clear();
+    r.setClearColor(0x000000, 0);
+  }
+  // Three floors the scissor in device px; one extra CSS px keeps the last row.
+  r.setScissor(0, 0, canvasW, Math.min(canvasH, revealPx + 1));
+  r.setScissorTest(true);
+  r.render(s, c);
+  r.setScissorTest(false);
 }
 
 function renderOnce() {
@@ -228,7 +262,7 @@ function tick(now: number) {
   const t0 = tickProbe.begin();
   if (
     disposed ||
-    !inView ||
+    !isDrawing() ||
     !sceneCompiled ||
     contextLost ||
     !renderer ||
@@ -293,7 +327,7 @@ function tick(now: number) {
   chassis?.update(tSec, viewAngleY);
   dioramas?.update(tSec, dt);
 
-  present(renderer, scene, camera);
+  presentRevealed(renderer, scene, camera);
 
   if (
     gpuTier === "software" &&
@@ -317,7 +351,7 @@ function startLoop() {
   if (
     !rafId &&
     !disposed &&
-    inView &&
+    isDrawing() &&
     sceneCompiled &&
     !contextLost &&
     renderer
@@ -378,7 +412,8 @@ async function stageRemainingChambers(gen: number) {
       renderer.compile(chamberRoot, camera, scene);
     }
     if (disposed || contextLost || gen !== initGen) return;
-    if (!inView) {
+    // Warm frame (upload, first draw) while nothing is drawn yet, so the wave reveals a ready chamber.
+    if (!isDrawing()) {
       renderOnce();
     }
   }
@@ -538,7 +573,7 @@ async function initScene(
     // Wall time from init to compiled scene, async shader compile included.
     if (perf) perf.task("terrarium:scene-build", performance.now() - perfT0);
     renderOnce();
-    if (inView) {
+    if (isDrawing()) {
       startLoop();
     }
 
@@ -657,6 +692,7 @@ if (isDedicatedWorker) {
       case "init":
         if (holdForHooks(msg.hooks, e)) return;
         nullFill = layerNull("terrarium");
+        scissorProbe = msg.scissorProbe === true;
         if (msg.perf && !perf) {
           perf = createWorkerPerf("monolith", (m) => self.postMessage(m));
           tickProbe = perf.loopProbe({ id: "terrarium:tick", layer: "terrarium" });
@@ -670,6 +706,7 @@ if (isDedicatedWorker) {
             dprCap: getMonolithDprCap(),
             cadenceMs: gpuTier === "software" ? 62 : gpuTier === "low" ? 32 : 15.5,
             inView,
+            revealPx,
             sceneCompiled,
             contextLost,
           }));
@@ -692,17 +729,17 @@ if (isDedicatedWorker) {
           renderer.setSize(canvasW, canvasH, false);
           camera.aspect = canvasW / canvasH;
           updateCameraDistance();
-          if (inView) renderOnce();
+          if (isDrawing()) renderOnce();
         }
         break;
       case "scroll":
         targetAngleY = msg.targetAngleY;
-        if (!rafId && inView && sceneCompiled) startLoop();
+        if (!rafId && isDrawing() && sceneCompiled) startLoop();
         break;
       case "pointer":
         pointerX = msg.nx;
         pointerY = msg.ny;
-        if (!rafId && inView && sceneCompiled && gpuTier === "software") {
+        if (!rafId && isDrawing() && sceneCompiled && gpuTier === "software") {
           startLoop();
         }
         break;
@@ -714,11 +751,16 @@ if (isDedicatedWorker) {
         } else if (dragging) {
           dragVelY = 0;
         }
-        if (!rafId && inView && sceneCompiled) startLoop();
+        if (!rafId && isDrawing() && sceneCompiled) startLoop();
         break;
       case "visibility":
         inView = msg.inView;
-        if (inView) startLoop();
+        if (isDrawing()) startLoop();
+        else stopLoop();
+        break;
+      case "reveal":
+        revealPx = msg.revealPx;
+        if (isDrawing()) startLoop();
         else stopLoop();
         break;
       case "dispose":
