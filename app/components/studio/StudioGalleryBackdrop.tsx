@@ -495,7 +495,7 @@ export default function StudioGalleryBackdrop({
     <div
       ref={rootRef}
       data-no-nested-scroll="true"
-      className="pointer-events-auto relative w-full overflow-x-clip bg-[#F7F4EC]"
+      className="pointer-events-auto relative z-[1] w-full overflow-x-clip bg-[#F7F4EC]"
     >
       <style>{FOG_KEYFRAMES_CSS}</style>
 

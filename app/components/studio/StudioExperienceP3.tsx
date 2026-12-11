@@ -21,7 +21,6 @@ const FONT_SERIF = "var(--font-cormorant), Georgia, serif";
 const FONT_SANS = "var(--font-geist-sans), system-ui, sans-serif";
 
 const SPRING_EASE = "cubic-bezier(0.22, 1, 0.36, 1)";
-const TUCK_EXIT_MS = 235;
 const RESTING_TRANSITION = `transform 540ms ${SPRING_EASE}, opacity 440ms ${SPRING_EASE}, background-color 480ms ${SPRING_EASE}, box-shadow 520ms ${SPRING_EASE}`;
 
 interface StackSlot {
@@ -117,19 +116,6 @@ const STACK_SLOTS: readonly StackSlot[] = [
     shadow: "none",
   },
 ] as const;
-
-type TuckPhase = "releasing" | "exiting" | "parking";
-
-interface TuckState {
-  cardIdx: number;
-  phase: TuckPhase;
-  startX: number;
-  startY: number;
-  startRot: number;
-  exitX: number;
-  exitY: number;
-  exitRot: number;
-}
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -266,14 +252,13 @@ export default function StudioExperienceP3() {
   const [order, setOrder] = useState<number[]>(() =>
     buildCyclicOrder(0, count),
   );
-  const [tucking, setTucking] = useState<TuckState | null>(null);
+  const [exitingIds, setExitingIds] = useState<number[]>([]);
   const [isFrontHovered, setIsFrontHovered] = useState(false);
 
   const orderRef = useRef<number[]>(order);
-  const tuckTimerRef = useRef<number | null>(null);
-  const tuckRafRef = useRef<number | null>(null);
-  const returnTimerRef = useRef<number | null>(null);
-  const suppressClickTimerRef = useRef<number | null>(null);
+  const deckRef = useRef<HTMLDivElement | null>(null);
+  const activeAnimsRef = useRef<Map<number, Animation>>(new Map());
+  const suppressClickUntilRef = useRef<number>(0);
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
   const indexButtonRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
@@ -284,8 +269,6 @@ export default function StudioExperienceP3() {
   const dragRef = useRef<{
     active: boolean;
     pointerId: number | null;
-    pointerType: string;
-    intentLocked: "none" | "horizontal" | "vertical";
     cardIdx: number;
     startX: number;
     startY: number;
@@ -295,12 +278,9 @@ export default function StudioExperienceP3() {
     rot: number;
     startTime: number;
     moved: boolean;
-    suppressNextClick: boolean;
   }>({
     active: false,
     pointerId: null,
-    pointerType: "mouse",
-    intentLocked: "none",
     cardIdx: -1,
     startX: 0,
     startY: 0,
@@ -310,45 +290,32 @@ export default function StudioExperienceP3() {
     rot: 0,
     startTime: 0,
     moved: false,
-    suppressNextClick: false,
   });
 
-  const clearTuckTimer = useCallback(() => {
-    if (tuckTimerRef.current !== null) {
-      window.clearTimeout(tuckTimerRef.current);
-      tuckTimerRef.current = null;
-    }
-  }, []);
-
-  const clearTuckRaf = useCallback(() => {
-    if (tuckRafRef.current !== null) {
-      window.cancelAnimationFrame(tuckRafRef.current);
-      tuckRafRef.current = null;
-    }
-  }, []);
-
-  const clearReturnTimer = useCallback(() => {
-    if (returnTimerRef.current !== null) {
-      window.clearTimeout(returnTimerRef.current);
-      returnTimerRef.current = null;
-    }
-  }, []);
-
-  const clearSuppressClickTimer = useCallback(() => {
-    if (suppressClickTimerRef.current !== null) {
-      window.clearTimeout(suppressClickTimerRef.current);
-      suppressClickTimerRef.current = null;
+  const cancelCardAnim = useCallback((cardIdx: number) => {
+    const anim = activeAnimsRef.current.get(cardIdx);
+    if (!anim) return;
+    activeAnimsRef.current.delete(cardIdx);
+    try {
+      anim.cancel();
+    } catch {
+      // Ignore if animation is already finished or detached
     }
   }, []);
 
   useEffect(() => {
+    const anims = activeAnimsRef.current;
     return () => {
-      clearTuckTimer();
-      clearTuckRaf();
-      clearReturnTimer();
-      clearSuppressClickTimer();
+      for (const anim of anims.values()) {
+        try {
+          anim.cancel();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      anims.clear();
     };
-  }, [clearReturnTimer, clearSuppressClickTimer, clearTuckRaf, clearTuckTimer]);
+  }, []);
 
   const clearCardInlineDrag = useCallback((cardIdx: number) => {
     const el = cardRefs.current[cardIdx];
@@ -357,88 +324,53 @@ export default function StudioExperienceP3() {
     el.style.transform = "";
   }, []);
 
-  useEffect(() => {
-    if (!tucking) return;
-
-    if (tucking.phase === "releasing") {
-      clearTuckRaf();
-      const targetCardIdx = tucking.cardIdx;
-      tuckRafRef.current = window.requestAnimationFrame(() => {
-        tuckRafRef.current = null;
-        // Keep the release transform intact right into the "exiting" React commit
-        // so CSS transition interpolates strictly startX -> exitX with zero snap-back.
-        setTucking((prev) =>
-          prev &&
-          prev.cardIdx === targetCardIdx &&
-          prev.phase === "releasing"
-            ? { ...prev, phase: "exiting" }
-            : prev,
-        );
-      });
-      return () => {
-        clearTuckRaf();
+  const runCardSpringBack = useCallback(
+    (cardIdx: number, fromTransform: string) => {
+      clearCardInlineDrag(cardIdx);
+      const el = cardRefs.current[cardIdx];
+      if (!el || prefersReducedMotion || typeof el.animate !== "function") {
+        return;
+      }
+      cancelCardAnim(cardIdx);
+      const anim = el.animate(
+        [{ transform: fromTransform }, { transform: getRestingTransform(0, false) }],
+        { duration: 340, easing: SPRING_EASE },
+      );
+      activeAnimsRef.current.set(cardIdx, anim);
+      const clearIfCurrent = () => {
+        if (activeAnimsRef.current.get(cardIdx) === anim) {
+          activeAnimsRef.current.delete(cardIdx);
+        }
       };
-    }
-
-    if (tucking.phase === "exiting") {
-      clearTuckTimer();
-      const targetCardIdx = tucking.cardIdx;
-      tuckTimerRef.current = window.setTimeout(() => {
-        tuckTimerRef.current = null;
-        setTucking((prev) =>
-          prev && prev.cardIdx === targetCardIdx && prev.phase === "exiting"
-            ? { ...prev, phase: "parking" }
-            : prev,
-        );
-      }, TUCK_EXIT_MS);
-      return () => {
-        clearTuckTimer();
-      };
-    }
-
-    if (tucking.phase === "parking") {
-      clearTuckRaf();
-      const targetCardIdx = tucking.cardIdx;
-      tuckRafRef.current = window.requestAnimationFrame(() => {
-        tuckRafRef.current = window.requestAnimationFrame(() => {
-          tuckRafRef.current = null;
-          setTucking((prev) =>
-            prev && prev.cardIdx === targetCardIdx && prev.phase === "parking"
-              ? null
-              : prev,
-          );
-        });
-      });
-      return () => {
-        clearTuckRaf();
-      };
-    }
-  }, [clearCardInlineDrag, clearTuckRaf, clearTuckTimer, tucking]);
+      anim.onfinish = clearIfCurrent;
+      anim.oncancel = clearIfCurrent;
+    },
+    [cancelCardAnim, clearCardInlineDrag, prefersReducedMotion],
+  );
 
   const bringToFront = useCallback(
     (targetIdx: number) => {
       if (targetIdx < 0 || targetIdx >= count) return;
-      clearTuckTimer();
-      clearTuckRaf();
-      clearReturnTimer();
-      clearCardInlineDrag(orderRef.current[0]);
+      const currentFront = orderRef.current[0];
+      cancelCardAnim(currentFront);
+      cancelCardAnim(targetIdx);
+      clearCardInlineDrag(currentFront);
       clearCardInlineDrag(targetIdx);
-      setTucking(null);
-      if (orderRef.current[0] === targetIdx) return;
+      setExitingIds((prev) =>
+        prev.includes(targetIdx) ? prev.filter((id) => id !== targetIdx) : prev,
+      );
+      if (currentFront === targetIdx) return;
       setIsFrontHovered(false);
       const nextOrder = buildCyclicOrder(targetIdx, count);
       orderRef.current = nextOrder;
       setOrder(nextOrder);
     },
-    [clearCardInlineDrag, clearReturnTimer, clearTuckRaf, clearTuckTimer, count],
+    [cancelCardAnim, clearCardInlineDrag, count],
   );
 
   const sendFrontToBack = useCallback(
     (flick?: { dx: number; dy: number; moveY: number; rot: number }) => {
       if (count <= 1) return;
-      clearTuckTimer();
-      clearTuckRaf();
-      clearReturnTimer();
       setIsFrontHovered(false);
 
       const prev = orderRef.current;
@@ -447,49 +379,209 @@ export default function StudioExperienceP3() {
       orderRef.current = nextOrder;
       setOrder(nextOrder);
 
-      if (prefersReducedMotion) {
-        clearCardInlineDrag(departingIdx);
-        setTucking(null);
+      clearCardInlineDrag(departingIdx);
+      cancelCardAnim(departingIdx);
+
+      const el = cardRefs.current[departingIdx];
+      if (prefersReducedMotion || !el || typeof el.animate !== "function") {
         return;
       }
 
-      let startX = 0;
-      let startY = 0;
-      let startRot = 0;
-      let exitX = -76;
-      let exitY = 104;
-      let exitRot = -5;
+      const startTransform = flick
+        ? formatDragTransform(flick.dx, flick.moveY, flick.rot)
+        : getRestingTransform(0, false);
+
+      let exitX = -110;
+      let exitY = 96;
+      let exitRot = -7;
 
       if (flick) {
-        startX = flick.dx;
-        startY = flick.moveY;
-        startRot = flick.rot;
-        const mag = Math.hypot(flick.dx, flick.moveY) || 1;
-        exitX = clamp(flick.dx + (flick.dx / mag) * 86, -240, 240);
-        exitY = clamp(flick.moveY + (flick.moveY / mag) * 64, -150, 175);
-        exitRot = clamp(exitX * 0.055, -14, 14);
+        const dirX = flick.dx !== 0 ? Math.sign(flick.dx) : -1;
+        exitX = clamp(flick.dx + dirX * 150, -320, 320);
+        exitY = clamp(flick.moveY + 26, -130, 160);
+        exitRot = clamp(exitX * 0.055, -16, 16);
       }
 
-      setTucking({
-        cardIdx: departingIdx,
-        phase: "releasing",
-        startX,
-        startY,
-        startRot,
-        exitX,
-        exitY,
-        exitRot,
-      });
+      const exitTransform = `translate3d(${exitX.toFixed(1)}px, ${exitY.toFixed(1)}px, 28px) rotate(${exitRot.toFixed(2)}deg) scale(0.94)`;
+
+      setExitingIds((prevIds) =>
+        prevIds.includes(departingIdx) ? prevIds : [...prevIds, departingIdx],
+      );
+
+      const anim = el.animate(
+        [
+          { transform: startTransform, opacity: 1 },
+          { transform: exitTransform, opacity: 0 },
+        ],
+        { duration: 240, easing: SPRING_EASE, fill: "forwards" },
+      );
+      activeAnimsRef.current.set(departingIdx, anim);
+
+      const finish = () => {
+        if (activeAnimsRef.current.get(departingIdx) === anim) {
+          activeAnimsRef.current.delete(departingIdx);
+        }
+        try {
+          anim.cancel();
+        } catch {
+          // Ignore if already cancelled
+        }
+        setExitingIds((prevIds) =>
+          prevIds.includes(departingIdx)
+            ? prevIds.filter((id) => id !== departingIdx)
+            : prevIds,
+        );
+      };
+      anim.onfinish = finish;
+      anim.oncancel = () => {
+        if (activeAnimsRef.current.get(departingIdx) === anim) {
+          activeAnimsRef.current.delete(departingIdx);
+        }
+      };
     },
-    [
-      clearCardInlineDrag,
-      clearReturnTimer,
-      clearTuckRaf,
-      clearTuckTimer,
-      count,
-      prefersReducedMotion,
-    ],
+    [cancelCardAnim, clearCardInlineDrag, count, prefersReducedMotion],
   );
+
+  const sendFrontToBackRef = useRef(sendFrontToBack);
+  const runCardSpringBackRef = useRef(runCardSpringBack);
+  const reducedMotionRef = useRef(prefersReducedMotion);
+
+  useEffect(() => {
+    sendFrontToBackRef.current = sendFrontToBack;
+    runCardSpringBackRef.current = runCardSpringBack;
+    reducedMotionRef.current = prefersReducedMotion;
+  }, [sendFrontToBack, runCardSpringBack, prefersReducedMotion]);
+
+  useEffect(() => {
+    const deckEl = deckRef.current;
+    if (!deckEl) return;
+
+    const touchState = {
+      active: false,
+      touchId: -1,
+      cardIdx: -1,
+      startX: 0,
+      startY: 0,
+      dx: 0,
+      dy: 0,
+      moveY: 0,
+      rot: 0,
+      startTime: 0,
+      intent: "none" as "none" | "horizontal" | "vertical",
+    };
+
+    const findTrackedTouch = (touches: TouchList): Touch | null => {
+      for (let i = 0; i < touches.length; i++) {
+        if (touches[i].identifier === touchState.touchId) {
+          return touches[i];
+        }
+      }
+      return null;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const frontIdx = orderRef.current[0];
+      const frontEl = cardRefs.current[frontIdx];
+      const target = e.target as HTMLElement | null;
+      if (!frontEl || !target || target.closest("a")) {
+        return;
+      }
+      const t = e.touches[0];
+      const r = frontEl.getBoundingClientRect();
+      const inFrontRect =
+        t.clientX >= r.left &&
+        t.clientX <= r.right &&
+        t.clientY >= r.top &&
+        t.clientY <= r.bottom;
+      if (!frontEl.contains(target) && !inFrontRect) {
+        return;
+      }
+      touchState.active = true;
+      touchState.touchId = t.identifier;
+      touchState.cardIdx = frontIdx;
+      touchState.startX = t.clientX;
+      touchState.startY = t.clientY;
+      touchState.dx = 0;
+      touchState.dy = 0;
+      touchState.moveY = 0;
+      touchState.rot = 0;
+      touchState.startTime = e.timeStamp;
+      touchState.intent = "none";
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!touchState.active || touchState.intent === "vertical") return;
+      const t = findTrackedTouch(e.touches);
+      if (!t) return;
+
+      const dx = t.clientX - touchState.startX;
+      const dy = t.clientY - touchState.startY;
+      touchState.dx = dx;
+      touchState.dy = dy;
+
+      if (touchState.intent === "none") {
+        if (Math.hypot(dx, dy) < 7) return;
+        if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+          touchState.intent = "vertical";
+          touchState.active = false;
+          return;
+        }
+        touchState.intent = "horizontal";
+        cancelCardAnim(touchState.cardIdx);
+        setIsFrontHovered(false);
+      }
+
+      if (touchState.intent === "horizontal") {
+        if (e.cancelable) e.preventDefault();
+        const rot = reducedMotionRef.current ? 0 : clamp(dx * 0.055, -14, 14);
+        const moveY = dy * 0.18;
+        touchState.rot = rot;
+        touchState.moveY = moveY;
+        const el = cardRefs.current[touchState.cardIdx];
+        if (el) {
+          el.style.transition = "none";
+          el.style.transform = formatDragTransform(dx, moveY, rot);
+        }
+      }
+    };
+
+    const onTouchEndOrCancel = (e: TouchEvent) => {
+      if (!touchState.active) return;
+      const t = findTrackedTouch(e.changedTouches);
+      if (!t) return;
+
+      const { intent, cardIdx, dx, dy, moveY, rot, startTime } = touchState;
+      touchState.active = false;
+      touchState.touchId = -1;
+      touchState.cardIdx = -1;
+
+      if (intent !== "horizontal") return;
+
+      suppressClickUntilRef.current = e.timeStamp + 450;
+      const elapsedMs = Math.max(16, e.timeStamp - startTime);
+      const vx = Math.abs(dx) / elapsedMs;
+      const isCancel = e.type === "touchcancel";
+
+      if (!isCancel && (Math.abs(dx) > 52 || (vx > 0.32 && Math.abs(dx) > 22))) {
+        sendFrontToBackRef.current({ dx, dy, moveY, rot });
+      } else {
+        runCardSpringBackRef.current(cardIdx, formatDragTransform(dx, moveY, rot));
+      }
+    };
+
+    deckEl.addEventListener("touchstart", onTouchStart, { passive: true });
+    deckEl.addEventListener("touchmove", onTouchMove, { passive: false });
+    deckEl.addEventListener("touchend", onTouchEndOrCancel, { passive: true });
+    deckEl.addEventListener("touchcancel", onTouchEndOrCancel, { passive: true });
+
+    return () => {
+      deckEl.removeEventListener("touchstart", onTouchStart);
+      deckEl.removeEventListener("touchmove", onTouchMove);
+      deckEl.removeEventListener("touchend", onTouchEndOrCancel);
+      deckEl.removeEventListener("touchcancel", onTouchEndOrCancel);
+    };
+  }, [cancelCardAnim]);
 
   const handleIndexKeyDown = (
     idx: number,
@@ -518,16 +610,14 @@ export default function StudioExperienceP3() {
     isFront: boolean,
     e: React.PointerEvent<HTMLDivElement>,
   ) => {
-    if (!isFront) return;
+    if (!isFront || e.pointerType === "touch") return;
     if (e.button !== 0 && e.pointerType === "mouse") return;
     if ((e.target as HTMLElement).closest("a")) return;
 
-    clearReturnTimer();
+    cancelCardAnim(cardIdx);
     const drag = dragRef.current;
     drag.active = true;
     drag.pointerId = e.pointerId;
-    drag.pointerType = e.pointerType || "mouse";
-    drag.intentLocked = e.pointerType === "touch" ? "none" : "horizontal";
     drag.cardIdx = cardIdx;
     drag.startX = e.clientX;
     drag.startY = e.clientY;
@@ -538,14 +628,10 @@ export default function StudioExperienceP3() {
     drag.startTime = e.timeStamp;
     drag.moved = false;
 
-    // On touch, defer pointer capture until horizontal intent is confirmed so vertical
-    // touch swipes scroll the page effortlessly via touch-pan-y.
-    if (e.pointerType !== "touch") {
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore synthetic events without an active pointer capture target
-      }
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic events without an active pointer capture target
     }
   };
 
@@ -553,6 +639,7 @@ export default function StudioExperienceP3() {
     cardIdx: number,
     e: React.PointerEvent<HTMLDivElement>,
   ) => {
+    if (e.pointerType === "touch") return;
     const drag = dragRef.current;
     if (!drag.active || drag.cardIdx !== cardIdx) return;
 
@@ -561,29 +648,14 @@ export default function StudioExperienceP3() {
     drag.dx = dx;
     drag.dy = dy;
 
-    if (drag.pointerType === "touch" && drag.intentLocked === "none") {
-      if (Math.hypot(dx, dy) < 6) return;
-      if (Math.abs(dy) >= Math.abs(dx) * 0.9) {
-        drag.active = false;
-        drag.intentLocked = "vertical";
-        return;
-      }
-      drag.intentLocked = "horizontal";
-      drag.moved = true;
-      setIsFrontHovered(false);
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore if capture is unsupported
-      }
-    } else if (!drag.moved && Math.hypot(dx, dy) > 6) {
+    if (!drag.moved && Math.hypot(dx, dy) > 6) {
       drag.moved = true;
       setIsFrontHovered(false);
     }
 
     if (drag.moved) {
       const rot = prefersReducedMotion ? 0 : clamp(dx * 0.055, -14, 14);
-      const moveY = drag.pointerType === "touch" ? dy * 0.25 : dy;
+      const moveY = dy;
       drag.moveY = moveY;
       drag.rot = rot;
       const el = cardRefs.current[cardIdx];
@@ -599,6 +671,7 @@ export default function StudioExperienceP3() {
     e: React.PointerEvent<HTMLDivElement>,
     cancelled: boolean,
   ) => {
+    if (e.pointerType === "touch") return;
     const drag = dragRef.current;
     if (!drag.active || drag.cardIdx !== cardIdx) return;
 
@@ -620,12 +693,7 @@ export default function StudioExperienceP3() {
 
     if (!moved) return;
 
-    drag.suppressNextClick = true;
-    clearSuppressClickTimer();
-    suppressClickTimerRef.current = window.setTimeout(() => {
-      suppressClickTimerRef.current = null;
-      dragRef.current.suppressNextClick = false;
-    }, 0);
+    suppressClickUntilRef.current = e.timeStamp + 400;
 
     const elapsedMs = Math.max(16, e.timeStamp - startTime);
     const dist = Math.hypot(dx, dy);
@@ -641,32 +709,7 @@ export default function StudioExperienceP3() {
       return;
     }
 
-    // Short drag cancel: smoothly spring back to resting pose before clearing inline transition
-    const el = cardRefs.current[cardIdx];
-    if (el) {
-      el.style.transition = prefersReducedMotion
-        ? "none"
-        : `transform 420ms ${SPRING_EASE}`;
-      el.style.transform = getRestingTransform(0, false);
-      clearReturnTimer();
-      returnTimerRef.current = window.setTimeout(
-        () => {
-          returnTimerRef.current = null;
-          if (dragRef.current.active && dragRef.current.cardIdx === cardIdx) {
-            return;
-          }
-          const curEl = cardRefs.current[cardIdx];
-          if (!curEl) return;
-          curEl.style.transition = prefersReducedMotion
-            ? "none"
-            : RESTING_TRANSITION;
-          if (orderRef.current[0] === cardIdx) {
-            curEl.style.transform = getRestingTransform(0, false);
-          }
-        },
-        prefersReducedMotion ? 0 : 430,
-      );
-    }
+    runCardSpringBack(cardIdx, formatDragTransform(dx, moveY, rot));
   };
 
   const handleCardClick = (
@@ -676,9 +719,7 @@ export default function StudioExperienceP3() {
   ) => {
     if ((e.target as HTMLElement).closest("a")) return;
 
-    if (dragRef.current.suppressNextClick) {
-      clearSuppressClickTimer();
-      dragRef.current.suppressNextClick = false;
+    if (e.timeStamp < suppressClickUntilRef.current) {
       return;
     }
 
@@ -811,22 +852,19 @@ export default function StudioExperienceP3() {
           {/* Right (~60%): Tactile 3D Perspective-Fanned Career Dossier Deck */}
           <div className="flex min-w-0 items-center justify-center pt-10 pr-7 sm:pt-16 sm:pr-14 lg:justify-end lg:pt-[76px] lg:pr-[68px]">
             <div
+              ref={deckRef}
               className="relative h-[310px] w-full max-w-[516px] [--fan-scale:0.34] sm:h-[368px] sm:[--fan-scale:0.76] lg:[--fan-scale:1]"
               style={{ perspective: "1200px" }}
             >
               <div
                 aria-label="Career dossier deck — click or drag front card to cycle"
-                className="relative h-full w-full"
+                className="pointer-events-none relative h-full w-full"
                 style={{ transformStyle: "preserve-3d" }}
               >
                 {protoExperiences.map((exp, idx) => {
                   const depth = order.indexOf(idx);
                   const isFront = depth === 0;
-                  const tuckPhase =
-                    !prefersReducedMotion && tucking?.cardIdx === idx
-                      ? tucking.phase
-                      : null;
-                  const isTucking = tuckPhase !== null;
+                  const isExiting = !prefersReducedMotion && exitingIds.includes(idx);
                   const slot = getSlotForDepth(depth);
 
                   let transform: string;
@@ -835,28 +873,12 @@ export default function StudioExperienceP3() {
                   let transition: string;
                   let contentOpacity: number;
 
-                  if (tuckPhase === "releasing" && tucking) {
-                    transform = formatDragTransform(
-                      tucking.startX,
-                      tucking.startY,
-                      tucking.startRot,
-                    );
-                    opacity = 1;
+                  if (isExiting) {
+                    transform = getRestingTransform(count - 1, false);
+                    opacity = 0;
                     zIndex = 30;
                     transition = "none";
                     contentOpacity = 1;
-                  } else if (tuckPhase === "exiting" && tucking) {
-                    transform = `translate3d(${tucking.exitX.toFixed(1)}px, ${tucking.exitY.toFixed(1)}px, 28px) rotate(${tucking.exitRot.toFixed(2)}deg) scale(0.94)`;
-                    opacity = 0;
-                    zIndex = 30;
-                    transition = `transform 240ms ${SPRING_EASE}, opacity 210ms ease-out`;
-                    contentOpacity = 0.65;
-                  } else if (tuckPhase === "parking") {
-                    transform = getRestingTransform(count - 1, false);
-                    opacity = 0;
-                    zIndex = 20 - (count - 1);
-                    transition = "none";
-                    contentOpacity = slot.contentOpacity;
                   } else {
                     transform = getRestingTransform(
                       depth,
@@ -871,7 +893,7 @@ export default function StudioExperienceP3() {
                   }
 
                   const isInteractive =
-                    !isTucking && depth <= 5 && slot.opacity > 0;
+                    !isExiting && depth <= 5 && slot.opacity > 0;
 
                   return (
                     <div
@@ -907,8 +929,8 @@ export default function StudioExperienceP3() {
                       className={`absolute inset-0 select-none rounded-[3px] border border-black/12 p-6 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#111215] sm:p-10 ${
                         isInteractive
                           ? isFront
-                            ? "cursor-grab touch-pan-y active:cursor-grabbing"
-                            : "cursor-pointer"
+                            ? "pointer-events-auto cursor-grab touch-pan-y active:cursor-grabbing"
+                            : "pointer-events-auto cursor-pointer"
                           : "pointer-events-none"
                       }`}
                       style={{
@@ -919,7 +941,7 @@ export default function StudioExperienceP3() {
                         zIndex,
                         backfaceVisibility: "hidden",
                         willChange:
-                          isFront || isTucking
+                          isFront || isExiting
                             ? "transform, opacity"
                             : "auto",
                         transition,

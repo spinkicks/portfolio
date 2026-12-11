@@ -36,7 +36,7 @@ export default function DavidBackdrop({ revealed }: { revealed: boolean }) {
     >
       {/* Monumental letterforms in evenly inked architectural dark-graphite */}
       <span
-        className="translate-y-[7%] whitespace-nowrap text-center text-transparent sm:-translate-y-[5%]"
+        className="-translate-y-[calc(48vw-2lvh)] whitespace-nowrap text-center text-transparent sm:-translate-y-[5%]"
         style={{
           ...typeStyle,
           backgroundImage:

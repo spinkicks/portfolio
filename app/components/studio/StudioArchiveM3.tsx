@@ -670,7 +670,7 @@ export default function StudioArchiveM3() {
       aria-label="More Projects Directory"
       className="pointer-events-auto relative w-full bg-transparent text-[#111215]"
     >
-      <div className="mx-auto max-w-[1260px] bg-transparent px-6 pt-6 pb-8 md:px-14 md:pt-8 md:pb-10">
+      <div className="mx-auto max-w-[1260px] bg-transparent px-6 pt-3 pb-8 md:px-14 md:pt-8 md:pb-10">
         <div
           ref={gridRef}
           onPointerLeave={handleDirectoryLeave}

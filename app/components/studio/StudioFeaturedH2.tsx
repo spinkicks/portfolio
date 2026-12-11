@@ -97,6 +97,7 @@ export default function StudioFeaturedH2() {
       isDesktop: false,
       vw: 1440,
       vh: 900,
+      sheetH: 900,
       sectionTop: 0,
       sectionHeight: 1,
       maxStickyScroll: 1,
@@ -163,8 +164,9 @@ export default function StudioFeaturedH2() {
 
     const syncAtmosCanvasSize = () => {
       // Render soft sky mist/swallows at 0.75x CSS resolution (~1.8x–7x lighter fillrate)
+      const canvasH = metrics.isDesktop ? metrics.vh : metrics.sheetH;
       const targetW = Math.max(1, Math.round(metrics.vw * ATMOS_RENDER_SCALE));
-      const targetH = Math.max(1, Math.round(metrics.vh * ATMOS_RENDER_SCALE));
+      const targetH = Math.max(1, Math.round(canvasH * ATMOS_RENDER_SCALE));
       if (atmosCanvas.width !== targetW || atmosCanvas.height !== targetH) {
         atmosCanvas.width = targetW;
         atmosCanvas.height = targetH;
@@ -222,15 +224,16 @@ export default function StudioFeaturedH2() {
       if (!atmosCtx || !assets) return;
 
       const { vw, vh, isDesktop } = metrics;
+      const canvasH = isDesktop ? vh : metrics.sheetH;
       const expectedW = Math.max(1, Math.round(vw * ATMOS_RENDER_SCALE));
-      const expectedH = Math.max(1, Math.round(vh * ATMOS_RENDER_SCALE));
+      const expectedH = Math.max(1, Math.round(canvasH * ATMOS_RENDER_SCALE));
       if (atmosCanvas.width !== expectedW || atmosCanvas.height !== expectedH) {
         syncAtmosCanvasSize();
       }
       const scaleX = atmosCanvas.width / Math.max(1, vw);
-      const scaleY = atmosCanvas.height / Math.max(1, vh);
+      const scaleY = atmosCanvas.height / Math.max(1, canvasH);
       atmosCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
-      atmosCtx.clearRect(0, 0, vw, vh);
+      atmosCtx.clearRect(0, 0, vw, canvasH);
 
       const viewportScale = clamp(vw / 1440, 0.68, 1.08);
       const animT = prefersReducedMotion ? 0 : timeSec;
@@ -242,7 +245,7 @@ export default function StudioFeaturedH2() {
         if (!sprite) continue;
         const drawW = sprite.logicalW * rib.scale * viewportScale;
         const drawH = sprite.logicalH * rib.scale * viewportScale;
-        const screenY = rib.yFrac * vh - drawH * 0.5;
+        const screenY = rib.yFrac * canvasH - drawH * 0.5;
 
         const wrapMargin = 140;
         const wrapSpan = vw + drawW + wrapMargin * 2;
@@ -275,11 +278,10 @@ export default function StudioFeaturedH2() {
         ? vh * 0.5 - cardH * 0.5
         : (vh - cardH + 72) * 0.5;
 
-      const skyTop = 18;
-      const skyBottom = Math.max(
-        48,
-        Math.min(elevatedPlateTopY - 24, vh * 0.18),
-      );
+      const skyTop = isDesktop ? 18 : 14;
+      const skyBottom = isDesktop
+        ? Math.max(48, Math.min(elevatedPlateTopY - 24, vh * 0.18))
+        : 62;
       const skySpan = Math.max(22, skyBottom - skyTop);
 
       // 3. 3 graceful tiny Prussian-indigo swallows (*tsubame*) flying strictly forward along beaks
@@ -344,7 +346,7 @@ export default function StudioFeaturedH2() {
         const rawX = m.xFrac * vw + animT * m.vx;
         const screenX = positiveMod(rawX + wrapPad, wrapSpan) - wrapPad;
         const screenY =
-          m.yFrac * vh +
+          m.yFrac * canvasH +
           (prefersReducedMotion
             ? 0
             : Math.sin(animT * m.bobFreq + m.phase) * m.bobAmp);
@@ -697,17 +699,17 @@ export default function StudioFeaturedH2() {
       // 1:1 thelinestudio.com linear corner tilt: (15% X, 110% Y, +15deg) -> (0, 0, 0deg) over vh / 1.12
       // Keep will-change: transform ONLY during active tilt (0 < pIn < 1), cleared when hidden or flat
       if (pIn <= 0.0005) {
-        setSheetState(false, "translate3d(15%, 110%, 0) rotate(15deg)", false);
+        setSheetState(false, "translate3d(15%, 110lvh, 0) rotate(15deg)", false);
       } else if (pIn >= 0.9995) {
         setSheetState(true, "", false);
       } else {
         const rem = 1 - pIn;
         const tx = 15 * rem;
-        const ty = 110 * rem;
+        const tyPx = 1.1 * metrics.vh * rem;
         const deg = 15 * rem;
         setSheetState(
           true,
-          `translate3d(${tx.toFixed(3)}%, ${ty.toFixed(3)}%, 0) rotate(${deg.toFixed(3)}deg)`,
+          `translate3d(${tx.toFixed(3)}%, ${tyPx.toFixed(2)}px, 0) rotate(${deg.toFixed(3)}deg)`,
           true,
         );
       }
@@ -850,7 +852,10 @@ export default function StudioFeaturedH2() {
 
     const measure = () => {
       const nextVw = Math.max(1, viewportEl.clientWidth || window.innerWidth);
-      const nextVh = Math.max(1, viewportEl.clientHeight || window.innerHeight);
+      const nextIsDesktop = nextVw >= 768;
+      const nextVh = nextIsDesktop
+        ? Math.max(1, viewportEl.clientHeight || window.innerHeight)
+        : Math.max(1, window.innerHeight);
       if (
         !coarsePointer ||
         nextVw !== lastMeasuredVw ||
@@ -859,9 +864,10 @@ export default function StudioFeaturedH2() {
         lastMeasuredVw = nextVw;
         stableVh = nextVh;
       }
-      metrics.isDesktop = nextVw >= 768;
+      metrics.isDesktop = nextIsDesktop;
       metrics.vw = nextVw;
       metrics.vh = stableVh;
+      metrics.sheetH = Math.max(1, sheetEl.clientHeight || nextVh);
 
       if (assets) {
         syncAtmosCanvasSize();
@@ -911,6 +917,7 @@ export default function StudioFeaturedH2() {
 
     const ro = new ResizeObserver(measure);
     ro.observe(sectionEl);
+    ro.observe(sheetEl);
     ro.observe(trackEl);
 
     // Defer kozo paper & sky sprite baking in 1-sprite-per-idle-frame chunks (never overlaps Hero->Wave at y=392)
@@ -1004,33 +1011,33 @@ export default function StudioFeaturedH2() {
       ref={sectionRef}
       data-no-nested-scroll="true"
       aria-label="Projects"
-      className="pointer-events-none relative min-h-[198lvh] w-full bg-transparent text-[#13202E] md:min-h-[480lvh]"
+      className="pointer-events-none relative z-0 min-h-[max(190lvh,calc(92lvh+480px))] w-full bg-transparent text-[#13202E] md:min-h-[480lvh]"
     >
       <div
         ref={viewportRef}
         style={{ contain: "layout style" }}
-        className="pointer-events-none sticky top-0 h-lvh w-full overflow-hidden [isolation:isolate]"
+        className="pointer-events-none sticky top-0 h-auto w-full overflow-x-clip md:h-lvh md:overflow-hidden [isolation:isolate]"
       >
         {/* 1:1 thelinestudio.com +15deg slanted Dawn Sky -> Kozo Washi paper sheet rising OVER the pinned Koi Pond */}
         <div
           ref={sheetRef}
-          className="relative flex h-full w-full origin-top-left flex-col justify-center"
+          className="relative flex h-auto w-full origin-top-left flex-col justify-start md:h-full md:justify-center"
           style={{
-            transform: "translate3d(15%, 110%, 0) rotate(15deg)",
+            transform: "translate3d(15%, 110lvh, 0) rotate(15deg)",
             visibility: "hidden",
             pointerEvents: "none",
           }}
         >
-          {/* Crisp rectangular B6 Dawn Sky -> Warm Kozo Washi surface (100dvh gradient ends at #F7F4EC for ZERO seam below) */}
+          {/* Crisp rectangular B6 Dawn Sky -> Warm Kozo Washi surface (grad-h gradient ends at #F7F4EC for ZERO seam below) */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute left-0 top-0 -bottom-[32vh] z-0 w-[116vw] border-l border-t border-black/[0.08] shadow-[0_-18px_48px_rgba(0,0,0,0.28)]"
+            className="pointer-events-none absolute left-0 top-0 z-0 h-[135lvh] w-[116vw] border-l border-t border-black/[0.08] shadow-[0_-18px_48px_rgba(0,0,0,0.28)] [--h2-grad-h:440px] md:h-auto md:-bottom-[32vh] md:[--h2-grad-h:100lvh]"
             style={{
               contain: "strict",
               backgroundColor: "#F7F4EC",
               backgroundImage:
                 "radial-gradient(66% 36% at 18% 4%, rgba(255, 255, 255, 0.56) 0%, rgba(235, 242, 247, 0) 74%), linear-gradient(180deg, #EBF2F7 0%, #F3F6F6 48%, #F7F4EC 100%)",
-              backgroundSize: "100% 100lvh, 100% 100lvh",
+              backgroundSize: "100% var(--h2-grad-h), 100% var(--h2-grad-h)",
               backgroundRepeat: "no-repeat, no-repeat",
               backgroundPosition: "0 0, 0 0",
             }}
@@ -1055,9 +1062,9 @@ export default function StudioFeaturedH2() {
           />
 
           {/* H2 Kinetic Velocity-Skew Staggered Horizontal Runway */}
-          <div className="relative z-[2] flex h-full w-full flex-col justify-center py-10 md:py-0">
+          <div className="relative z-[2] flex h-auto w-full flex-col justify-start pt-[72px] pb-6 md:h-full md:justify-center md:py-0">
             {/* Radical minimal top-left upright Harvey serif title */}
-            <div className="pointer-events-none relative z-20 mb-6 px-[clamp(1.5rem,6.5vw,6.5rem)] md:absolute md:inset-x-0 md:top-[clamp(2.5rem,5.8vh,3.75rem)] md:mb-0">
+            <div className="pointer-events-none relative z-20 mb-4 px-[clamp(1.5rem,6.5vw,6.5rem)] md:absolute md:inset-x-0 md:top-[clamp(2.5rem,5.8vh,3.75rem)] md:mb-0">
               <h2
                 className="text-[clamp(2.25rem,8vw,2.85rem)] leading-[0.95] tracking-[-0.025em] text-[#13202E] md:text-[clamp(2rem,3.15vw,2.85rem)]"
                 style={{ fontFamily: FONT_DISPLAY, fontWeight: 400 }}

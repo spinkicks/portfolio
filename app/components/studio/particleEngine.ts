@@ -928,8 +928,8 @@ export class FaceParticleEngine {
       const fit = 0.98;
       this.scaleX = fit;
       this.scaleY = fit * aspect;
-      // Lower portrait bust on tall phones so torso settles between the low alpine hills
-      this.offsetY = -0.29;
+      // Lift portrait bust cleanly above the foreground ridge on tall phones
+      this.offsetY = -0.06;
     }
   }
 

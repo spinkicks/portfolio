@@ -46,6 +46,12 @@ const EDITORIAL_CARDS = [
   },
 ] as const;
 
+const MOBILE_CARD_POS = [
+  "absolute top-[5lvh] left-[4.5vw] z-[2] w-[min(65vw,272px)]",
+  "absolute top-[22lvh] right-[4.5vw] z-[3] w-[min(65vw,272px)]",
+  "absolute top-[39lvh] inset-x-0 mx-auto z-[4] w-[min(65vw,272px)]",
+] as const;
+
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
@@ -82,6 +88,7 @@ export default function ConwestEditorialSection({
     const metrics = {
       sectionTop: 0,
       sectionH: 1,
+      vw: Math.max(window.innerWidth, 1),
       vh: Math.max(window.innerHeight, 1),
     };
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
@@ -99,7 +106,7 @@ export default function ConwestEditorialSection({
     const updateMetricsFromRect = (rect: DOMRectReadOnly): boolean => {
       const nextTop = rect.top + window.scrollY;
       const nextH = Math.max(rect.height, 1);
-      const rawVw = window.innerWidth || 0;
+      const rawVw = Math.max(window.innerWidth || 0, 1);
       const rawVh = Math.max(window.innerHeight, 1);
       const nextVh =
         !coarsePointer ||
@@ -111,9 +118,11 @@ export default function ConwestEditorialSection({
       const changed =
         Math.abs(nextTop - metrics.sectionTop) > 0.5 ||
         Math.abs(nextH - metrics.sectionH) > 0.5 ||
+        Math.abs(rawVw - metrics.vw) > 0.5 ||
         nextVh !== metrics.vh;
       metrics.sectionTop = nextTop;
       metrics.sectionH = nextH;
+      metrics.vw = rawVw;
       metrics.vh = nextVh;
       return changed;
     };
@@ -146,6 +155,7 @@ export default function ConwestEditorialSection({
 
     const applyReducedMotionState = () => {
       const headlineEl = headlineRef.current;
+      const isMobile = metrics.vw < 640;
 
       if (headlineEl) {
         headlineEl.style.opacity = "0";
@@ -157,7 +167,7 @@ export default function ConwestEditorialSection({
           wordEl.style.transform = "translate3d(0, 0px, 0)";
         }
       }
-      rowEl.style.transform = "translate3d(-50%, -50%, 0)";
+      rowEl.style.transform = isMobile ? "" : "translate3d(-50%, -50%, 0)";
       for (let dn = 0; dn < EDITORIAL_CARDS.length; dn++) {
         const cardEl = cardRefs.current[dn];
         if (cardEl) {
@@ -184,7 +194,8 @@ export default function ConwestEditorialSection({
       if (!force && G === lastG) return;
       lastG = G;
 
-      const { vh } = metrics;
+      const { vh, vw } = metrics;
+      const isMobile = vw < 640;
 
       // Background editorial headline: 6 staggered words + unified fade-out
       const z = 0.045;
@@ -200,7 +211,9 @@ export default function ConwestEditorialSection({
         }
       }
 
-      const N = smootherstep(clamp((G - 0.84) / 0.1, 0, 1));
+      const fadeStart = isMobile ? 0.5 : 0.84;
+      const fadeSpan = isMobile ? 0.16 : 0.1;
+      const N = smootherstep(clamp((G - fadeStart) / fadeSpan, 0, 1));
       const headlineEl = headlineRef.current;
       if (headlineEl) {
         headlineEl.style.opacity = (maxWordOpacity * (1 - N)).toFixed(4);
@@ -210,8 +223,9 @@ export default function ConwestEditorialSection({
       for (let dn = 0; dn < EDITORIAL_CARDS.length; dn++) {
         const card = EDITORIAL_CARDS[dn];
         const cardEl = cardRefs.current[dn];
-        const riseStart = 0.16 + dn * 0.08;
-        const pn = easeInOutSine(clamp((G - riseStart) / 0.56, 0, 1));
+        const riseStart = isMobile ? 0.14 + dn * 0.15 : 0.16 + dn * 0.08;
+        const riseDur = isMobile ? 0.44 : 0.56;
+        const pn = easeInOutSine(clamp((G - riseStart) / riseDur, 0, 1));
         if (cardEl) {
           const startY = vh * (1.02 + dn * 0.075);
           const cardY = lerp(startY, 0, pn);
@@ -226,12 +240,9 @@ export default function ConwestEditorialSection({
         if (parallaxEl) {
           // Pure vertical upward window parallax (constant scale, zero zoom):
           // 75% of the upward slide happens late so it glides noticeably as cards settle.
+          const tailStart = isMobile ? 0.28 + dn * 0.1 : card.parallaxTailStart;
           const tailP = easeInOutSine(
-            clamp(
-              (G - card.parallaxTailStart) / (1 - card.parallaxTailStart),
-              0,
-              1
-            )
+            clamp((G - tailStart) / (1 - tailStart), 0, 1)
           );
           const parallaxP = pn * 0.25 + tailP * 0.75;
           const innerY = lerp(
@@ -246,7 +257,9 @@ export default function ConwestEditorialSection({
       // Subtle whole-row vertical settle (no post-lock empty lift screen)
       const S = easeInOutSine(clamp((G - 0.18) / 0.65, 0, 1));
       const rowY = (G * 2 - 1) * -14 * (1 - S);
-      rowEl.style.transform = `translate3d(-50%, calc(-50% + ${rowY.toFixed(2)}px), 0)`;
+      rowEl.style.transform = isMobile
+        ? `translate3d(0, ${(rowY * 0.5).toFixed(2)}px, 0)`
+        : `translate3d(-50%, calc(-50% + ${rowY.toFixed(2)}px), 0)`;
     };
 
     const scheduleRender = (force = false) => {
@@ -355,7 +368,7 @@ export default function ConwestEditorialSection({
         {/* Background Editorial Headline (z-1) */}
         <h2
           ref={headlineRef}
-          className="pointer-events-none absolute top-[35svh] left-1/2 z-[1] flex w-[min(calc(100vw-40px),12em)] flex-wrap justify-center gap-x-[0.2em] gap-y-[0.04em] text-center text-[clamp(2.35rem,10.5vw,9.2rem)] font-medium text-[#1D1D1D] will-change-[opacity] sm:top-1/2 sm:w-[min(calc(100vw-48px),12em)] sm:text-[clamp(3.2rem,7.6vw,9.2rem)]"
+          className="pointer-events-none absolute top-1/2 left-1/2 z-[1] flex w-[min(calc(100vw-40px),12em)] flex-wrap justify-center gap-x-[0.2em] gap-y-[0.04em] text-center text-[clamp(2.35rem,10.5vw,9.2rem)] font-medium text-[#1D1D1D] will-change-[opacity] sm:w-[min(calc(100vw-48px),12em)] sm:text-[clamp(3.2rem,7.6vw,9.2rem)]"
           style={{
             fontFamily: "var(--font-geist-sans), system-ui, sans-serif",
             fontWeight: 500,
@@ -382,13 +395,10 @@ export default function ConwestEditorialSection({
           ))}
         </h2>
 
-        {/* 3-Card Staggered Media Row (z-2) */}
+        {/* 3-Card Staggered Cascade (mobile) / 3-Card Media Row (sm+, z-2) */}
         <div
           ref={rowRef}
-          className="absolute top-[33svh] left-1/2 z-[2] grid w-[min(calc(100vw-32px),1560px)] grid-cols-3 gap-2.5 will-change-transform sm:top-[50svh] sm:w-[min(calc(100vw-clamp(36px,4vw,76px)),1560px)] sm:gap-[clamp(12px,1.2vw,18px)]"
-          style={{
-            transform: "translate3d(-50%, -50%, 0)",
-          }}
+          className="absolute inset-0 z-[2] will-change-transform sm:inset-auto sm:top-[50svh] sm:left-1/2 sm:grid sm:w-[min(calc(100vw-clamp(36px,4vw,76px)),1560px)] sm:grid-cols-3 sm:gap-[clamp(12px,1.2vw,18px)]"
         >
           {EDITORIAL_CARDS.map((card, dn) => (
             <figure
@@ -396,7 +406,7 @@ export default function ConwestEditorialSection({
               ref={(el) => {
                 cardRefs.current[dn] = el;
               }}
-              className="relative m-0 aspect-[2/3] overflow-hidden rounded-[8px] bg-[#E5E3DC] will-change-[transform,opacity]"
+              className={`${MOBILE_CARD_POS[dn]} m-0 aspect-[2/3] overflow-hidden rounded-[9px] bg-[#E5E3DC] shadow-[0_18px_42px_rgba(0,0,0,0.16)] will-change-[transform,opacity] sm:relative sm:inset-auto sm:top-auto sm:left-auto sm:right-auto sm:z-auto sm:mx-0 sm:w-auto sm:rounded-[8px] sm:shadow-none`}
               style={{
                 opacity: 0,
                 transform: "translate3d(0, 100vh, 0) scale(0.982)",
@@ -417,7 +427,7 @@ export default function ConwestEditorialSection({
                   alt={card.alt}
                   fill
                   quality={90}
-                  sizes="(max-width: 720px) 38vw, (max-width: 1640px) 38vw, 600px"
+                  sizes="(max-width: 639px) 70vw, (max-width: 1640px) 38vw, 600px"
                   className={`h-full w-full object-cover ${card.objectPosition}`}
                   draggable={false}
                 />

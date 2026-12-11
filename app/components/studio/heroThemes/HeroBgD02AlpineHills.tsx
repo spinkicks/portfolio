@@ -864,16 +864,18 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <Image
-            src="/hero/d02/far-mountains.webp"
-            alt=""
-            fill
-            unoptimized
-            priority
-            draggable={false}
-            sizes="100vw"
-            className="object-cover object-center"
-          />
+          <div className="absolute inset-0 -translate-y-[9%] sm:translate-y-0">
+            <Image
+              src="/hero/d02/far-mountains.webp"
+              alt=""
+              fill
+              unoptimized
+              priority
+              draggable={false}
+              sizes="100vw"
+              className="object-cover object-center"
+            />
+          </div>
         </div>
 
         {/* Layer 3: Sunlit velvety rolling emerald pastures behind DAVID and bust (1.2x parallax) */}
@@ -885,7 +887,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <div className="absolute inset-0 translate-y-[3%] sm:translate-y-0">
+          <div className="absolute inset-0 scale-[1.06] -translate-y-[8%] sm:scale-100 sm:translate-y-0">
             <Image
               src="/hero/d02/mid-emerald-hills.webp"
               alt=""
@@ -914,7 +916,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <div className="absolute inset-0 -translate-y-[1%] sm:translate-y-0">
+          <div className="absolute inset-0 scale-[1.12] -translate-y-[10%] sm:scale-100 sm:translate-y-0">
             <Image
               src="/hero/d02/fg-emerald-ridge.webp"
               alt=""
