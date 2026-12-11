@@ -29,7 +29,13 @@ export function DavidBinding({
   return <DavidBackdrop revealed={settled && loaderReleased} />;
 }
 
-export function MonolithBinding({ hero }: { hero: HeroSignals }) {
+export function MonolithBinding({
+  hero,
+  loaderUp,
+}: {
+  hero: HeroSignals;
+  loaderUp: boolean;
+}) {
   const settled = useHeroSignal(hero, "settled");
-  return <ScrollMonolithSection heroSettled={settled} />;
+  return <ScrollMonolithSection heroSettled={settled} loaderUp={loaderUp} />;
 }

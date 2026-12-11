@@ -5,6 +5,8 @@ import { frameDt, layerNull, NULL_RGB, type TestHooks } from "./core/testHooksCo
 import { holdForHooks } from "./core/testHooksWorker";
 import { NOOP_PROBE, type LoopProbe, type LoopProbeFactory } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import { warmMessage, type WarmResult } from "./core/warmMessage";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
 
 // ============================================================================
 // DEDICATED OFFSCREENCANVAS WEBGL2 WORKER — HYBRID PAINTERLY-TO-ASCII KOI POND
@@ -23,6 +25,9 @@ import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 // and 0ms instant pause to 0% CPU/GPU via `setActive`.
 // ============================================================================
 
+/** Rows the wave has revealed: CSS px from the canvas bottom, 0 = none, "all" = every row. */
+export type KoiRevealPx = number | "all";
+
 export type KoiPondWorkerIn =
   | {
       type: "init";
@@ -37,12 +42,22 @@ export type KoiPondWorkerIn =
       perf?: boolean;
       /** Present only when a P0-05 test parameter is set. */
       hooks?: TestHooks;
+      /** Revealed rows at start (CSS px from the canvas bottom, or "all"); default "all". */
+      revealPx?: KoiRevealPx;
+      /** Present (true) only under `?scissorProbe=1`: unrevealed rows are painted magenta. */
+      scissorProbe?: boolean;
+      /** Present (true) only under `?noParallelCompile=1`: behave as without KHR_parallel_shader_compile. */
+      noParallelCompile?: boolean;
     }
   | {
       type: "resize";
       cssWidth: number;
       cssHeight: number;
       dpr: number;
+    }
+  | {
+      type: "reveal";
+      revealPx: KoiRevealPx;
     }
   | {
       type: "setActive";
@@ -1259,53 +1274,71 @@ function createWovenGlyphAtlas(): OffscreenCanvas | HTMLCanvasElement {
   return atlas;
 }
 
-function compileShader(
-  gl: WebGL2RenderingContext,
-  type: number,
-  source: string
-): WebGLShader | null {
-  const shader = gl.createShader(type);
-  if (!shader) return null;
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    console.error("AsciiKoiPond shader compile error:", gl.getShaderInfoLog(shader));
-    gl.deleteShader(shader);
-    return null;
-  }
-  return shader;
+/** `KHR_parallel_shader_compile`: compile and link on driver threads; completion is polled, never waited for. */
+interface ParallelCompileExt {
+  readonly COMPLETION_STATUS_KHR: number;
 }
 
-function createProgram(
+/** Shaders and program handed to the driver; nothing has been read back yet. */
+interface PendingProgram {
+  program: WebGLProgram;
+  vs: WebGLShader;
+  fs: WebGLShader;
+  label: string;
+}
+
+/**
+ * Starts compiling and linking. No status is read here (a status query makes the
+ * call wait for the driver); `isProgramComplete` polls, `finishProgram` reads the result.
+ */
+function startProgram(
   gl: WebGL2RenderingContext,
   vsSrc: string,
-  fsSrc: string
-): WebGLProgram | null {
-  const vs = compileShader(gl, gl.VERTEX_SHADER, vsSrc);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, fsSrc);
-  if (!vs || !fs) {
+  fsSrc: string,
+  label: string
+): PendingProgram | null {
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
     if (vs) gl.deleteShader(vs);
     if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
     return null;
   }
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return null;
-  }
+  gl.shaderSource(vs, vsSrc);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, fsSrc);
+  gl.compileShader(fs);
   gl.attachShader(program, vs);
   gl.attachShader(program, fs);
   gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
+  return { program, vs, fs, label };
+}
 
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error("AsciiKoiPond program link error:", gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    return null;
+function isProgramComplete(
+  gl: WebGL2RenderingContext,
+  p: PendingProgram,
+  ext: ParallelCompileExt | null
+): boolean {
+  return !ext || gl.getProgramParameter(p.program, ext.COMPLETION_STATUS_KHR) === true;
+}
+
+/** Reads the link result. Null on success; otherwise the error text (logged), with everything deleted. */
+function finishProgram(gl: WebGL2RenderingContext, p: PendingProgram): string | null {
+  const ok = gl.getProgramParameter(p.program, gl.LINK_STATUS) === true;
+  let error: string | null = null;
+  if (!ok) {
+    const vsLog = gl.getShaderInfoLog(p.vs) ?? "";
+    const fsLog = gl.getShaderInfoLog(p.fs) ?? "";
+    const programLog = gl.getProgramInfoLog(p.program) ?? "";
+    error = `${p.label} link failed: ${[vsLog, fsLog, programLog].filter(Boolean).join(" | ") || "no log"}`;
+    console.error(`AsciiKoiPond ${error}`);
+    gl.deleteProgram(p.program);
   }
-  return program;
+  gl.deleteShader(p.vs);
+  gl.deleteShader(p.fs);
+  return error;
 }
 
 function createPlaceholderTexture(
@@ -1346,9 +1379,21 @@ export interface AsciiKoiPondEngineOptions {
   dpr: number;
   active: boolean;
   gpuTier?: GpuTier;
+  /** Revealed rows at start; default "all". */
+  revealPx?: KoiRevealPx;
+  /** `?scissorProbe=1`: unrevealed rows are painted magenta. */
+  scissorProbe?: boolean;
+  /** `?noParallelCompile=1`: the extension is not used (test switch). */
+  noParallelCompile?: boolean;
   /** Frame registry hooks (P0-03); absent unless `?perf`. */
   loopProbe?: LoopProbeFactory;
   task?: (id: string, ms: number) => void;
+  /**
+   * Called once: the one-time GPU work is finished (programs linked, the six
+   * textures uploaded, a real draw submitted and forced to completion), or it
+   * never will be (no context, link error, context lost).
+   */
+  onWarm?: (result: WarmResult) => void;
 }
 
 /**
@@ -1360,8 +1405,15 @@ export class AsciiKoiPondEngine {
   private readonly canvas: OffscreenCanvas | HTMLCanvasElement;
   private readonly origin: string;
   private gl: WebGL2RenderingContext | null = null;
+  /** Set only once both programs have linked (the loop and every draw wait for them). */
   private sceneProgram: WebGLProgram | null = null;
   private compProgram: WebGLProgram | null = null;
+  private pendingPrograms: PendingProgram[] | null = null;
+  private parallelCompile: ParallelCompileExt | null = null;
+  private programPollTimer: ReturnType<typeof setTimeout> | null = null;
+  private warmReported = false;
+  private readonly onWarm: ((result: WarmResult) => void) | null;
+  private readonly warmPixel = new Uint8Array(4);
   private vao: WebGLVertexArrayObject | null = null;
   private assetTextures: (WebGLTexture | null)[] = [];
   private atlasTex: WebGLTexture | null = null;
@@ -1403,6 +1455,9 @@ export class AsciiKoiPondEngine {
   private mouseEnergy = 0;
 
   private active = false;
+  /** CSS px the wave has revealed from the canvas bottom (0 = nothing, so no loop), or "all". */
+  private revealPx: KoiRevealPx = "all";
+  private readonly scissorProbe: boolean;
   private disposed = false;
   private contextLost = false;
   private hasRenderedOnce = false;
@@ -1423,7 +1478,10 @@ export class AsciiKoiPondEngine {
     this.contextLost = true;
     this.stopLoop();
     this.clearIdleUploadTimer();
+    this.clearProgramPoll();
     this.flushPendingUploads();
+    // Before the first warm draw nothing will ever finish: let the loader go on and log it.
+    this.reportWarm({ ok: false, reason: "WebGL context lost" });
   };
 
   private readonly onContextRestored = () => {
@@ -1434,7 +1492,7 @@ export class AsciiKoiPondEngine {
     if (this.initGLResources()) {
       this.applyResize();
       this.startAssetLoads();
-      if (this.active) {
+      if (this.isLooping()) {
         this.startLoop();
       }
     }
@@ -1443,7 +1501,7 @@ export class AsciiKoiPondEngine {
   private readonly onFrame = (now: number) => {
     const t0 = this.probe.begin();
     this.rafId = 0;
-    if (this.disposed || !this.active || this.contextLost) {
+    if (this.disposed || !this.isLooping() || this.contextLost) {
       this.probe.setActive(false);
       this.probe.end(t0, false);
       return;
@@ -1466,7 +1524,7 @@ export class AsciiKoiPondEngine {
         : 0.016
     );
     this.lastNow = now;
-    this.renderPass(dt);
+    this.renderPass(dt, this.revealRows());
 
     this.rafId = self.requestAnimationFrame(this.onFrame);
     this.probe.end(t0, true);
@@ -1483,10 +1541,13 @@ export class AsciiKoiPondEngine {
     this.cssHeight = Math.max(1, Math.round(options.cssHeight || 1));
     this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
     this.active = options.active;
+    this.revealPx = options.revealPx ?? "all";
+    this.scissorProbe = options.scissorProbe === true;
     this.probe = options.loopProbe
       ? options.loopProbe({ id: "koi:frame", layer: "koi" })
       : NOOP_PROBE;
     this.task = options.task ?? null;
+    this.onWarm = options.onWarm ?? null;
 
     for (let i = 0; i < 6; i++) {
       const s = KOI_SPECS[i];
@@ -1499,6 +1560,7 @@ export class AsciiKoiPondEngine {
     canvas.addEventListener("webglcontextlost", this.onContextLost);
     canvas.addEventListener("webglcontextrestored", this.onContextRestored);
 
+    if (options.noParallelCompile) hideParallelCompileOn(canvas);
     this.gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
@@ -1508,7 +1570,10 @@ export class AsciiKoiPondEngine {
       preserveDrawingBuffer: false,
     }) as WebGL2RenderingContext | null;
 
-    if (!this.gl) return;
+    if (!this.gl) {
+      this.reportWarm({ ok: false, reason: "no WebGL2 context" });
+      return;
+    }
     const detected = detectGpuTierFromContext(this.gl);
     if (
       detected === "software" ||
@@ -1517,12 +1582,15 @@ export class AsciiKoiPondEngine {
       this.gpuTier = detected;
       this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
     }
-    if (!this.initGLResources()) return;
+    if (!this.initGLResources()) {
+      this.reportWarm({ ok: false, reason: "shader program could not be created" });
+      return;
+    }
 
     this.applyResize();
     this.startAssetLoads();
 
-    if (this.active) {
+    if (this.isLooping()) {
       this.startLoop();
     }
   }
@@ -1531,20 +1599,32 @@ export class AsciiKoiPondEngine {
     const gl = this.gl;
     if (!gl || this.contextLost) return false;
 
-    const sceneProgram = createProgram(gl, VERTEX_SHADER_SRC, SCENE_FRAGMENT_SHADER_SRC);
-    const compProgram = createProgram(
+    // Both programs are handed to the driver now and polled for completion
+    // (`awaitPrograms`); nothing below needs them linked, and `sceneProgram` /
+    // `compProgram` stay null (no loop, no draw) until `completePrograms`.
+    this.sceneProgram = null;
+    this.compProgram = null;
+    this.clearProgramPoll();
+    this.parallelCompile = gl.getExtension(
+      "KHR_parallel_shader_compile"
+    ) as ParallelCompileExt | null;
+    const sceneStart = startProgram(gl, VERTEX_SHADER_SRC, SCENE_FRAGMENT_SHADER_SRC, "scene");
+    const compStart = startProgram(
       gl,
       VERTEX_SHADER_SRC,
-      ASCII_COMPOSITE_FRAGMENT_SHADER_SRC
+      ASCII_COMPOSITE_FRAGMENT_SHADER_SRC,
+      "composite"
     );
-    if (!sceneProgram || !compProgram) {
-      if (sceneProgram) gl.deleteProgram(sceneProgram);
-      if (compProgram) gl.deleteProgram(compProgram);
+    if (!sceneStart || !compStart) {
+      for (const p of [sceneStart, compStart]) {
+        if (!p) continue;
+        gl.deleteProgram(p.program);
+        gl.deleteShader(p.vs);
+        gl.deleteShader(p.fs);
+      }
       return false;
     }
-
-    this.sceneProgram = sceneProgram;
-    this.compProgram = compProgram;
+    this.pendingPrograms = [sceneStart, compStart];
 
     this.vao = gl.createVertexArray();
     gl.bindVertexArray(this.vao);
@@ -1588,6 +1668,52 @@ export class AsciiKoiPondEngine {
     );
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
+    this.awaitPrograms();
+    return true;
+  }
+
+  private clearProgramPoll(): void {
+    if (this.programPollTimer !== null) {
+      clearTimeout(this.programPollTimer);
+      this.programPollTimer = null;
+    }
+  }
+
+  /**
+   * Waits for both programs to finish linking, without blocking the worker when
+   * `KHR_parallel_shader_compile` exists (polled every few ms); without it the
+   * first status read waits, as it always did.
+   */
+  private awaitPrograms(): void {
+    const gl = this.gl;
+    const pending = this.pendingPrograms;
+    if (!gl || !pending || this.disposed || this.contextLost) return;
+    if (!pending.every((p) => isProgramComplete(gl, p, this.parallelCompile))) {
+      this.programPollTimer = setTimeout(() => {
+        this.programPollTimer = null;
+        this.awaitPrograms();
+      }, 2);
+      return;
+    }
+    this.pendingPrograms = null;
+    this.completePrograms(pending);
+  }
+
+  /** Both programs have finished linking: read the result, cache locations, start drawing. */
+  private completePrograms(pending: PendingProgram[]): void {
+    const gl = this.gl;
+    if (!gl || this.disposed || this.contextLost) return;
+    const errors = pending.map((p) => finishProgram(gl, p));
+    if (errors.some((e) => e !== null)) {
+      for (const [i, p] of pending.entries()) if (errors[i] === null) gl.deleteProgram(p.program);
+      this.reportWarm({ ok: false, reason: errors.filter(Boolean).join("; ") });
+      return;
+    }
+    const sceneProgram = pending[0].program;
+    const compProgram = pending[1].program;
+    this.sceneProgram = sceneProgram;
+    this.compProgram = compProgram;
+
     // Cache uniform locations
     this.locSceneSize = gl.getUniformLocation(sceneProgram, "u_sceneSize");
     this.locViewportSize = gl.getUniformLocation(sceneProgram, "u_viewportSize");
@@ -1615,7 +1741,12 @@ export class AsciiKoiPondEngine {
     gl.uniform1i(gl.getUniformLocation(compProgram, "u_atlasTex"), 7);
     gl.uniform1i(gl.getUniformLocation(compProgram, "u_sceneTex"), 8);
 
-    return true;
+    if (this.isLooping()) {
+      this.startLoop();
+    } else if (this.pendingUploads.length === 0 && this.settledLoads >= ASSET_MANIFEST.length) {
+      // Everything else arrived while the programs linked: the warm-up frame is due now.
+      this.renderPass(0);
+    }
   }
 
   private resolveUrl(path: string): string {
@@ -1662,7 +1793,7 @@ export class AsciiKoiPondEngine {
             } else {
               this.pendingUploads.push(item);
             }
-            if (!this.active) {
+            if (!this.isLooping()) {
               this.scheduleIdleUploadDrain();
             }
           })
@@ -1671,7 +1802,7 @@ export class AsciiKoiPondEngine {
             if (gen === this.uploadGeneration && !this.disposed) {
               this.settledLoads += 1;
               if (
-                !this.active &&
+                !this.isLooping() &&
                 this.pendingUploads.length === 0 &&
                 this.settledLoads >= ASSET_MANIFEST.length
               ) {
@@ -1696,13 +1827,20 @@ export class AsciiKoiPondEngine {
           } else {
             this.pendingUploads.push(item);
           }
-          if (!this.active) {
+          if (!this.isLooping()) {
             this.scheduleIdleUploadDrain();
           }
         };
         img.onerror = () => {
           if (gen === this.uploadGeneration && !this.disposed) {
             this.settledLoads += 1;
+            if (
+              !this.isLooping() &&
+              this.pendingUploads.length === 0 &&
+              this.settledLoads >= ASSET_MANIFEST.length
+            ) {
+              this.renderPass(0);
+            }
           }
         };
         img.src = fullUrl;
@@ -1730,7 +1868,7 @@ export class AsciiKoiPondEngine {
     if (
       this.disposed ||
       this.contextLost ||
-      this.active ||
+      this.isLooping() ||
       this.idleUploadTimer !== null ||
       this.pendingUploads.length === 0
     ) {
@@ -1739,7 +1877,7 @@ export class AsciiKoiPondEngine {
     // Stagger 1 GPU texture upload + mipmap generation every 20ms while pre-warming offscreen
     this.idleUploadTimer = setTimeout(() => {
       this.idleUploadTimer = null;
-      if (this.disposed || this.contextLost || this.active) return;
+      if (this.disposed || this.contextLost || this.isLooping()) return;
 
       this.drainOneUpload();
 
@@ -1848,7 +1986,7 @@ export class AsciiKoiPondEngine {
     this.dpr = nextDpr;
     this.applyResize();
 
-    if (!this.active && this.hasRenderedOnce && !this.contextLost) {
+    if (!this.isLooping() && this.hasRenderedOnce && !this.contextLost) {
       this.renderPass(0);
     }
   }
@@ -1857,13 +1995,33 @@ export class AsciiKoiPondEngine {
     if (this.disposed) return;
     this.mouseX = x;
     this.mouseY = y;
-    this.mouseEnergy = 1.0;
+    // A ripple kicked while nothing is drawn would have decayed before the wave shows it.
+    if (this.isLooping()) this.mouseEnergy = 1.0;
   }
 
   public setActive(active: boolean): void {
     if (this.disposed || active === this.active) return;
     this.active = active;
-    if (active) {
+    this.syncLoop();
+  }
+
+  /**
+   * Rows the wave has revealed (CSS px from the canvas bottom, or "all"). The loop
+   * runs only while some row is revealed, and each frame draws only those rows.
+   */
+  public setReveal(revealPx: KoiRevealPx): void {
+    if (this.disposed || revealPx === this.revealPx) return;
+    this.revealPx = revealPx;
+    this.syncLoop();
+  }
+
+  /** In the visible range (`active`) with at least one revealed row. */
+  private isLooping(): boolean {
+    return this.active && this.revealPx !== 0;
+  }
+
+  private syncLoop(): void {
+    if (this.isLooping()) {
       this.clearIdleUploadTimer();
       this.startLoop();
     } else {
@@ -1874,8 +2032,21 @@ export class AsciiKoiPondEngine {
     }
   }
 
+  /** Revealed rows in device px from the bottom (`heightPx` = the whole canvas). */
+  private revealRows(): number {
+    if (this.revealPx === "all") return this.heightPx;
+    return Math.min(this.heightPx, Math.max(0, Math.ceil(this.revealPx * this.dpr)));
+  }
+
   private startLoop(): void {
-    if (this.disposed || this.contextLost || !this.active || !this.gl || this.rafId) {
+    if (
+      this.disposed ||
+      this.contextLost ||
+      !this.isLooping() ||
+      !this.gl ||
+      !this.sceneProgram ||
+      this.rafId
+    ) {
       return;
     }
     this.lastNow = 0;
@@ -1894,8 +2065,10 @@ export class AsciiKoiPondEngine {
   /** Plain-object loop state for the `debugState` message (P0-03). */
   public debugState(): Record<string, unknown> {
     return {
-      active: this.active && this.rafId !== 0,
+      active: this.isLooping() && this.rafId !== 0,
       wantsActive: this.active,
+      revealPx: this.revealPx,
+      revealRows: this.revealRows(),
       tier: this.gpuTier,
       canvas: { w: this.canvas.width, h: this.canvas.height },
       cssWidth: this.cssWidth,
@@ -1907,7 +2080,11 @@ export class AsciiKoiPondEngine {
     };
   }
 
-  private renderPass(dt: number): void {
+  /**
+   * One frame. `rowsPx` (device px from the bottom) restricts both passes to the rows
+   * the wave has revealed; the default draws the whole canvas (warm-up frames).
+   */
+  private renderPass(dt: number, rowsPx: number = this.heightPx): void {
     const gl = this.gl;
     if (
       !gl ||
@@ -1929,6 +2106,7 @@ export class AsciiKoiPondEngine {
       gl.clearColor(NULL_RGB, NULL_RGB, NULL_RGB, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
       this.hasRenderedOnce = true;
+      this.warmIfSettled(gl);
       return;
     }
 
@@ -1972,9 +2150,27 @@ export class AsciiKoiPondEngine {
 
     gl.bindVertexArray(this.vao);
 
+    const scissored = rowsPx < this.heightPx;
+    if (this.scissorProbe) {
+      // `?scissorProbe=1`: any revealed row that is not redrawn shows as magenta.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.clearColor(1, 0, 1, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
     // PASS 1: Render live painterly scene + material IDs to SCENE_FBO (2x cell grid)
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.sceneFbo);
     gl.viewport(0, 0, this.sceneW, this.sceneH);
+    if (scissored) {
+      // The composite reads scene texels up to 3 rows above its last cell (Sobel).
+      const sceneRows = Math.min(
+        this.sceneH,
+        2 * Math.ceil(rowsPx / this.cellPx) + 4
+      );
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, 0, this.sceneW, sceneRows);
+    }
     gl.useProgram(this.sceneProgram);
     gl.uniform2f(this.locSceneSize, this.sceneW, this.sceneH);
     gl.uniform2f(this.locViewportSize, this.widthPx, this.heightPx);
@@ -1989,14 +2185,46 @@ export class AsciiKoiPondEngine {
     // PASS 2: Directional woven dual-color ASCII composite to screen
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, this.widthPx, this.heightPx);
+    if (scissored) {
+      gl.scissor(0, 0, this.widthPx, rowsPx);
+    }
     gl.useProgram(this.compProgram);
     gl.uniform1f(this.locCompCellPx, this.cellPx);
     gl.uniform2i(this.locCompGridSize, this.cols, this.rows);
     gl.uniform2i(this.locCompSceneSize, this.sceneW, this.sceneH);
     gl.uniform1f(this.locCompTime, this.elapsed);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (scissored) gl.disable(gl.SCISSOR_TEST);
 
     this.hasRenderedOnce = true;
+    this.warmIfSettled(gl);
+  }
+
+  /**
+   * After a real draw with the linked programs and all six textures uploaded
+   * (or failed): force every queued GPU command to finish with a one-pixel
+   * read, so the driver's lazy first-use work (pipeline state, texture
+   * residency, mipmaps) is over before the loader reports ready. Once.
+   */
+  private warmIfSettled(gl: WebGL2RenderingContext): void {
+    if (
+      this.warmReported ||
+      this.pendingUploads.length > 0 ||
+      this.settledLoads < ASSET_MANIFEST.length
+    ) {
+      return;
+    }
+    const t0 = this.task ? performance.now() : 0;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.warmPixel);
+    if (this.task) this.task("koi:warm-finish", performance.now() - t0);
+    this.reportWarm({ ok: true });
+  }
+
+  private reportWarm(result: WarmResult): void {
+    if (this.warmReported) return;
+    this.warmReported = true;
+    this.onWarm?.(result);
   }
 
   public dispose(): void {
@@ -2005,6 +2233,7 @@ export class AsciiKoiPondEngine {
     this.uploadGeneration += 1;
     this.stopLoop();
     this.clearIdleUploadTimer();
+    this.clearProgramPoll();
     this.flushPendingUploads();
 
     this.canvas.removeEventListener("webglcontextlost", this.onContextLost);
@@ -2012,6 +2241,11 @@ export class AsciiKoiPondEngine {
 
     const gl = this.gl;
     if (gl && !this.contextLost) {
+      for (const pending of this.pendingPrograms ?? []) {
+        gl.deleteProgram(pending.program);
+        gl.deleteShader(pending.vs);
+        gl.deleteShader(pending.fs);
+      }
       if (this.sceneFbo) gl.deleteFramebuffer(this.sceneFbo);
       if (this.sceneTex) gl.deleteTexture(this.sceneTex);
       if (this.atlasTex) gl.deleteTexture(this.atlasTex);
@@ -2030,6 +2264,7 @@ export class AsciiKoiPondEngine {
     this.vao = null;
     this.sceneProgram = null;
     this.compProgram = null;
+    this.pendingPrograms = null;
     this.gl = null;
   }
 }
@@ -2064,11 +2299,18 @@ if (isWorkerScope) {
           dpr: msg.dpr,
           active: msg.active,
           gpuTier: msg.gpuTier,
+          revealPx: msg.revealPx,
+          scissorProbe: msg.scissorProbe,
+          noParallelCompile: msg.noParallelCompile,
+          onWarm: (result) => self.postMessage(warmMessage("koi", result)),
           ...(perf ? { loopProbe: perf.loopProbe, task: perf.task } : null),
         });
         break;
       case "resize":
         engine?.resize(msg.cssWidth, msg.cssHeight, msg.dpr);
+        break;
+      case "reveal":
+        engine?.setReveal(msg.revealPx);
         break;
       case "setActive":
         engine?.setActive(msg.active);

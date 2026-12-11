@@ -17,6 +17,7 @@ import MonumentRidgelineFooter, {
 import SmoothScrollDamper from "./SmoothScrollDamper";
 import StudioLoader from "./loader/StudioLoader";
 import { reportHeroParticlesReady } from "./loader/items";
+import { currentLoaderParams } from "./loader/params";
 import StudioSections from "./StudioSections";
 import { identity } from "./studioData";
 import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
@@ -51,6 +52,8 @@ export default function StudioSite({
   }, [hero]);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
   const heroZoneRef = useRef<HTMLDivElement>(null);
+  // The koi pond and the terrarium start under the loader (not when it is skipped).
+  const loaderUp = loaderState === "active" && !currentLoaderParams().skip;
 
   // Fonts and the Hero plates are readiness items of the loader (loader/items.ts).
   useEffect(() => {
@@ -191,7 +194,7 @@ export default function StudioSite({
 
       {/* Novapharm liquid wave Koi Pond -> +15deg slanted crisp white paper Projects -> Recognition -> Conwest Editorial */}
       <div className="pointer-events-none relative z-10 -mt-[200lvh] w-full">
-        <MonolithBinding hero={hero} />
+        <MonolithBinding hero={hero} loaderUp={loaderUp} />
         <div className="pointer-events-none relative z-20 -mt-[200lvh]">
           <StudioSections />
           <div className="pointer-events-auto relative z-10 bg-white">

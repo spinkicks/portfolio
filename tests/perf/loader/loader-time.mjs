@@ -6,6 +6,7 @@
 // Usage (the site must already be served; headless Chrome with the real GPU):
 //   REPO=<repo root> PERF_BASE_URL=http://127.0.0.1:<port> node tests/perf/loader/loader-time.mjs
 // Env: ONLY_FIRST=1 (first visit only), EXTRA="&without=koi,terrarium" (appended to the URL).
+// Env: PHONE=1 (412x915 at DPR 2.625). Each visit also prints one SUMMARY line: ready, sixty, end, end-sixty, the item that finished last, gaps after sixty.
 // Pass "headed" as the last argument for a visible window. Closes only the Chrome it started.
 const libUrl = new URL("../scroll/lib.mjs", import.meta.url).href;
 const headed = process.argv.includes("headed");
@@ -18,7 +19,7 @@ const profile = fs.mkdtempSync(path.join(os.tmpdir(), "loader-time-"));
 const b = await launch({ profile, port: 9377, headed });
 const out = [];
 try {
-  const { page } = await newPage(b.browser, headed ? { w: 1440, h: 822, dsf: 2 } : {});
+  const { page } = await newPage(b.browser, headed ? { w: 1440, h: 822, dsf: 2 } : process.env.PHONE ? { w: 412, h: 915, dsf: 2.625 } : {});
   await page.addInitScript(() => {
     const log = { items: {}, counter: [], frames: 0, firstFrame: null, gaps: [] }; let prev = null;
     window.__lt = log;
@@ -64,6 +65,12 @@ try {
       fcp: Math.round(performance.getEntriesByName("first-contentful-paint")[0]?.startTime ?? -1),
     }));
     out.push({ label, wallMs: Date.now() - t0, ...res });
+    {
+      const m = Object.fromEntries(res.marks.map((x) => x.split("@")).map(([k, v]) => [k, Number(v)]));
+      const last = Object.entries(res.items).map(([k, v]) => [k, parseInt(v)]).sort((a, b) => b[1] - a[1])[0];
+      const after = res.gaps.filter((g) => Number(g.split("+")[0]) >= m.sixty - 1);
+      console.error(`SUMMARY ${label}: ready@${res.readyAt} sixty@${m.sixty} end@${m.end} end-sixty=${Math.round(m.end - m.sixty)} last=${last?.[0]}@${last?.[1]} gapsAfterSixty=[${after.join(" ")}]`);
+    }
     await sleep(1500);
   }
 } finally {
