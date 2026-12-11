@@ -6,7 +6,7 @@
  * MSAA, and cadence seamlessly without degrading hardware GPU visuals.
  */
 
-import { HOOKS } from "./core/testHooks";
+import { HOOKS } from "./core/testHooksCore";
 
 export type GpuTier = "high" | "low" | "software";
 

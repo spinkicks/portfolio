@@ -8,7 +8,8 @@ import type {
   WindWorkerOutMessage,
 } from "./windFluidWorker";
 import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
-import { frameDt, hooksWire, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { frameDt, hooksField } from "./core/testHooksCore";
 
 /* ============================================================================
    C01 NineOneLabs OffscreenCanvas WebGL2 Navier-Stokes Wind Fluid Overlay
@@ -125,7 +126,7 @@ function getOrCreateWindWorkerBridge(
       height,
       gpuTier,
       ...(PERF ? { perf: true } : null),
-      hooks: hooksWire(),
+      ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
 

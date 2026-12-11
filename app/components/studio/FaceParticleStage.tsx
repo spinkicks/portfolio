@@ -9,7 +9,8 @@ import {
 } from "./particleEngine";
 import type { StudioWorkerInMessage, StudioWorkerOutMessage } from "./worker";
 import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
-import { hooksWire, isFrozen, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { hooksField, isFrozen } from "./core/testHooksCore";
 
 type WorkerBridge = {
   worker: Worker;
@@ -126,7 +127,7 @@ function getOrCreateWorkerBridge(
       maxCount,
       gpuTier,
       ...(PERF ? { perf: true } : null),
-      hooks: hooksWire(),
+      ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
 

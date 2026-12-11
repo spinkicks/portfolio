@@ -1,7 +1,8 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
 import { getClientGpuTier } from "../gpuTier";
 import { loopProbe, PERF, task as perfTask } from "../core/perfProbe";
-import { frameDt, layerEnabled, layerNull, nullDraw, seedMix } from "../core/testHooks";
+import { layerEnabled, nullDraw } from "../core/testHooks";
+import { frameDt, layerNull, seedMix } from "../core/testHooksCore";
 
 /* ============================================================================
    DETERMINISTIC MATH, PRNG & NOISE HELPERS
@@ -488,10 +489,12 @@ export function bakeDistantSwallowSprite(): HTMLCanvasElement {
 interface PaintTask {
   cancelled: boolean;
   run: () => void;
+  /** Layer ID of the job's registry task (`?perf` only); absent means `gallery-mountains`. */
+  layer?: string;
 }
 
 export interface PaintQueue {
-  enqueue: (fn: () => void, highPriority?: boolean) => () => void;
+  enqueue: (fn: () => void, highPriority?: boolean, layer?: string) => () => void;
   deferFor: (ms: number, maxCapMs?: number) => void;
   hasPending: () => boolean;
   clear: () => void;
@@ -567,7 +570,9 @@ export function createFramePaintQueue(options?: {
       deferStartMs = 0;
       const jobT0 = PERF ? performance.now() : 0;
       task.run();
-      if (PERF) perfTask(`gallery-mountains:paint:${paintJobIndex++}`, performance.now() - jobT0);
+      if (PERF) {
+        perfTask(`${task.layer ?? "gallery-mountains"}:paint:${paintJobIndex++}`, performance.now() - jobT0);
+      }
     }
 
     if (hasLiveQueueItems()) {
@@ -590,8 +595,9 @@ export function createFramePaintQueue(options?: {
   };
 
   return {
-    enqueue(fn: () => void, highPriority = false) {
+    enqueue(fn: () => void, highPriority = false, layer?: string) {
       const task: PaintTask = { cancelled: false, run: fn };
+      if (layer) task.layer = layer;
       if (highPriority) {
         priorityQueue.push(task);
       } else {
@@ -651,6 +657,16 @@ export function createFramePaintQueue(options?: {
   };
 }
 
+/**
+ * Under `?perf`, a view of `queue` whose jobs are reported as
+ * `<layer>:paint:<n>` (the job index `n` stays shared with every other job of
+ * the queue). Without `?perf` it is `queue` itself.
+ */
+export function paintQueueForLayer(queue: PaintQueue, layer: string): PaintQueue {
+  if (!PERF) return queue;
+  return { ...queue, enqueue: (fn, highPriority) => queue.enqueue(fn, highPriority, layer) };
+}
+
 export interface SkySpriteBank {
   ribbonSprites: Partial<Record<RibbonSpriteKey, RibbonSprite>>;
   pollenSprites: readonly [HTMLCanvasElement, HTMLCanvasElement] | null;
@@ -691,19 +707,26 @@ export function enqueueKozoAndSkySprites(opts: {
 }): () => void {
   const { paintQueue, getPaperTileEl, bank, isDisposed, onSpritesReady } = opts;
 
-  const cancelKozo = paintQueue.enqueue(() => {
-    if (isDisposed()) return;
-    const paperEl = getPaperTileEl();
-    if (!paperEl || paperEl.style.backgroundImage) return;
-    void getSharedKozoTileUrlAsync().then((tileUrl) => {
-      if (isDisposed()) return;
-      const el = getPaperTileEl();
-      if (tileUrl && el && !el.style.backgroundImage) {
-        el.style.backgroundImage = `url("${tileUrl}")`;
-      }
-    });
-  }, true);
-  // `?without=gallery-sky` (P0-05): only the paper tile; no sky sprite bakes.
+  // The paper tile is the gallery ground seen under the sky, the mountains
+  // and the fog bands, so it is baked only when one of those layers is on
+  // (P0-05; always without a switch).
+  const paperUsed =
+    layerEnabled("gallery-sky") || layerEnabled("gallery-mountains") || layerEnabled("gallery-fog");
+  const cancelKozo = paperUsed
+    ? paintQueue.enqueue(() => {
+        if (isDisposed()) return;
+        const paperEl = getPaperTileEl();
+        if (!paperEl || paperEl.style.backgroundImage) return;
+        void getSharedKozoTileUrlAsync().then((tileUrl) => {
+          if (isDisposed()) return;
+          const el = getPaperTileEl();
+          if (tileUrl && el && !el.style.backgroundImage) {
+            el.style.backgroundImage = `url("${tileUrl}")`;
+          }
+        });
+      }, true)
+    : () => {};
+  // `?without=gallery-sky` (P0-05): at most the paper tile; no sky sprite bakes.
   if (!layerEnabled("gallery-sky")) return cancelKozo;
 
   const uniqueRibbonPairs: Array<readonly [RibbonVariant, RibbonPalette]> = [];

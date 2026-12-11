@@ -20,7 +20,8 @@
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
-import { frameDt, installWorkerHooks, layerNull, NULL_RGB, type TestHooks } from "./core/testHooks";
+import { frameDt, layerNull, NULL_RGB, type TestHooks } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 
 export const WIND_IDLE_SLEEP_MS = 1800;
 export const WIND_MIN_STEP_INTERVAL_MS = 13.5;
@@ -1493,7 +1494,7 @@ if (isDedicatedWorker) {
     if (perf && perf.handle(msg)) return;
 
     if (msg.type === "init") {
-      installWorkerHooks(msg.hooks);
+      if (holdForHooks(msg.hooks, event)) return;
       if (msg.perf && !perf) {
         perf = createWorkerPerf("wind", (m) =>
           (workerSelf as unknown as { postMessage: (m: unknown) => void }).postMessage(m)

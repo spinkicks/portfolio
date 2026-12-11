@@ -1,4 +1,4 @@
-import { seedMix } from "./core/testHooks";
+import { seedMix } from "./core/testHooksCore";
 
 /**
  * Samples crisp 2D particle positions spelling "Hi." on an OffscreenCanvas (in

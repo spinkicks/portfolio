@@ -4,7 +4,8 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, isFrozen, layerEnabled, layerNull, nullDraw } from "./core/testHooks";
+import { layerEnabled, nullDraw } from "./core/testHooks";
+import { frameDt, isFrozen, layerNull } from "./core/testHooksCore";
 import {
   ATMOS_MIN_INTERVAL_MS,
   ATMOS_RENDER_SCALE,
@@ -65,8 +66,8 @@ export default function StudioFeaturedH2() {
   const whisperRefs = useRef<(HTMLParagraphElement | null)[]>([]);
 
   useEffect(() => {
-    // `?without=projects-sheet` (P0-05): no warm-up, effects or loops; the
-    // section is hidden by the hooks style after hydration.
+    // `?without=projects-sheet` (P0-05): no image warm-up; the sheet's own
+    // content is hidden by the hooks style after hydration.
     if (warmImages || !layerEnabled("projects-sheet")) return;
     let warmRaf = 0;
     if (typeof window !== "undefined" && window.scrollY > 400) {
@@ -85,21 +86,24 @@ export default function StudioFeaturedH2() {
     const sheetEl = sheetRef.current;
     const atmosCanvas = atmosCanvasRef.current;
     const trackEl = trackRef.current;
+    // P0-05 layer switches; both are true without a switch. The sky can run
+    // without the sheet (see the "sky alone" block below) and the sheet
+    // without the sky.
+    const sheetOn = layerEnabled("projects-sheet");
+    const skyOn = layerEnabled("projects-sky");
     if (
       !sectionEl ||
       !viewportEl ||
       !sheetEl ||
       !atmosCanvas ||
       !trackEl ||
-      !layerEnabled("projects-sheet")
+      !(sheetOn || skyOn)
     ) {
       return;
     }
 
     // `?without=projects-sky` (P0-05): no context and no sky loop.
-    const atmosCtx = layerEnabled("projects-sky")
-      ? atmosCanvas.getContext("2d", { alpha: true })
-      : null;
+    const atmosCtx = skyOn ? atmosCanvas.getContext("2d", { alpha: true }) : null;
     const nullSky = layerNull("projects-sky");
     const isSoftware = getClientGpuTier() === "software";
     const atmosScale = isSoftware ? 0.5 : ATMOS_RENDER_SCALE;
@@ -201,7 +205,7 @@ export default function StudioFeaturedH2() {
       );
     };
 
-    const syncCardLayersWarmState = () => {
+    let syncCardLayersWarmState = () => {
       const shouldWarmTrack =
         (isInViewport || isNearViewport) && metrics.isDesktop && !prefersReducedMotion;
       if (shouldWarmTrack !== lastTrackWarmed) {
@@ -450,12 +454,8 @@ export default function StudioFeaturedH2() {
       atmosProbe.end(t0, true);
     };
 
-    const syncAtmosLoop = () => {
-      if (!atmosCtx) {
-        stopAtmosLoop();
-        applyKozoPaperTile();
-        return;
-      }
+    // `let`: replaced once below when a P0-05 switch turns the sky or the sheet off.
+    let syncAtmosLoop = () => {
       if (disposed || !isAtmosAllowed()) {
         stopAtmosLoop();
         return;
@@ -479,7 +479,7 @@ export default function StudioFeaturedH2() {
       }
     };
 
-    const applyKozoPaperTile = () => {
+    let applyKozoPaperTile = () => {
       if (kozoTileApplied || !paperTileRef.current) return;
       const cachedUrl = getCachedKozoTileUrl();
       if (cachedUrl) {
@@ -498,7 +498,7 @@ export default function StudioFeaturedH2() {
       });
     };
 
-    const scheduleAssetBake = (urgent = false) => {
+    let scheduleAssetBake = (urgent = false) => {
       if (disposed) return;
       applyKozoPaperTile();
 
@@ -613,7 +613,7 @@ export default function StudioFeaturedH2() {
       }
     };
 
-    const applyHorizontalFrame = (x: number, skew: number) => {
+    let applyHorizontalFrame = (x: number, skew: number) => {
       if (!metrics.isDesktop || metrics.maxDx <= 0) {
         clearDynamicStyles();
         return;
@@ -724,7 +724,7 @@ export default function StudioFeaturedH2() {
       }
     };
 
-    const applySheetTilt = (scrolledPastTop: number, pIn: number) => {
+    let applySheetTilt = (scrolledPastTop: number, pIn: number) => {
       const prevWasActive = lastPIn > 0.0005;
       lastPIn = pIn;
 
@@ -865,7 +865,7 @@ export default function StudioFeaturedH2() {
       scrollProbe.end(t0, true);
     };
 
-    const wakeScrollLoop = () => {
+    let wakeScrollLoop = () => {
       if (!isNearViewport) return;
       if (!scrollRafId) {
         stopAtmosLoop();
@@ -962,6 +962,38 @@ export default function StudioFeaturedH2() {
       syncAtmosLoop();
     };
 
+    if (!skyOn) {
+      // `?without=projects-sky` (P0-05): the sheet without the sky. No sky
+      // loop and no sky sprite bakes; the sheet's own paper tile is still
+      // applied when the bake would have run.
+      syncAtmosLoop = () => {};
+      scheduleAssetBake = () => {
+        if (!disposed) applyKozoPaperTile();
+      };
+    }
+
+    if (!sheetOn) {
+      // "Sky alone" (`?only=projects-sky`, `?without=projects-sheet`, P0-05).
+      // The sky canvas lives inside the sheet and its loop is gated on the
+      // sheet's state, so the sheet becomes a static container: flat, visible
+      // while near and one viewport tall, with no tilt, glide, skew, card layers, card
+      // transforms, image warm-up, paper tile or scroll loop (its own content
+      // is hidden by the hooks style). The sky keeps its canvas, its bakes and
+      // its loop, which runs while the section is in the viewport; its
+      // parallax offset stays 0.
+      const off = () => {};
+      applyKozoPaperTile = off;
+      syncCardLayersWarmState = off;
+      applyHorizontalFrame = off;
+      wakeScrollLoop = off;
+      applySheetTilt = () => {
+        lastPIn = 1;
+        // Shown (and the sky bakes started) when the section comes near, as the tilt would.
+        setSheetState(isNearViewport, "", false);
+      };
+      sheetEl.style.height = "100lvh";
+    }
+
     measure();
 
     const ro = new ResizeObserver(measure);
@@ -976,7 +1008,7 @@ export default function StudioFeaturedH2() {
         if (!entry) return;
         syncSectionBoundsFromRect(entry.boundingClientRect);
         if (entry.isIntersecting) {
-          setWarmImages(true);
+          if (sheetOn) setWarmImages(true);
           scheduleAssetBake(false);
         }
       },
@@ -994,7 +1026,7 @@ export default function StudioFeaturedH2() {
         isNearViewport = intersecting;
         syncCardLayersWarmState();
         if (intersecting) {
-          setWarmImages(true);
+          if (sheetOn) setWarmImages(true);
           if (!assets || !kozoTileApplied || !atmosHasPainted) {
             scheduleAssetBake(true);
           }
@@ -1062,7 +1094,7 @@ export default function StudioFeaturedH2() {
       ref={sectionRef}
       data-no-nested-scroll="true"
       data-zone="featured"
-      data-perf-layer="projects-sheet"
+      data-perf-layer="projects-sheet projects-sky"
       aria-label="Projects"
       className="pointer-events-none relative z-0 min-h-[max(190lvh,calc(92lvh+480px))] w-full bg-transparent text-[#13202E] md:min-h-[480lvh]"
     >
@@ -1085,6 +1117,7 @@ export default function StudioFeaturedH2() {
           {/* Crisp rectangular B6 Dawn Sky -> Warm Kozo Washi surface (grad-h gradient ends at #F7F4EC for ZERO seam below) */}
           <div
             aria-hidden="true"
+            data-perf-layer="projects-sheet"
             className="pointer-events-none absolute left-0 top-0 z-0 h-[135lvh] w-[116vw] border-l border-t border-black/[0.08] shadow-[0_-18px_48px_rgba(0,0,0,0.28)] [--h2-grad-h:440px] md:h-auto md:-bottom-[32vh] md:[--h2-grad-h:100lvh]"
             style={{
               contain: "strict",
@@ -1111,12 +1144,13 @@ export default function StudioFeaturedH2() {
           <canvas
             ref={atmosCanvasRef}
             aria-hidden="true"
+            data-perf-layer="projects-sky"
             style={{ contain: "strict" }}
             className="pointer-events-none absolute inset-0 z-[1] block h-full w-full"
           />
 
           {/* H2 Kinetic Velocity-Skew Staggered Horizontal Runway */}
-          <div className="relative z-[2] flex h-auto w-full flex-col justify-start pt-[72px] pb-6 md:h-full md:justify-center md:py-0">
+          <div data-perf-layer="projects-sheet" className="relative z-[2] flex h-auto w-full flex-col justify-start pt-[72px] pb-6 md:h-full md:justify-center md:py-0">
             {/* Radical minimal top-left upright Harvey serif title */}
             <div className="pointer-events-none relative z-20 mb-4 px-[clamp(1.5rem,6.5vw,6.5rem)] md:absolute md:inset-x-0 md:top-[clamp(2.5rem,5.8vh,3.75rem)] md:mb-0">
               <h2

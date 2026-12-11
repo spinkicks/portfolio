@@ -11,7 +11,7 @@ import type {
   KoiPondWorkerIn,
 } from "./asciiKoiPondWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
-import { hooksWire } from "./core/testHooks";
+import { hooksField } from "./core/testHooksCore";
 
 const MAX_DPR = 1.5;
 const POINTER_THROTTLE_MS = 8;
@@ -90,7 +90,7 @@ function getOrCreateKoiPondWorker(
       active: initialActive,
       gpuTier,
       ...(PERF ? { perf: true } : null),
-      hooks: hooksWire(),
+      ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
     koiPondBridges.set(canvas, bridge);

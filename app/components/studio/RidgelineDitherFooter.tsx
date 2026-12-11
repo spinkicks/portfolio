@@ -18,16 +18,8 @@
 import * as React from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe, PERF, task as perfTask } from "./core/perfProbe";
-import {
-  clockNow,
-  frameDt,
-  frameTime,
-  frozenOrigin,
-  layerEnabled,
-  layerNull,
-  nullDraw,
-  seedMix,
-} from "./core/testHooks";
+import { frozenOrigin, layerEnabled, nullDraw } from "./core/testHooks";
+import { clockNow, frameDt, frameTime, layerNull, seedMix } from "./core/testHooksCore";
 
 /** Full reveal duration (ms): the canvas is busy while `age < 1900`. Used as the `?freeze` settle. */
 const RDF_REVEAL_SETTLE_MS = 1900;

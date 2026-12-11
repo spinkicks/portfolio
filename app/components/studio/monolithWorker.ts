@@ -12,15 +12,8 @@ import {
 } from "./monolithScene/botanicalDioramas";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
-import {
-  frameDt,
-  frameTime,
-  installWorkerHooks,
-  isFrozen,
-  layerNull,
-  NULL_FILL,
-  type TestHooks,
-} from "./core/testHooks";
+import { frameDt, frameTime, isFrozen, layerNull, NULL_FILL, type TestHooks } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 
 export type MonolithWorkerIn =
   | {
@@ -662,7 +655,7 @@ if (isDedicatedWorker) {
     if (perf && perf.handle(msg)) return;
     switch (msg.type) {
       case "init":
-        installWorkerHooks(msg.hooks);
+        if (holdForHooks(msg.hooks, e)) return;
         nullFill = layerNull("terrarium");
         if (msg.perf && !perf) {
           perf = createWorkerPerf("monolith", (m) => self.postMessage(m));

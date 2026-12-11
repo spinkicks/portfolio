@@ -7,7 +7,8 @@ import type {
   RGB,
 } from "./arenaTypes";
 import { loopProbe } from "../core/perfProbe";
-import { isFrozen, layerNull, nullDraw } from "../core/testHooks";
+import { nullDraw } from "../core/testHooks";
+import { isFrozen, layerNull } from "../core/testHooksCore";
 
 const SPRITE_SIZE = 256;
 

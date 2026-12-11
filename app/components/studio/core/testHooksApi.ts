@@ -11,20 +11,21 @@
  * - defines `window.__hooks` = `{ hooks, freezeCss?, nullUnsupported? }`.
  */
 
-import {
-  HOOKS,
-  HOOKS_ACTIVE,
-  layerEnabled,
-  layerNull,
-  NULL_FILL,
-  type TestHooks,
-} from "./testHooks";
+import { layerEnabled } from "./testHooks";
+import { HOOKS, HOOKS_ACTIVE, layerNull, NULL_FILL, type TestHooks } from "./testHooksCore";
 
 /** Layer IDs from `docs/perf/tasks/CONVENTIONS.md`. */
 const LAYER_IDS =
   "hero-plates hero-clouds hero-fog hero-particles wave koi terrarium wind damper projects-sheet projects-sky gallery-sky gallery-mountains gallery-fog archive-preview experience-deck awards-arena editorial footer-ridgeline".split(
     " "
   );
+
+/**
+ * Elements shared by several layers carry all their IDs in one marker
+ * (`data-perf-layer="a b"`) and are hidden only when every one is disabled:
+ * the Projects section holds the sheet and the sky canvas.
+ */
+const LAYER_GROUPS = ["projects-sheet projects-sky"];
 
 function warn(message: string) {
   console.warn(`[testHooks] ${message}`);
@@ -86,6 +87,11 @@ function installHooksApi(h: TestHooks): void {
       const sel = `[data-perf-null="${id}"]`;
       // Images: their own content is pushed out of the box so only the fill shows.
       css += `${sel}{background:${NULL_FILL}!important}${sel} *{visibility:hidden!important}img${sel}{object-position:-100000px 0!important}`;
+    }
+  }
+  for (const group of LAYER_GROUPS) {
+    if (group.split(" ").every((id) => !layerEnabled(id))) {
+      css += `[data-perf-layer="${group}"]{display:none!important}`;
     }
   }
   if (css && typeof document !== "undefined") {

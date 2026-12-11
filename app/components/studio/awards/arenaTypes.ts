@@ -5,7 +5,7 @@ import type {
   StoneMineralPayload,
 } from "../awardsMineralWorker";
 import type { GpuTier } from "../gpuTier";
-import type { TestHooks } from "../core/testHooks";
+import type { TestHooks } from "../core/testHooksCore";
 
 export type { MineralPattern, RGB };
 

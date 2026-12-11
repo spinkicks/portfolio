@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
-import { frameDt, installWorkerHooks, layerNull, NULL_RGB, type TestHooks } from "./core/testHooks";
+import { frameDt, layerNull, NULL_RGB, type TestHooks } from "./core/testHooksCore";
+import { holdForHooks } from "./core/testHooksWorker";
 import { NOOP_PROBE, type LoopProbe, type LoopProbeFactory } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 
@@ -2050,7 +2051,7 @@ if (isWorkerScope) {
     if (perf && perf.handle(msg)) return;
     switch (msg.type) {
       case "init":
-        installWorkerHooks(msg.hooks);
+        if (holdForHooks(msg.hooks, event)) return;
         if (msg.perf && !perf) {
           perf = createWorkerPerf("koi", (m) => self.postMessage(m));
           perf.setDescribe(() => engine?.debugState() ?? { active: false, engine: null });

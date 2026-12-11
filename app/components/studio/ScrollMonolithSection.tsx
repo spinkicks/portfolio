@@ -9,7 +9,8 @@ import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import NovapharmWaveOverlay from "./NovapharmWaveOverlay";
 import type { MonolithWorkerIn } from "./monolithWorker";
 import { attachWorker, PERF } from "./core/perfProbe";
-import { hooksWire, layerEnabled } from "./core/testHooks";
+import { layerEnabled } from "./core/testHooks";
+import { hooksField } from "./core/testHooksCore";
 
 type FaceTextSpec = {
   id: number;
@@ -123,7 +124,7 @@ function getOrCreateMonolithWorker(
       dpr,
       gpuTier,
       ...(PERF ? { perf: true } : null),
-      hooks: hooksWire(),
+      ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
     monolithBridges.set(canvas, bridge);

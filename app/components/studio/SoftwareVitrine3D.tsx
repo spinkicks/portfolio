@@ -3,7 +3,7 @@
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
-import { frameDt, isFrozen } from "./core/testHooks";
+import { frameDt, isFrozen } from "./core/testHooksCore";
 
 export type SoftwareVitrineController = {
   setTargetAngle: (rad: number) => void;
