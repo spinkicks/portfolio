@@ -928,8 +928,8 @@ export class FaceParticleEngine {
       const fit = 0.98;
       this.scaleX = fit;
       this.scaleY = fit * aspect;
-      // Lift portrait bust cleanly above the foreground ridge on tall phones
-      this.offsetY = -0.06;
+      // Nestle portrait bust into foreground ridge valley on tall phones without hiding neck/shoulders
+      this.offsetY = -0.16;
     }
   }
 
