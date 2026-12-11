@@ -1,4 +1,10 @@
 import { seedMix } from "../core/testHooksCore";
+import { getClientGpuTier } from "../gpuTier";
+import {
+  createRandomFromState,
+  paintKozoPaper,
+} from "./kozoPaper";
+import type { KozoTileWorkerIn, KozoTileWorkerOut } from "./kozoTileWorker";
 
 /* ============================================================================
    B6 UPPER SKY ATMOSPHERE — SHARED KOZO WASHI TILE, PRE-BAKED SPRITES & TYPES
@@ -94,13 +100,7 @@ export function positiveMod(n: number, m: number): number {
 }
 
 export function createSeededRandom(seed: number): () => number {
-  let s = seedMix(seed) >>> 0;
-  return () => {
-    s = (s + 0x6d2b79f5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  return createRandomFromState(seedMix(seed));
 }
 
 export const RIBBON_GEOMETRIES: Record<RibbonVariant, RibbonGeometry> = {
@@ -250,121 +250,92 @@ function paintKozoPaperCanvas(): HTMLCanvasElement | null {
   if (!ctx) return null;
 
   const rand = createSeededRandom(0x6b6f7a6f);
-  ctx.clearRect(0, 0, size, size);
-
-  // Soft organic handmade paper pulp density mottling (wrapped seamlessly across 256x256 tile)
-  for (let i = 0; i < 16; i++) {
-    const cx = rand() * size;
-    const cy = rand() * size;
-    const r = 24 + rand() * 48;
-    const warmHighlight = rand() > 0.45;
-    const color = warmHighlight
-      ? `rgba(255, 253, 246, ${(0.18 + rand() * 0.16).toFixed(3)})`
-      : `rgba(218, 206, 184, ${(0.08 + rand() * 0.08).toFixed(3)})`;
-
-    for (let ox = -size; ox <= size; ox += size) {
-      for (let oy = -size; oy <= size; oy += size) {
-        if (
-          cx + ox + r < 0 ||
-          cx + ox - r > size ||
-          cy + oy + r < 0 ||
-          cy + oy - r > size
-        ) {
-          continue;
-        }
-        const grad = ctx.createRadialGradient(
-          cx + ox,
-          cy + oy,
-          0,
-          cx + ox,
-          cy + oy,
-          r,
-        );
-        grad.addColorStop(0, color);
-        grad.addColorStop(1, "rgba(247, 244, 236, 0)");
-        ctx.fillStyle = grad;
-        ctx.fillRect(cx + ox - r, cy + oy - r, r * 2, r * 2);
-      }
-    }
-  }
-
-  // Whisper-faint horizontal *sugeta* bamboo-mold laid screen striations
-  ctx.lineWidth = 0.6;
-  for (let y = 3; y < size; y += 6) {
-    const alpha = 0.018 + rand() * 0.016;
-    ctx.strokeStyle = `rgba(148, 134, 108, ${alpha.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(size, y + 0.5 + (rand() - 0.5) * 0.8);
-    ctx.stroke();
-  }
-
-  // Long silky *kōzo* mulberry fibers (wrapped seamlessly across tile edges)
-  ctx.lineCap = "round";
-  for (let i = 0; i < 78; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const len = 10 + rand() * 26;
-    const baseAngle = rand() > 0.72 ? Math.PI * 0.5 : 0;
-    const angle = baseAngle + (rand() - 0.5) * 1.15;
-    const bend = (rand() - 0.5) * 8;
-    const mx = x + Math.cos(angle) * len * 0.5 - Math.sin(angle) * bend;
-    const my = y + Math.sin(angle) * len * 0.5 + Math.cos(angle) * bend;
-    const ex = x + Math.cos(angle) * len;
-    const ey = y + Math.sin(angle) * len;
-
-    const tone = rand();
-    if (tone < 0.44) {
-      ctx.strokeStyle = `rgba(255, 253, 248, ${(0.34 + rand() * 0.28).toFixed(3)})`;
-    } else if (tone < 0.84) {
-      ctx.strokeStyle = `rgba(166, 149, 120, ${(0.065 + rand() * 0.065).toFixed(3)})`;
-    } else {
-      ctx.strokeStyle = `rgba(128, 110, 84, ${(0.085 + rand() * 0.075).toFixed(3)})`;
-    }
-    ctx.lineWidth = 0.4 + rand() * 0.65;
-
-    for (let ox = -size; ox <= size; ox += size) {
-      for (let oy = -size; oy <= size; oy += size) {
-        if (
-          x + ox < -38 ||
-          x + ox > size + 38 ||
-          y + oy < -38 ||
-          y + oy > size + 38
-        ) {
-          continue;
-        }
-        ctx.beginPath();
-        ctx.moveTo(x + ox, y + oy);
-        ctx.quadraticCurveTo(mx + ox, my + oy, ex + ox, ey + oy);
-        ctx.stroke();
-      }
-    }
-  }
-
-  // Sparse tiny organic *chiri* bark flecks
-  for (let i = 0; i < 8; i++) {
-    const x = rand() * size;
-    const y = rand() * size;
-    const rx = 0.7 + rand() * 1.3;
-    const ry = 0.4 + rand() * 0.7;
-    const rot = rand() * Math.PI;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.rotate(rot);
-    ctx.fillStyle = `rgba(124, 106, 80, ${(0.09 + rand() * 0.08).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
+  paintKozoPaper(ctx, size, rand);
 
   return canvas;
 }
 
 /**
- * Generates and caches a single seamless 256x256 handmade *kōzo* washi tile
- * asynchronously via off-main-thread `canvas.toBlob` + `URL.createObjectURL`
- * so the entire portfolio encodes the PNG at most once with zero main-thread stall.
+ * Bakes the tile on an OffscreenCanvas in a short-lived worker (draw and PNG
+ * encode both off the main thread, the same ops as the page canvas). Resolves to
+ * null when the platform has no worker or OffscreenCanvas, or the worker fails;
+ * the caller then bakes on the page.
+ */
+function bakeKozoTileInWorker(): Promise<string | null> {
+  if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") {
+    return Promise.resolve(null);
+  }
+  return new Promise<string | null>((resolve) => {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./kozoTileWorker.ts", import.meta.url), {
+        type: "module",
+      });
+    } catch {
+      resolve(null);
+      return;
+    }
+    let settled = false;
+    const finish = (url: string | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.terminate();
+      resolve(url);
+    };
+    const timer = window.setTimeout(() => finish(null), 8000);
+    worker.onmessage = (event: MessageEvent<KozoTileWorkerOut>) => {
+      const msg = event.data;
+      finish(msg && msg.type === "tile" ? URL.createObjectURL(msg.blob) : null);
+    };
+    worker.onerror = () => finish(null);
+    const request: KozoTileWorkerIn = {
+      type: "bake",
+      size: KOZO_TILE_SIZE,
+      // Already seed-mixed (`?seed`): the worker never loads the test hooks.
+      state: seedMix(0x6b6f7a6f) >>> 0,
+    };
+    worker.postMessage(request);
+  });
+}
+
+function bakeKozoTileOnMainThread(): Promise<string | null> {
+  const canvas = paintKozoPaperCanvas();
+  if (!canvas) {
+    return Promise.resolve(null);
+  }
+  return new Promise<string | null>((resolve) => {
+    if (typeof canvas.toBlob === "function") {
+      canvas.toBlob((blob) => {
+        if (blob) {
+          resolve(URL.createObjectURL(blob));
+          return;
+        }
+        try {
+          resolve(canvas.toDataURL("image/png"));
+        } catch {
+          resolve(null);
+        }
+      }, "image/png");
+      return;
+    }
+
+    try {
+      resolve(canvas.toDataURL("image/png"));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+/**
+ * Generates and caches a single seamless 256x256 handmade *kōzo* washi tile.
+ * The bake runs in a worker (OffscreenCanvas, `convertToBlob`) so the page pays
+ * no draw and no PNG readback; a page canvas with `toBlob` is the fallback. The
+ * PNG is encoded at most once per session and shared (`URL.createObjectURL`).
+ * Called by the warm-up (`warmKozoTile`) long before any section needs it.
  */
 export function getSharedKozoTileUrlAsync(): Promise<string | null> {
   if (sharedKozoTileUrl !== null) {
@@ -374,41 +345,23 @@ export function getSharedKozoTileUrlAsync(): Promise<string | null> {
     return sharedKozoTilePromise;
   }
 
-  const canvas = paintKozoPaperCanvas();
-  if (!canvas) {
-    return Promise.resolve(null);
-  }
-
-  sharedKozoTilePromise = new Promise<string | null>((resolve) => {
-    if (typeof canvas.toBlob === "function") {
-      canvas.toBlob((blob) => {
-        if (blob) {
-          const url = URL.createObjectURL(blob);
-          sharedKozoTileUrl = url;
-          resolve(url);
-          return;
-        }
-        try {
-          const fallback = canvas.toDataURL("image/png");
-          sharedKozoTileUrl = fallback;
-          resolve(fallback);
-        } catch {
-          resolve(null);
-        }
-      }, "image/png");
-      return;
-    }
-
-    try {
-      const fallback = canvas.toDataURL("image/png");
-      sharedKozoTileUrl = fallback;
-      resolve(fallback);
-    } catch {
-      resolve(null);
-    }
-  });
+  // The software tier keeps the main-thread bake: a worker's software canvas does not
+  // rasterize this paper bit-for-bit like the page's, and the picture must not change.
+  const firstTry =
+    getClientGpuTier() === "software" ? Promise.resolve(null) : bakeKozoTileInWorker();
+  sharedKozoTilePromise = firstTry
+    .then((url) => url ?? bakeKozoTileOnMainThread())
+    .then((url) => {
+      if (url !== null) sharedKozoTileUrl = url;
+      return url;
+    });
 
   return sharedKozoTilePromise;
+}
+
+/** Warm-up entry: bakes the tile now (idempotent) and resolves when its URL exists. */
+export async function warmKozoTile(): Promise<void> {
+  await getSharedKozoTileUrlAsync();
 }
 
 export function getCachedKozoTileUrl(): string | null {
