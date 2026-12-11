@@ -316,7 +316,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
 
   unsubscribe = readiness.subscribe(wake);
   stopItems = startStage1Items(readiness, params.extraItems);
-  const pic0 = first as HTMLImageElement | null;
+  const pic0 = first?.querySelector("img") ?? null;
   if (pic0 && typeof pic0.decode === "function") {
     pic0.decode().then(
       () => readiness.done("loader-picture-1"),

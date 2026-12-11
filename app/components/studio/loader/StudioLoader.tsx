@@ -1,12 +1,12 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Image from "next/image";
+import { preload } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { identity } from "../studioData";
 import { createRevealGate, startLoader, type LoaderHandle } from "./controller";
 import { decideNoticeOnce } from "./accelNotice";
-import { LOADER_PICTURES, PICTURE_QUALITY, PICTURE_SIZES } from "./pictures";
+import { LOADER_PICTURES, PICTURE_SIZES } from "./pictures";
 import "./loader.css";
 
 const subscribeNone = () => () => {};
@@ -67,6 +67,14 @@ export default function StudioLoader({ onRelease }: { onRelease: () => void }) {
   );
 
   const first = LOADER_PICTURES[0];
+  // Picture 1 is fetched before any script runs (AVIF only; WebP-only browsers fetch it from the markup).
+  preload(first.fallbackSrc, {
+    as: "image",
+    imageSrcSet: first.avifSrcSet,
+    imageSizes: PICTURE_SIZES,
+    type: "image/avif",
+    fetchPriority: "high",
+  });
 
   return (
     <div ref={rootRef} data-loader="" className="studio-loader" data-loader-phase="loading">
@@ -77,18 +85,18 @@ export default function StudioLoader({ onRelease }: { onRelease: () => void }) {
         <div className="studio-loader-panel" data-loader-panel="right" />
         <div className="studio-loader-window">
           <div className="studio-loader-content">
-            <Image
-              src={first.src}
-              alt=""
-              fill
-              priority
-              quality={PICTURE_QUALITY}
-              sizes={PICTURE_SIZES}
-              draggable={false}
-              className="studio-loader-pic"
-              data-pic="0"
-              data-on="true"
-            />
+            <picture className="studio-loader-pic" data-pic="0" data-on="true">
+              <source type="image/avif" srcSet={first.avifSrcSet} sizes={PICTURE_SIZES} />
+              <img
+                src={first.fallbackSrc}
+                srcSet={first.webpSrcSet}
+                sizes={PICTURE_SIZES}
+                alt=""
+                decoding="async"
+                fetchPriority="high"
+                draggable={false}
+              />
+            </picture>
           </div>
         </div>
         <span className="studio-loader-text studio-loader-label" data-loader-fade="">

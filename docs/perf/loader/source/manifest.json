@@ -1,0 +1,229 @@
+{
+  "note": "STAND-IN manifest (tools/loader-standins.mjs). Replaced by the P3-03 manifest; entries without `standIn: true` are real pictures.",
+  "pictures": [
+    {
+      "order": 1,
+      "slug": "lake-mist",
+      "file": "01-lake-mist",
+      "standIn": true,
+      "standInFrom": "public/hero/d03/riso-far-hills.webp",
+      "source": {
+        "file": "public/hero/d03/riso-far-hills.webp",
+        "width": 1600,
+        "height": 1000
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 2966,
+          "840": 12024,
+          "1260": 36679
+        },
+        "webp": {
+          "420": 2774,
+          "840": 10746,
+          "1260": 52450
+        }
+      }
+    },
+    {
+      "order": 2,
+      "slug": "pine-fog",
+      "file": "02-pine-fog",
+      "standIn": true,
+      "standInFrom": "public/hero/d05/rear-sumie-peaks.webp",
+      "source": {
+        "file": "public/hero/d05/rear-sumie-peaks.webp",
+        "width": 833,
+        "height": 756
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 2322,
+          "840": 5535,
+          "1260": 9887
+        },
+        "webp": {
+          "420": 2378,
+          "840": 6582,
+          "1260": 12280
+        }
+      }
+    },
+    {
+      "order": 3,
+      "slug": "cloud-sea",
+      "file": "03-cloud-sea",
+      "standIn": true,
+      "standInFrom": "public/fukibokashi/far-cloud-bank.webp",
+      "source": {
+        "file": "public/fukibokashi/far-cloud-bank.webp",
+        "width": 2240,
+        "height": 1260
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 9741,
+          "840": 31014,
+          "1260": 59773
+        },
+        "webp": {
+          "420": 8530,
+          "840": 27978,
+          "1260": 53918
+        }
+      }
+    },
+    {
+      "order": 4,
+      "slug": "river-meadow",
+      "file": "04-river-meadow",
+      "standIn": true,
+      "standInFrom": "public/hero/d03/riso-far-hills.webp",
+      "source": {
+        "file": "public/hero/d03/riso-far-hills.webp",
+        "width": 960,
+        "height": 850
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 3182,
+          "840": 17009,
+          "1260": 27324
+        },
+        "webp": {
+          "420": 2868,
+          "840": 25744,
+          "1260": 40576
+        }
+      }
+    },
+    {
+      "order": 5,
+      "slug": "terraced-slopes",
+      "file": "05-terraced-slopes",
+      "standIn": true,
+      "standInFrom": "public/hero/d03/riso-far-hills.webp",
+      "source": {
+        "file": "public/hero/d03/riso-far-hills.webp",
+        "width": 960,
+        "height": 750
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 4333,
+          "840": 24063,
+          "1260": 34824
+        },
+        "webp": {
+          "420": 3984,
+          "840": 35694,
+          "1260": 57098
+        }
+      }
+    },
+    {
+      "order": 6,
+      "slug": "far-mountain",
+      "file": "06-far-mountain",
+      "standIn": true,
+      "standInFrom": "public/hero/d05/rear-sumie-peaks.webp",
+      "source": {
+        "file": "public/hero/d05/rear-sumie-peaks.webp",
+        "width": 833,
+        "height": 756
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 2402,
+          "840": 5899,
+          "1260": 10232
+        },
+        "webp": {
+          "420": 2510,
+          "840": 6836,
+          "1260": 12584
+        }
+      }
+    },
+    {
+      "order": 7,
+      "slug": "stone-stream",
+      "file": "07-stone-stream",
+      "standIn": true,
+      "standInFrom": "public/fukibokashi/cloud-canyon.webp",
+      "source": {
+        "file": "public/fukibokashi/cloud-canyon.webp",
+        "width": 1568,
+        "height": 1260
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 13432,
+          "840": 39476,
+          "1260": 67764
+        },
+        "webp": {
+          "420": 11668,
+          "840": 36250,
+          "1260": 64074
+        }
+      }
+    },
+    {
+      "order": 8,
+      "slug": "reed-pond",
+      "file": "08-reed-pond",
+      "standIn": true,
+      "standInFrom": "public/fukibokashi/cloud-canyon.webp",
+      "source": {
+        "file": "public/fukibokashi/cloud-canyon.webp",
+        "width": 1568,
+        "height": 1260
+      },
+      "quality": {
+        "avif": 55,
+        "webp": 70
+      },
+      "bytes": {
+        "avif": {
+          "420": 5782,
+          "840": 15875,
+          "1260": 25898
+        },
+        "webp": {
+          "420": 5220,
+          "840": 15244,
+          "1260": 25940
+        }
+      }
+    }
+  ]
+}
