@@ -1,3 +1,5 @@
+import { seedMix } from "../core/testHooks";
+
 /* ============================================================================
    B6 UPPER SKY ATMOSPHERE — SHARED KOZO WASHI TILE, PRE-BAKED SPRITES & TYPES
    Shared async non-blocking Kozo paper tile (baked once per session via toBlob
@@ -92,7 +94,7 @@ export function positiveMod(n: number, m: number): number {
 }
 
 export function createSeededRandom(seed: number): () => number {
-  let s = seed >>> 0;
+  let s = seedMix(seed) >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) | 0;
     let t = Math.imul(s ^ (s >>> 15), 1 | s);

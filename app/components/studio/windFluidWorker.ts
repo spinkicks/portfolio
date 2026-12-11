@@ -20,6 +20,7 @@
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import { frameDt, installWorkerHooks, layerNull, NULL_RGB, type TestHooks } from "./core/testHooks";
 
 export const WIND_IDLE_SLEEP_MS = 1800;
 export const WIND_MIN_STEP_INTERVAL_MS = 13.5;
@@ -51,6 +52,8 @@ export type WindWorkerInMessage =
       gpuTier?: GpuTier;
       /** Present (true) only under `?perf`. */
       perf?: boolean;
+      /** Present only when a P0-05 test parameter is set. */
+      hooks?: TestHooks;
     }
   | {
       type: "resize";
@@ -1119,7 +1122,16 @@ export function createWindFluidEngine(
     }
   };
 
+  /** `?only=wind&null=1` (P0-05): constant color, simulation skipped. */
+  const nullFill = layerNull("wind");
   const stepAndRender = (dt: number) => {
+    if (nullFill && !disposed && !gl.isContextLost()) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+      gl.clearColor(NULL_RGB, NULL_RGB, NULL_RGB, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      return;
+    }
     if (
       !velocity ||
       !dye ||
@@ -1417,7 +1429,7 @@ if (isDedicatedWorker) {
     }
 
     const stepDtMs = lastStepMs !== 0 ? Math.max(1, now - lastStepMs) : 16.67;
-    const dt = Math.min(WIND_MAX_DT, Math.max(0.004, stepDtMs * 0.001));
+    const dt = frameDt(Math.min(WIND_MAX_DT, Math.max(0.004, stepDtMs * 0.001)));
     lastStepMs = now;
 
     // Drain coalesced pointer splats
@@ -1481,6 +1493,7 @@ if (isDedicatedWorker) {
     if (perf && perf.handle(msg)) return;
 
     if (msg.type === "init") {
+      installWorkerHooks(msg.hooks);
       if (msg.perf && !perf) {
         perf = createWorkerPerf("wind", (m) =>
           (workerSelf as unknown as { postMessage: (m: unknown) => void }).postMessage(m)

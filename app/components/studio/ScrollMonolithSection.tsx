@@ -9,6 +9,7 @@ import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import NovapharmWaveOverlay from "./NovapharmWaveOverlay";
 import type { MonolithWorkerIn } from "./monolithWorker";
 import { attachWorker, PERF } from "./core/perfProbe";
+import { hooksWire, layerEnabled } from "./core/testHooks";
 
 type FaceTextSpec = {
   id: number;
@@ -122,6 +123,7 @@ function getOrCreateMonolithWorker(
       dpr,
       gpuTier,
       ...(PERF ? { perf: true } : null),
+      hooks: hooksWire(),
     };
     worker.postMessage(initMsg, [offscreen]);
     monolithBridges.set(canvas, bridge);
@@ -433,6 +435,8 @@ export default function ScrollMonolithSection({
 
     const initHardwareWorker = () => {
       if (cancelled || useSoftware || !canvas || bridge) return;
+      // `?without=terrarium` (P0-05): no worker, context or loop.
+      if (!layerEnabled("terrarium")) return;
       const b = getOrCreateMonolithWorker(canvas, gpuTier);
       if (!b) return;
       bridge = b;
@@ -747,14 +751,14 @@ export default function ScrollMonolithSection({
           >
             <AsciiKoiPondCanvas
               active={pondActive}
-              ready={canInit}
+              ready={canInit && layerEnabled("koi")}
               className="pointer-events-none absolute inset-0 h-full w-full select-none"
             />
           </div>
 
           {/* Dedicated OffscreenCanvas Web Worker — Optical Crystal Botanical Terrarium (or CSS 3D Vitrine on software tier) */}
           {isSoftware ? (
-            <SoftwareVitrine3D controllerRef={swVitrineRef} />
+            layerEnabled("terrarium") && <SoftwareVitrine3D controllerRef={swVitrineRef} />
           ) : (
             <canvas
               ref={canvasRef}

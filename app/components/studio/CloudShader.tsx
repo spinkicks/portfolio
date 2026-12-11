@@ -7,6 +7,7 @@ import {
   type GpuTier,
 } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
+import { frameDt, layerNull, nullDraw } from "./core/testHooks";
 
 export type CloudShaderProps = {
   className?: string;
@@ -726,6 +727,8 @@ export const CloudShader = ({
 
     let gl: WebGLRenderingContext | null = null;
     let gpuTier: GpuTier = getClientGpuTier();
+    // `?only=hero-clouds&null=1` (P0-05): flat fill on the same canvas and cadence.
+    const nullFill = layerNull("hero-clouds");
     let parallelExt: KHRParallelShaderCompile | null = null;
     let pendingSky: PendingProgram | null = null;
     let pendingCloud: PendingProgram | null = null;
@@ -747,7 +750,11 @@ export const CloudShader = ({
           canvas.width = targetW;
           canvas.height = targetH;
         }
-        drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
+        if (nullFill) {
+          nullDraw(ctx2d);
+        } else {
+          drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
+        }
         canvas.style.opacity = "1";
       };
 
@@ -835,6 +842,12 @@ export const CloudShader = ({
       const h = canvas.height;
       if (w === 0 || h === 0) return;
 
+      if (nullFill) {
+        gl.disable(gl.SCISSOR_TEST);
+        nullDraw(gl);
+        return;
+      }
+
       const p = paramsRef.current;
       const aspect = w / Math.max(h, 1);
 
@@ -921,12 +934,12 @@ export const CloudShader = ({
           loopProbeHandle.end(t0, false);
           return;
         }
-        const dt = Math.min(elapsedMs * 0.001, 0.06);
+        const dt = frameDt(Math.min(elapsedMs * 0.001, 0.06));
         lastTimestamp = timestamp;
         simTime += dt * paramsRef.current.speed;
       } else {
         lastTimestamp = timestamp;
-        simTime += (minInterval / 1000) * paramsRef.current.speed;
+        simTime += frameDt(minInterval / 1000) * paramsRef.current.speed;
       }
 
       drawFrame();

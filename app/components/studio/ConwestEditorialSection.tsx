@@ -3,6 +3,7 @@
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
+import { layerEnabled, nullAttr } from "./core/testHooks";
 
 const HEADLINE_WORDS = [
   "Real",
@@ -85,6 +86,8 @@ export default function ConwestEditorialSection({
     const sectionEl = sectionRef.current;
     const rowEl = rowRef.current;
     if (!sectionEl || !rowEl) return;
+    // `?without=editorial` (P0-05): no scroll render; the DOM keeps its height.
+    if (!layerEnabled("editorial")) return;
 
     const metrics = {
       sectionTop: 0,
@@ -373,7 +376,10 @@ export default function ConwestEditorialSection({
           : undefined
       }
     >
-      <div className="sticky top-0 grid h-lvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]">
+      <div
+        data-perf-null={nullAttr("editorial")}
+        className="sticky top-0 grid h-lvh w-full place-items-center overflow-hidden bg-white [isolation:isolate]"
+      >
         {/* Background Editorial Headline (z-1) */}
         <h2
           ref={headlineRef}

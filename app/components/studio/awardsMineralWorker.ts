@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import { installWorkerHooks, seedMix, type TestHooks } from "./core/testHooks";
 
 export type RGB = [number, number, number];
 export type MineralPattern =
@@ -47,6 +48,8 @@ export type AwardsMineralWorkerIn = {
   grainSize?: number;
   /** Present (true) only under `?perf`. */
   perf?: boolean;
+  /** Present only when a P0-05 test parameter is set. */
+  hooks?: TestHooks;
 };
 
 export type AwardsMineralWorkerOut =
@@ -82,7 +85,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 function createSeededNoise(seed: number) {
   const perm = new Uint8Array(512);
   const vals = new Float32Array(256);
-  let s = seed | 1;
+  let s = seedMix(seed) | 1;
   const nextRand = () => {
     s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
     return s / 4294967296;
@@ -528,6 +531,7 @@ if (isDedicatedWorker) {
     const msg = event.data;
     if (perf && perf.handle(msg)) return;
     if (!msg || msg.type !== "synthesize") return;
+    installWorkerHooks(msg.hooks);
     if (msg.perf && !perf) {
       perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
     }

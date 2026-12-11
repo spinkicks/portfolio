@@ -10,6 +10,27 @@ import {
 } from "../gpuTier";
 import type { HeroBgProps } from "./types";
 import { loopProbe } from "../core/perfProbe";
+import { frameDt, isFrozen, layerEnabled, layerNull, NULL_FILL, nullDraw } from "../core/testHooks";
+
+/** One Hero plate: the image, nothing (`?without=hero-plates`), or a flat fill (`?null=1`). */
+function Plate({ src }: { src: string }) {
+  if (!layerEnabled("hero-plates")) return null;
+  if (layerNull("hero-plates")) {
+    return <div className="absolute inset-0" style={{ background: NULL_FILL }} />;
+  }
+  return (
+    <Image
+      src={src}
+      alt=""
+      fill
+      unoptimized
+      priority
+      draggable={false}
+      sizes="100vw"
+      className="object-cover object-center"
+    />
+  );
+}
 
 const FOG_VERT_SRC = `#version 300 es
 precision highp float;
@@ -314,6 +335,9 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       reduceMotion ? 0 : parallaxStateRef.current.curScrollY
     );
 
+    // `?without=hero-plates`: rest transforms only, no parallax effect (P0-05).
+    if (!layerEnabled("hero-plates")) return;
+
     if (getClientGpuTier() === "software") {
       for (const el of getLayerEls()) {
         if (el) el.style.willChange = "auto";
@@ -339,7 +363,8 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       lastTime = now;
 
       const st = parallaxStateRef.current;
-      const lerp = 1 - Math.exp(-dt * 7.5);
+      // `?freeze`: snap to the target (kinematics only).
+      const lerp = isFrozen() ? 1 : 1 - Math.exp(-dt * 7.5);
       st.curY += (st.targetY - st.curY) * lerp;
       st.curScrollY += (st.targetScrollY - st.curScrollY) * lerp;
 
@@ -455,6 +480,9 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
   useEffect(() => {
     const canvas = fogCanvasRef.current;
     if (!canvas) return;
+    // `?without=hero-fog` (P0-05): no context, loop or listener.
+    if (!layerEnabled("hero-fog")) return;
+    const nullFog = layerNull("hero-fog");
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
@@ -544,7 +572,11 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         ? 0
         : Math.max(-1, Math.min(1.5, st.curY + st.curScrollY * 0.52));
 
-      if (gl && program && programReady && vao) {
+      if (nullFog) {
+        // `?null=1`: clear-only draw at the same cadence.
+        if (gl) nullDraw(gl);
+        else if (ctx2d) nullDraw(ctx2d);
+      } else if (gl && program && programReady && vao) {
         gl.useProgram(program);
         gl.bindVertexArray(vao);
         gl.uniform1f(uTimeLoc, simTime);
@@ -630,7 +662,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           fogProbe.end(t0, false);
           return;
         }
-        const dt = Math.min(elapsedMs * 0.001, 0.08);
+        const dt = frameDt(Math.min(elapsedMs * 0.001, 0.08));
         lastTimestamp = timestamp;
         simTime += dt;
 
@@ -638,7 +670,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         presence += (targetPresence - presence) * (1 - Math.exp(-dt * 2.4));
       } else {
         lastTimestamp = timestamp;
-        const dt = minInterval / 1000;
+        const dt = frameDt(minInterval / 1000);
         simTime += dt;
 
         const targetPresence = settledRef.current ? 1.0 : 0.86;
@@ -898,17 +930,8 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
             willChange: "transform",
           }}
         >
-          <Image
-            src="/hero/d02/sky-dawn.webp"
-            alt=""
-            fill
-            unoptimized
-            priority
-            draggable={false}
-            sizes="100vw"
-            className="object-cover object-center"
-          />
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-[70%]">
+          <Plate src="/hero/d02/sky-dawn.webp" />
+          {layerEnabled("hero-clouds") && (<div className="pointer-events-none absolute inset-x-0 top-0 h-[70%]">
             <CloudShader
               className="h-full w-full"
               active={!paused}
@@ -923,7 +946,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
               skyBottomColor="#D6DCE1"
               cloudColor="#FBF8F2"
             />
-          </div>
+          </div>)}
         </div>
 
         {/* Layer 2: Distant misty blue-grey alpine mountain range silhouettes (0.65x parallax) */}
@@ -936,16 +959,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           }}
         >
           <div className="absolute inset-0 -translate-y-[9%] sm:translate-y-0">
-            <Image
-              src="/hero/d02/far-mountains.webp"
-              alt=""
-              fill
-              unoptimized
-              priority
-              draggable={false}
-              sizes="100vw"
-              className="object-cover object-center"
-            />
+            <Plate src="/hero/d02/far-mountains.webp" />
           </div>
         </div>
 
@@ -959,16 +973,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           }}
         >
           <div className="absolute inset-0 scale-[1.06] -translate-y-[8%] sm:scale-100 sm:translate-y-0">
-            <Image
-              src="/hero/d02/mid-emerald-hills.webp"
-              alt=""
-              fill
-              unoptimized
-              priority
-              draggable={false}
-              sizes="100vw"
-              className="object-cover object-center"
-            />
+            <Plate src="/hero/d02/mid-emerald-hills.webp" />
           </div>
         </div>
       </div>
@@ -988,16 +993,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
           }}
         >
           <div className="absolute inset-0 scale-[1.12] -translate-y-[10%] sm:scale-100 sm:translate-y-0">
-            <Image
-              src="/hero/d02/fg-emerald-ridge.webp"
-              alt=""
-              fill
-              unoptimized
-              priority
-              draggable={false}
-              sizes="100vw"
-              className="object-cover object-center"
-            />
+            <Plate src="/hero/d02/fg-emerald-ridge.webp" />
           </div>
         </div>
 

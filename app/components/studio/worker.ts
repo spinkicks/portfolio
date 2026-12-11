@@ -15,6 +15,10 @@ import {
 } from "./particleEngine";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import { installWorkerHooks, isFrozen, type TestHooks } from "./core/testHooks";
+
+/** `?freeze` (P0-05): the morph is run to this time (complete at 1.40 s, idle check at 1.55 s). */
+const FREEZE_SETTLE_SEC = 1.6;
 
 export type StudioWorkerInMessage =
   | {
@@ -29,6 +33,8 @@ export type StudioWorkerInMessage =
       gpuTier: GpuTier;
       /** Present (true) only under `?perf`. */
       perf?: boolean;
+      /** Present only when a P0-05 test parameter is set. */
+      hooks?: TestHooks;
     }
   | { type: "resize"; cssWidth: number; cssHeight: number; dpr: number }
   | { type: "fontsReady" }
@@ -174,6 +180,15 @@ function maybeBeginAlignedMorph() {
   }
 
   post({ type: "ready" });
+  if (isFrozen() && !reduceMotion) {
+    engine.freezeSettle(FREEZE_SETTLE_SEC);
+    if (!settledPosted) {
+      settledPosted = true;
+      post({ type: "settled" });
+    }
+    startLoop();
+    return;
+  }
   if (reduceMotion) {
     engine.step(0.016);
     if (!settledPosted && engine.isMorphComplete) {
@@ -264,6 +279,7 @@ if (isDedicatedWorker) {
     const msg = event.data;
     if (perf && perf.handle(msg)) return;
     if (msg.type === "init") {
+      installWorkerHooks(msg.hooks);
       if (msg.perf && !perf) {
         perf = createWorkerPerf("face", (m) => self.postMessage(m));
         tickProbe = perf.loopProbe({ id: "hero-particles:tick", layer: "hero-particles" });

@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+import { frameDt, installWorkerHooks, layerNull, NULL_RGB, type TestHooks } from "./core/testHooks";
 import { NOOP_PROBE, type LoopProbe, type LoopProbeFactory } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 
@@ -33,6 +34,8 @@ export type KoiPondWorkerIn =
       gpuTier?: GpuTier;
       /** Present (true) only under `?perf`. */
       perf?: boolean;
+      /** Present only when a P0-05 test parameter is set. */
+      hooks?: TestHooks;
     }
   | {
       type: "resize";
@@ -1411,6 +1414,8 @@ export class AsciiKoiPondEngine {
   private pendingUploads: PendingTextureUpload[] = [];
   private readonly probe: LoopProbe;
   private readonly task: ((id: string, ms: number) => void) | null;
+  /** `?only=koi&null=1` (P0-05): clear to `NULL_FILL` at the same cadence. */
+  private readonly nullFill = layerNull("koi");
 
   private readonly onContextLost = (e: Event) => {
     e.preventDefault();
@@ -1454,10 +1459,11 @@ export class AsciiKoiPondEngine {
     // Stagger at most 1 decoded texture upload per frame
     this.drainOneUpload();
 
-    const dt =
+    const dt = frameDt(
       this.lastNow > 0
         ? Math.min(Math.max((now - this.lastNow) * 0.001, 0), 0.068)
-        : 0.016;
+        : 0.016
+    );
     this.lastNow = now;
     this.renderPass(dt);
 
@@ -1916,6 +1922,15 @@ export class AsciiKoiPondEngine {
     this.elapsed += dt;
     this.mouseEnergy = Math.max(0, this.mouseEnergy - dt * 0.65);
 
+    if (this.nullFill) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.widthPx, this.heightPx);
+      gl.clearColor(NULL_RGB, NULL_RGB, NULL_RGB, 1);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      this.hasRenderedOnce = true;
+      return;
+    }
+
     const aspect = this.widthPx / Math.max(this.heightPx, 1);
     const eps = 0.08;
 
@@ -2035,6 +2050,7 @@ if (isWorkerScope) {
     if (perf && perf.handle(msg)) return;
     switch (msg.type) {
       case "init":
+        installWorkerHooks(msg.hooks);
         if (msg.perf && !perf) {
           perf = createWorkerPerf("koi", (m) => self.postMessage(m));
           perf.setDescribe(() => engine?.debugState() ?? { active: false, engine: null });

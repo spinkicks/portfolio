@@ -1,4 +1,5 @@
 import { loopProbe } from "./core/perfProbe";
+import { frameDt, layerNull, nullDraw } from "./core/testHooks";
 
 export type SoftwareKoiPondHandle = {
   resize: (cssWidth: number, cssHeight: number, dpr: number) => void;
@@ -166,8 +167,14 @@ export function createSoftwareKoiPond(
     basinDirty = false;
   };
 
+  const nullFill = layerNull("koi");
   const renderFrame = (t: number) => {
     if (disposed || !ctx) return;
+    if (nullFill) {
+      // `?only=koi&null=1` (P0-05): flat fill at the same cadence.
+      nullDraw(ctx);
+      return;
+    }
     if (basinDirty || basinCache.width !== w || basinCache.height !== h) {
       rebuildBasinCache();
     }
@@ -305,7 +312,7 @@ export function createSoftwareKoiPond(
       tickProbe.end(t0, false);
       return;
     }
-    const dt = lastTickMs > 0 ? Math.min(0.06, (now - lastTickMs) * 0.001) : 0.04;
+    const dt = frameDt(lastTickMs > 0 ? Math.min(0.06, (now - lastTickMs) * 0.001) : 0.04);
     lastTickMs = now;
     lastDrawMs = now;
     simTime += dt;

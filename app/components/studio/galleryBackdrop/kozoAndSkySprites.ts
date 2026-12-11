@@ -1,6 +1,7 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
 import { getClientGpuTier } from "../gpuTier";
 import { loopProbe, PERF, task as perfTask } from "../core/perfProbe";
+import { frameDt, layerEnabled, layerNull, nullDraw, seedMix } from "../core/testHooks";
 
 /* ============================================================================
    DETERMINISTIC MATH, PRNG & NOISE HELPERS
@@ -20,7 +21,7 @@ export function smoothstep(edge0: number, edge1: number, x: number): number {
 }
 
 export function createRng(seed: number): () => number {
-  let s = seed >>> 0;
+  let s = seedMix(seed) >>> 0;
   return () => {
     s = (s + 0x6d2b79f5) | 0;
     let t = Math.imul(s ^ (s >>> 15), 1 | s);
@@ -945,8 +946,12 @@ export function createSkyCanvasController(opts: {
   paintQueue: PaintQueue;
 }): SkyCanvasController | null {
   const { rootEl, backdropEl, skySentinelEl, canvas, getPaperTileEl, paintQueue } = opts;
-  const ctx = canvas.getContext("2d", { alpha: true });
-  if (!ctx) return null;
+  // `?without=gallery-sky` (P0-05): no context and no sky loop; the fog pause
+  // toggling and the paper tile below still run.
+  const skyEnabled = layerEnabled("gallery-sky");
+  const nullSky = layerNull("gallery-sky");
+  const ctx = skyEnabled ? canvas.getContext("2d", { alpha: true }) : null;
+  if (skyEnabled && !ctx) return null;
 
   const bank = createSkySpriteBank();
   const isSoftware = getClientGpuTier() === "software";
@@ -1007,10 +1012,16 @@ export function createSkyCanvasController(opts: {
   };
 
   const paintCurrentFrame = () => {
+    if (!ctx) return;
+    if (nullSky) {
+      nullDraw(ctx);
+      return;
+    }
     renderSkyFrame(ctx, bank, metrics, window.scrollY, elapsedSec, reducedMotion);
   };
 
   const clearCanvas = () => {
+    if (!ctx) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
@@ -1045,9 +1056,9 @@ export function createSkyCanvasController(opts: {
         tickProbe.end(t0, false);
         return;
       }
-      elapsedSec += Math.min(0.05, deltaMs * 0.001);
+      elapsedSec += frameDt(Math.min(0.05, deltaMs * 0.001));
     } else {
-      elapsedSec += 1 / 60;
+      elapsedSec += frameDt(1 / 60);
     }
     lastFrameMs = now;
 
@@ -1057,6 +1068,7 @@ export function createSkyCanvasController(opts: {
   };
 
   const startLoop = () => {
+    if (!ctx) return;
     if (!skyInView || !backdropInView || !bank.ready || document.hidden) return;
     if (reducedMotion) {
       paintCurrentFrame();
@@ -1070,7 +1082,7 @@ export function createSkyCanvasController(opts: {
   };
 
   const scheduleOneShotPaint = () => {
-    if (!skyInView || !backdropInView || !bank.ready || document.hidden || rafId || oneShotRafId) {
+    if (!ctx || !skyInView || !backdropInView || !bank.ready || document.hidden || rafId || oneShotRafId) {
       return;
     }
     oneShotRafId = window.requestAnimationFrame(() => {

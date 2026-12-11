@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
+import { frameTime, layerEnabled, layerNull, nullDraw } from "./core/testHooks";
 
 /** Number of horizontal wave segments (49 vertices along the crest curve for smooth, compact clip-path). */
 export const NOVAPHARM_WAVE_SAMPLES = 48;
@@ -303,6 +304,19 @@ export default function NovapharmWaveOverlay({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+
+    // `?without=wave` (P0-05): no context or loop; the sheet the wave reveals
+    // is shown at once with no clip.
+    if (!layerEnabled("wave")) {
+      const target = clipTargetRef.current;
+      if (target) {
+        target.style.visibility = "visible";
+        target.style.pointerEvents = "auto";
+        target.style.clipPath = "";
+      }
+      return;
+    }
+    const nullFill = layerNull("wave");
 
     const gpuTier = getClientGpuTier();
     const isSoftware = gpuTier === "software";
@@ -625,6 +639,15 @@ export default function NovapharmWaveOverlay({
       stripTopCss: number,
       maxNormY: number
     ) => {
+      if (nullFill) {
+        // `?null=1`: clear-only draw; the clip-path updates above still run.
+        if (isSoftware) {
+          if (ctx2d) nullDraw(ctx2d);
+        } else if (gl && !contextLost) {
+          nullDraw(gl);
+        }
+        return;
+      }
       if (isSoftware) {
         drawSoftwareCrest(progress, stripTopCss, maxNormY);
         return;
@@ -745,7 +768,7 @@ export default function NovapharmWaveOverlay({
         target.style.pointerEvents = progress > 0.12 ? "auto" : "none";
       }
 
-      const timeSec = prefersReducedMotion ? 0 : nowMs * 0.001;
+      const timeSec = prefersReducedMotion ? 0 : frameTime(nowMs) * 0.001;
 
       let minNormY = 1;
       let maxNormY = 0;

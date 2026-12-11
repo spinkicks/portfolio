@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import { protoExperiences, type ProtoExperience } from "./studioData";
 import { loopProbe } from "./core/perfProbe";
+import { isFrozen, layerEnabled, nullAttr } from "./core/testHooks";
 
 const physicsProbeKey = { id: "experience-deck:physics", layer: "experience-deck" };
 
@@ -450,7 +451,9 @@ export default function StudioExperienceP3() {
   const physicsTickRef = useRef<(now: number) => void>(() => {});
 
   const wakePhysics = useCallback(() => {
-    if (reducedMotionRef.current) {
+    // `?without=experience-deck` and `?freeze` (P0-05): no physics loop; the
+    // cards snap to rest (the reduced-motion kinematics, hover kept).
+    if (reducedMotionRef.current || isFrozen() || !layerEnabled("experience-deck")) {
       snapAllToRest();
       return;
     }
@@ -1289,6 +1292,7 @@ export default function StudioExperienceP3() {
                       ref={(el) => {
                         cardRefs.current[idx] = el;
                       }}
+                      data-perf-null={nullAttr("experience-deck")}
                       role="button"
                       tabIndex={isFront ? 0 : -1}
                       aria-label={

@@ -9,6 +9,7 @@ import {
 } from "./particleEngine";
 import type { StudioWorkerInMessage, StudioWorkerOutMessage } from "./worker";
 import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
+import { hooksWire, isFrozen, layerEnabled } from "./core/testHooks";
 
 type WorkerBridge = {
   worker: Worker;
@@ -125,6 +126,7 @@ function getOrCreateWorkerBridge(
       maxCount,
       gpuTier,
       ...(PERF ? { perf: true } : null),
+      hooks: hooksWire(),
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -274,6 +276,14 @@ export default function FaceParticleStage({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // `?without=hero-particles` (P0-05): no worker or loop, but ready and
+    // settled still fire (they gate the curtain, the backdrop, the fog
+    // presence and the monolith's init).
+    if (!layerEnabled("hero-particles")) {
+      readyCbRef.current?.();
+      settledCbRef.current?.();
+      return;
+    }
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
@@ -558,6 +568,7 @@ export default function FaceParticleStage({
         });
         applyResize();
         engine.prewarmGpu();
+        if (isFrozen()) engine.freezeSettle(1.6);
         readyCbRef.current?.();
         morphOriginMs = null;
         if (!settledCalled && engine.isMorphComplete) {

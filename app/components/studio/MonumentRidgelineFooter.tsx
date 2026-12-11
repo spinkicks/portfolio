@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import RidgelineDitherFooter from "./RidgelineDitherFooter";
 import { loopProbe } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
 
 /**
  * Scroll runway (in dvh) across which the 1:1 monument.tv polygonal mountain
@@ -78,6 +79,8 @@ export default function MonumentRidgelineFooter() {
     const clipEl = clipRef.current;
     const parallaxEl = parallaxRef.current;
     if (!spacerEl || !stickyEl || !veilEl || !clipEl || !parallaxEl) return;
+    // `?without=footer-ridgeline` (P0-05): no wipe effect; `revealActive` stays false.
+    if (!layerEnabled("footer-ridgeline")) return;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;

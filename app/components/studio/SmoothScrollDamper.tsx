@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { isFrozen, layerEnabled } from "./core/testHooks";
 import { loopProbe } from "./core/perfProbe";
 
 /**
@@ -128,6 +129,8 @@ export default function SmoothScrollDamper() {
     if (!finePointerQuery.matches || getClientGpuTier() === "software") {
       return;
     }
+    // `?without=damper` (P0-05): native scrolling, no listener or loop.
+    if (!layerEnabled("damper")) return;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
@@ -297,7 +300,8 @@ export default function SmoothScrollDamper() {
       if (targetY < 0) targetY = 0;
       else if (targetY > cachedMaxScroll) targetY = cachedMaxScroll;
 
-      const alpha = 1 - Math.exp(-dt * DAMP_RATE);
+      // `?freeze` (P0-05): snap to the target (kinematics only).
+      const alpha = isFrozen() ? 1 : 1 - Math.exp(-dt * DAMP_RATE);
       currentY += (targetY - currentY) * alpha;
 
       if (Math.abs(targetY - currentY) < SETTLE_EPSILON) {

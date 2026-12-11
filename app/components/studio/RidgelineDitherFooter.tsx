@@ -18,6 +18,19 @@
 import * as React from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe, PERF, task as perfTask } from "./core/perfProbe";
+import {
+  clockNow,
+  frameDt,
+  frameTime,
+  frozenOrigin,
+  layerEnabled,
+  layerNull,
+  nullDraw,
+  seedMix,
+} from "./core/testHooks";
+
+/** Full reveal duration (ms): the canvas is busy while `age < 1900`. Used as the `?freeze` settle. */
+const RDF_REVEAL_SETTLE_MS = 1900;
 import { identity } from "./studioData";
 import {
   PRESETS,
@@ -373,6 +386,9 @@ export default function RidgelineDitherFooter({
     const paperG = palRGB[1];
     const paperB = palRGB[2];
 
+    // `?without=footer-ridgeline` (P0-05): no context, loop or listener.
+    if (!layerEnabled("footer-ridgeline")) return;
+
     let activeCanvas: HTMLCanvasElement = canvas;
     let replacedCanvas: HTMLCanvasElement | null = null;
     let glState: RidgelineWebGL2State | null = null;
@@ -614,7 +630,7 @@ export default function RidgelineDitherFooter({
       tops = [];
       pools = [];
       for (let i = 0; i < layers; i++) {
-        const t = rdfRidgeline(cols, rows, i, layers, seed, margin);
+        const t = rdfRidgeline(cols, rows, i, layers, seedMix(seed), margin);
         for (let x = 0; x < t.length; x++) {
           if (t[x] < ceil) t[x] = ceil - (ceil - t[x]) * 0.2;
         }
@@ -622,7 +638,7 @@ export default function RidgelineDitherFooter({
         for (let x = 0; x < t.length; x++) {
           pool[x] =
             0.45 +
-            1.1 * rdfFbm(((x - margin) / cols) * 4, i * 5.3, seed + 9, 2);
+            1.1 * rdfFbm(((x - margin) / cols) * 4, i * 5.3, seedMix(seed) + 9, 2);
         }
         tops.push(t);
         pools.push(pool);
@@ -883,12 +899,15 @@ export default function RidgelineDitherFooter({
       ctx2d.putImageData(img, 0, 0);
     };
 
+    const nullFill = layerNull("footer-ridgeline");
     const draw = (now: number) => {
       const o = opts.current;
-      const dt = Math.min(64, Math.max(0, now - lastTick));
+      const dt = frameDt(Math.min(64, Math.max(0, now - lastTick)));
       lastTick = now;
       const live = o.interactive && !reduced;
-      const age = revealAt.current === null ? -1 : now - revealAt.current;
+      // `?freeze` (P0-05): reveal age and fog drift read the frozen time.
+      const tNow = frameTime(now);
+      const age = revealAt.current === null ? -1 : tNow - revealAt.current;
 
       // Ease the pointer, the clearing and the parallax toward their targets.
       const ease = 1 - Math.pow(0.82, dt / 16.7);
@@ -900,7 +919,7 @@ export default function RidgelineDitherFooter({
       windV *= Math.pow(0.965, dt / 16.7);
       windX += (windV * dt) / 1000;
       const fogT =
-        (reduced ? 0 : (now / 1000) * 0.045 * Math.max(0, o.drift)) + windX;
+        (reduced ? 0 : (tNow / 1000) * 0.045 * Math.max(0, o.drift)) + windX;
       const mistK = Math.max(0, Math.min(1, o.mist));
 
       for (let i = 0; i < layers; i++) {
@@ -913,7 +932,11 @@ export default function RidgelineDitherFooter({
       const mistGlow = 0.09 * (1 - lift);
       const r = Math.max(1, o.radius / p);
 
-      if (glState && !contextLost) {
+      if (nullFill) {
+        // `?only=footer-ridgeline&null=1`: flat fill at the same cadence.
+        if (glState && !contextLost) nullDraw(glState.gl);
+        else if (ctx2d) nullDraw(ctx2d);
+      } else if (glState && !contextLost) {
         // 100% GPU WebGL2 fragment pass: 1 fullscreen triangle draw call (<0.15ms CPU).
         const { gl, program, vao, ridgeTex, loc } = glState;
         gl.useProgram(program);
@@ -949,7 +972,7 @@ export default function RidgelineDitherFooter({
 
     const busy = () => {
       const age =
-        revealAt.current === null ? -1 : performance.now() - revealAt.current;
+        revealAt.current === null ? -1 : clockNow() - revealAt.current;
       return (
         (age >= 0 && age < 1900) ||
         inside ||
@@ -1011,7 +1034,7 @@ export default function RidgelineDitherFooter({
         ey = ty;
       }
       const age =
-        revealAt.current === null ? -1 : performance.now() - revealAt.current;
+        revealAt.current === null ? -1 : clockNow() - revealAt.current;
       updateAltimeter(age);
       wake();
     };
@@ -1277,7 +1300,9 @@ export default function RidgelineDitherFooter({
       return;
     }
     if (revealAt.current === null) {
-      revealAt.current = reduced ? -Infinity : performance.now();
+      revealAt.current = reduced
+        ? -Infinity
+        : frozenOrigin(performance.now(), RDF_REVEAL_SETTLE_MS);
     }
     refreshRectsRef.current?.();
     setInView(true);
@@ -1296,7 +1321,9 @@ export default function RidgelineDitherFooter({
       (entries) => {
         if (!entries.some((e) => e.isIntersecting)) return;
         if (revealAt.current === null) {
-          revealAt.current = reduced ? -Infinity : performance.now();
+          revealAt.current = reduced
+            ? -Infinity
+            : frozenOrigin(performance.now(), RDF_REVEAL_SETTLE_MS);
         }
         refreshRectsRef.current?.();
         setInView(true);

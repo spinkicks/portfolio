@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
+import { frameDt, isFrozen, layerEnabled, layerNull, nullAttr, nullDraw } from "./core/testHooks";
 import {
   ATMOS_MIN_INTERVAL_MS,
   ATMOS_RENDER_SCALE,
@@ -86,7 +87,11 @@ export default function StudioFeaturedH2() {
       return;
     }
 
-    const atmosCtx = atmosCanvas.getContext("2d", { alpha: true });
+    // `?without=projects-sky` (P0-05): no context and no sky loop.
+    const atmosCtx = layerEnabled("projects-sky")
+      ? atmosCanvas.getContext("2d", { alpha: true })
+      : null;
+    const nullSky = layerNull("projects-sky");
     const isSoftware = getClientGpuTier() === "software";
     const atmosScale = isSoftware ? 0.5 : ATMOS_RENDER_SCALE;
     // Chunked 1-sprite-per-idle-frame atmosphere & async kozo tile bake (zero Hero/scroll cost)
@@ -238,6 +243,11 @@ export default function StudioFeaturedH2() {
       const scaleY = atmosCanvas.height / Math.max(1, canvasH);
       atmosCtx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
       atmosCtx.clearRect(0, 0, vw, canvasH);
+      if (nullSky) {
+        nullDraw(atmosCtx);
+        atmosHasPainted = true;
+        return;
+      }
 
       const viewportScale = clamp(vw / 1440, 0.68, 1.08);
       const animT = prefersReducedMotion ? 0 : timeSec;
@@ -418,12 +428,12 @@ export default function StudioFeaturedH2() {
           atmosProbe.end(t0, false);
           return;
         }
-        const dt = Math.min(0.06, elapsedMs * 0.001);
+        const dt = frameDt(Math.min(0.06, elapsedMs * 0.001));
         lastAtmosMs = now;
         atmosElapsedSec += dt;
       } else {
         lastAtmosMs = now;
-        atmosElapsedSec += 1 / 30;
+        atmosElapsedSec += frameDt(1 / 30);
       }
 
       renderAtmosphereFrame(atmosElapsedSec);
@@ -432,6 +442,11 @@ export default function StudioFeaturedH2() {
     };
 
     const syncAtmosLoop = () => {
+      if (!atmosCtx) {
+        stopAtmosLoop();
+        applyKozoPaperTile();
+        return;
+      }
       if (disposed || !isAtmosAllowed()) {
         stopAtmosLoop();
         return;
@@ -764,7 +779,9 @@ export default function StudioFeaturedH2() {
       const pHoriz = horizScroll / horizSpan;
       targetX = pHoriz * metrics.maxDx;
 
-      if (prefersReducedMotion) {
+      // `?freeze` (P0-05) takes the same snap for the glide and skew
+      // (kinematics only; the sheet tilt above is unchanged).
+      if (prefersReducedMotion || isFrozen()) {
         currentX = targetX;
         filteredVel = 0;
         skewDeg = 0;
@@ -857,7 +874,7 @@ export default function StudioFeaturedH2() {
       lastHorizScroll = horizScroll;
       targetX = (horizScroll / horizSpan) * metrics.maxDx;
 
-      if (!hasInitialized || prefersReducedMotion || !metrics.isDesktop) {
+      if (!hasInitialized || prefersReducedMotion || !metrics.isDesktop || isFrozen()) {
         hasInitialized = true;
         currentX = targetX;
         filteredVel = 0;
@@ -1047,6 +1064,7 @@ export default function StudioFeaturedH2() {
         {/* 1:1 thelinestudio.com +15deg slanted Dawn Sky -> Kozo Washi paper sheet rising OVER the pinned Koi Pond */}
         <div
           ref={sheetRef}
+          data-perf-null={nullAttr("projects-sheet")}
           className="relative flex h-auto w-full origin-top-left flex-col justify-start md:h-full md:justify-center"
           style={{
             transform: "translate3d(15%, 110lvh, 0) rotate(15deg)",

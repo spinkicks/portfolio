@@ -12,6 +12,15 @@ import {
 } from "./monolithScene/botanicalDioramas";
 import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
+import {
+  frameDt,
+  frameTime,
+  installWorkerHooks,
+  isFrozen,
+  layerNull,
+  NULL_FILL,
+  type TestHooks,
+} from "./core/testHooks";
 
 export type MonolithWorkerIn =
   | {
@@ -23,6 +32,8 @@ export type MonolithWorkerIn =
       gpuTier?: GpuTier;
       /** Present (true) only under `?perf`. */
       perf?: boolean;
+      /** Present only when a P0-05 test parameter is set. */
+      hooks?: TestHooks;
     }
   | {
       type: "textures";
@@ -197,9 +208,21 @@ function getMonolithDprCap(): number {
   return gpuTier === "software" ? 0.55 : gpuTier === "low" ? 1.0 : 1.25;
 }
 
+/** `?only=terrarium&null=1` (P0-05): `renderer.clear()` to `NULL_FILL` instead of the scene. */
+let nullFill = false;
+
+function present(r: THREE.WebGLRenderer, s: THREE.Scene, c: THREE.Camera) {
+  if (nullFill) {
+    r.setClearColor(new THREE.Color(NULL_FILL), 1);
+    r.clear();
+    return;
+  }
+  r.render(s, c);
+}
+
 function renderOnce() {
   if (!renderer || !scene || !camera || !sceneCompiled || contextLost) return;
-  renderer.render(scene, camera);
+  present(renderer, scene, camera);
 }
 
 function updateCameraDistance() {
@@ -235,8 +258,10 @@ function tick(now: number) {
   }
   lastDrawNow = now;
 
-  const dt = Math.max(0.001, Math.min((now - prevTime) * 0.001, 0.06));
+  const dt = frameDt(Math.max(0.001, Math.min((now - prevTime) * 0.001, 0.06)));
   prevTime = now;
+  // `?freeze` (P0-05): springs snap to their targets, no spin tilt.
+  const frozen = isFrozen();
 
   if (!dragging) {
     dragOffsetY += dragVelY;
@@ -245,16 +270,16 @@ function tick(now: number) {
   }
 
   const desiredY = targetAngleY + dragOffsetY;
-  const follow = 1 - Math.exp(-dt * 9.0);
+  const follow = frozen ? 1 : 1 - Math.exp(-dt * 9.0);
   const prevY = currentAngleY;
   currentAngleY += (desiredY - currentAngleY) * follow;
-  const spinVel = (currentAngleY - prevY) / Math.max(dt, 0.008);
+  const spinVel = frozen ? 0 : (currentAngleY - prevY) / Math.max(dt, 0.008);
 
-  const ptrFollow = 1 - Math.exp(-dt * 6.5);
+  const ptrFollow = frozen ? 1 : 1 - Math.exp(-dt * 6.5);
   smoothPtrX += (pointerX - smoothPtrX) * ptrFollow;
   smoothPtrY += (pointerY - smoothPtrY) * ptrFollow;
 
-  const tSec = now * 0.001;
+  const tSec = frameTime(now) * 0.001;
   const viewAngleY = currentAngleY + smoothPtrX * 0.14;
   monolithGroup.rotation.y = viewAngleY;
   monolithGroup.rotation.x =
@@ -275,7 +300,7 @@ function tick(now: number) {
   chassis?.update(tSec, viewAngleY);
   dioramas?.update(tSec, dt);
 
-  renderer.render(scene, camera);
+  present(renderer, scene, camera);
 
   if (
     gpuTier === "software" &&
@@ -637,6 +662,8 @@ if (isDedicatedWorker) {
     if (perf && perf.handle(msg)) return;
     switch (msg.type) {
       case "init":
+        installWorkerHooks(msg.hooks);
+        nullFill = layerNull("terrarium");
         if (msg.perf && !perf) {
           perf = createWorkerPerf("monolith", (m) => self.postMessage(m));
           tickProbe = perf.loopProbe({ id: "terrarium:tick", layer: "terrarium" });

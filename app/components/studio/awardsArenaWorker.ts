@@ -3,6 +3,15 @@
 import * as THREE from "three";
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
 import {
+  clockNow,
+  hooksWire,
+  installWorkerHooks,
+  isFrozen,
+  layerNull,
+  NULL_FILL,
+  type TestHooks,
+} from "./core/testHooks";
+import {
   synthesizeLimestoneGrain,
   synthesizeStoneMineralAssets,
   type AwardsMineralWorkerIn,
@@ -323,6 +332,10 @@ export async function createAwardsArenaEngine(
   } = options;
 
   const isAborted = () => Boolean(isCancelled && isCancelled());
+  // P0-05 hooks (this realm's HOOKS: installed from `init` in the worker, the
+  // page's own on the main-thread fallback).
+  const frozen = isFrozen();
+  const nullFill = layerNull("awards-arena");
   const tickProbe = options.loopProbe
     ? options.loopProbe({ id: "awards-arena:tick", layer: "awards-arena" })
     : NOOP_PROBE;
@@ -1396,10 +1409,21 @@ export async function createAwardsArenaEngine(
     return allSettled;
   };
 
+  // `?only=awards-arena&null=1` (P0-05): clear to the flat null fill instead of the scene.
+  const nullColor = nullFill ? new THREE.Color(NULL_FILL) : null;
+  const present = () => {
+    if (nullColor) {
+      renderer.setClearColor(nullColor, 1);
+      renderer.clear();
+      return;
+    }
+    renderer.render(scene, camera);
+  };
+
   const renderOnce = () => {
     if (disposed || contextLost) return;
-    updateFrame(0, performance.now(), prefersReducedMotion);
-    renderer.render(scene, camera);
+    updateFrame(0, clockNow(), prefersReducedMotion || frozen);
+    present();
   };
 
   const maybeRenderOffscreenWarmup = () => {
@@ -1452,7 +1476,7 @@ export async function createAwardsArenaEngine(
     lastTickDrawMs = perfNow;
 
     const settled = updateFrame(dt, perfNow, false);
-    renderer.render(scene, camera);
+    present();
 
     if (!settled) {
       rafScheduledAtMs = perfNow;
@@ -1466,7 +1490,8 @@ export async function createAwardsArenaEngine(
 
   const wakeLoop = () => {
     if (disposed || contextLost || !isVisible) return;
-    if (prefersReducedMotion) {
+    // `?freeze` (P0-05): the stones rest at home (static pose), no loop.
+    if (prefersReducedMotion || frozen) {
       renderOnce();
       return;
     }
@@ -1783,6 +1808,7 @@ export async function createAwardsArenaEngine(
         rearSize: 512,
         grainSize: 512,
         ...(options.perf ? { perf: true } : null),
+        hooks: hooksWire(),
       };
       mw.postMessage(initMsg);
     } catch {
@@ -1806,9 +1832,9 @@ export async function createAwardsArenaEngine(
       isVisible = visible;
       if (isVisible) {
         if (!contextLost) {
-          const settled = updateFrame(0, performance.now(), prefersReducedMotion);
-          renderer.render(scene, camera);
-          if (!settled && !prefersReducedMotion) {
+          const settled = updateFrame(0, clockNow(), prefersReducedMotion || frozen);
+          present();
+          if (!settled && !prefersReducedMotion && !frozen) {
             wakeLoop();
           }
         }
@@ -2248,6 +2274,7 @@ if (isDedicatedWorker) {
       case "init": {
         if (engine || initializing) return;
         initializing = true;
+        installWorkerHooks((msg as { hooks?: TestHooks }).hooks);
         if (msg.perf && !perf) {
           perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
           perf.setDescribe(() => ({

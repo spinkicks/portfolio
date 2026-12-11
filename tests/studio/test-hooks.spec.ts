@@ -1,0 +1,332 @@
+import { expect, test, type Browser, type Page } from "@playwright/test";
+
+/**
+ * P0-05 determinism and isolation hooks: `?freeze`, `?seed`, `?only`,
+ * `?without`, `?null`, `?tier`. Runs in the `studio` project (headless Chrome,
+ * 1920x1080). The page's GPU tier decides which paths run, so expectations
+ * that depend on it are taken from `__perf.snapshot().tier`.
+ *
+ * Observed numbers are printed with the `[test-hooks]` prefix for the proof.
+ */
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Snapshot = any;
+type LoopJson = { id: string; thread: string; ticks: number; draws: number; active: boolean };
+type DiffStats = {
+  width: number;
+  height: number;
+  pixels: number;
+  over2: number;
+  over8: number;
+  maxDiff: number;
+};
+
+const READY_TIMEOUT_MS = 20_000;
+
+function log(label: string, value: unknown) {
+  console.log(`[test-hooks] ${label}: ${JSON.stringify(value)}`);
+}
+
+async function openStudio(page: Page, query: string) {
+  await page.goto(`/${query}`, { waitUntil: "commit" });
+  // The entry curtain unmounts at most 2200 + 540 ms after mount.
+  await expect(page.locator("[data-entry-curtain]")).toHaveCount(0, { timeout: 15_000 });
+}
+
+async function waitPerfReady(page: Page) {
+  await page.waitForFunction(() => "__perf" in window, null, { timeout: 10_000 });
+  const ready = await page.evaluate(
+    (ms) =>
+      Promise.race([
+        (window as any).__perf.ready.then(() => true),
+        new Promise((resolve) => setTimeout(() => resolve(false), ms)),
+      ]),
+    READY_TIMEOUT_MS
+  );
+  expect(ready, "__perf.ready resolves").toBe(true);
+}
+
+/** `window.__hooks` is defined by an on-demand chunk shortly after load. */
+async function waitHooks(page: Page) {
+  await page.waitForFunction(() => "__hooks" in window, null, { timeout: 10_000 });
+}
+
+async function syncedSnapshot(page: Page): Promise<Snapshot> {
+  return page.evaluate(async () => {
+    const perf = (window as any).__perf;
+    await perf.sync();
+    return perf.snapshot();
+  });
+}
+
+function ranLoops(s: Snapshot): LoopJson[] {
+  return (s.loops as LoopJson[]).filter((l) => l.ticks > 0 || l.active);
+}
+
+function loopSummary(s: Snapshot) {
+  return (s.loops as LoopJson[]).map(
+    (l) => `${l.id}@${l.thread} ticks=${l.ticks} draws=${l.draws} active=${l.active}`
+  );
+}
+
+function createdGl(s: Snapshot): { main: number; perThread: Record<string, number> } {
+  const sum = (c: any) => (c?.webgl ?? 0) + (c?.webgl2 ?? 0);
+  const perThread: Record<string, number> = {};
+  for (const [t, v] of Object.entries(s.contexts.perThread as Record<string, any>)) {
+    perThread[t] = sum(v.created);
+  }
+  return { main: sum(s.contexts.main.created), perThread };
+}
+
+async function scrollToY(page: Page, targetY: number, steps: number) {
+  const startY = await page.evaluate(() => window.scrollY);
+  for (let step = 1; step <= steps; step += 1) {
+    const y = Math.round(startY + ((targetY - startY) * step) / steps);
+    await page.evaluate((v) => window.scrollTo(0, v), y);
+    await page.waitForTimeout(150);
+  }
+}
+
+/** Koi pond and terrarium revealed: 1.3 viewport heights into the page. */
+async function scrollToMonolith(page: Page) {
+  const y = await page.evaluate(() => Math.round(window.innerHeight * 1.3));
+  await scrollToY(page, y, 10);
+  await page.waitForTimeout(1_500);
+}
+
+async function scrollToFooter(page: Page, onStep?: () => Promise<void>) {
+  const max = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  const startY = await page.evaluate(() => window.scrollY);
+  const steps = 30;
+  for (let step = 1; step <= steps; step += 1) {
+    const y = Math.round(startY + ((max - startY) * step) / steps);
+    await page.evaluate((v) => window.scrollTo(0, v), y);
+    await page.waitForTimeout(150);
+    if (onStep && step % 5 === 0) await onStep();
+  }
+  await page.waitForTimeout(1_500);
+}
+
+/**
+ * Decodes PNG screenshots in a blank page (so the page under test is not
+ * touched) and returns per-pixel statistics.
+ */
+async function decodeStats(browser: Browser, a: Buffer, b: Buffer | null): Promise<DiffStats & { uniform?: number[] }> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    return await page.evaluate(
+      async ({ a64, b64 }) => {
+        const decode = async (s: string) => {
+          const bytes = Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+          const bmp = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+          const c = new OffscreenCanvas(bmp.width, bmp.height);
+          const ctx = c.getContext("2d")!;
+          ctx.drawImage(bmp, 0, 0);
+          return { w: bmp.width, h: bmp.height, d: ctx.getImageData(0, 0, bmp.width, bmp.height).data };
+        };
+        const A = await decode(a64);
+        const pixels = A.w * A.h;
+        if (b64 === null) {
+          // Uniformity against the first pixel; report the distinct colours seen.
+          let over2 = 0;
+          let over8 = 0;
+          let maxDiff = 0;
+          const r0 = A.d[0];
+          const g0 = A.d[1];
+          const b0 = A.d[2];
+          for (let i = 0; i < A.d.length; i += 4) {
+            const d = Math.max(Math.abs(A.d[i] - r0), Math.abs(A.d[i + 1] - g0), Math.abs(A.d[i + 2] - b0));
+            if (d > 2) over2++;
+            if (d > 8) over8++;
+            if (d > maxDiff) maxDiff = d;
+          }
+          return { width: A.w, height: A.h, pixels, over2, over8, maxDiff, uniform: [r0, g0, b0, A.d[3]] };
+        }
+        const B = await decode(b64);
+        if (A.w !== B.w || A.h !== B.h) {
+          return { width: -1, height: -1, pixels, over2: pixels, over8: pixels, maxDiff: 255 };
+        }
+        let over2 = 0;
+        let over8 = 0;
+        let maxDiff = 0;
+        for (let i = 0; i < A.d.length; i += 4) {
+          const d = Math.max(
+            Math.abs(A.d[i] - B.d[i]),
+            Math.abs(A.d[i + 1] - B.d[i + 1]),
+            Math.abs(A.d[i + 2] - B.d[i + 2]),
+            Math.abs(A.d[i + 3] - B.d[i + 3])
+          );
+          if (d > 2) over2++;
+          if (d > 8) over8++;
+          if (d > maxDiff) maxDiff = d;
+        }
+        return { width: A.w, height: A.h, pixels, over2, over8, maxDiff };
+      },
+      { a64: a.toString("base64"), b64: b ? b.toString("base64") : null }
+    );
+  } finally {
+    await context.close();
+  }
+}
+
+test.describe("test hooks off (no parameter)", () => {
+  test("no __hooks without a hook parameter, also under ?perf", async ({ page }) => {
+    test.setTimeout(60_000);
+    await openStudio(page, "");
+    expect(await page.evaluate(() => "__hooks" in window)).toBe(false);
+    await openStudio(page, "?perf=headless");
+    expect(await page.evaluate(() => "__hooks" in window)).toBe(false);
+  });
+});
+
+test.describe("test hooks on", () => {
+  test("?freeze=5000&seed=1: monolith screenshots with canvases repeat", async ({ browser }) => {
+    test.setTimeout(240_000);
+    const shots: Buffer[] = [];
+    for (let load = 0; load < 2; load += 1) {
+      const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const page = await context.newPage();
+      await openStudio(page, "?freeze=5000&seed=1&perf=headless");
+      await waitPerfReady(page);
+      await waitHooks(page);
+      const hooks = await page.evaluate(() => {
+        const h = (window as any).__hooks;
+        return { freezeMs: h.hooks.freezeMs, seed: h.hooks.seed, hasFreezeCss: typeof h.freezeCss };
+      });
+      expect(hooks).toEqual({ freezeMs: 5000, seed: 1, hasFreezeCss: "function" });
+      await scrollToMonolith(page);
+      for (let shot = 0; shot < 2; shot += 1) {
+        const frozen = await page.evaluate(() => (window as any).__hooks.freezeCss());
+        await page.evaluate(async () => {
+          const perf = (window as any).__perf;
+          await perf.sync();
+          await perf.sync();
+        });
+        shots.push(await page.screenshot());
+        if (shot === 0) log(`load ${load} freezeCss animations`, frozen);
+      }
+      const s = await syncedSnapshot(page);
+      log(`load ${load} tier`, s.tier);
+      log(`load ${load} loops`, loopSummary(s));
+      await context.close();
+    }
+    const pairs: [number, number][] = [
+      [0, 1],
+      [2, 3],
+      [0, 2],
+      [0, 3],
+      [1, 2],
+      [1, 3],
+    ];
+    let worst: DiffStats | null = null;
+    let identical = true;
+    for (const [i, j] of pairs) {
+      const same = shots[i].equals(shots[j]);
+      const stats = await decodeStats(browser, shots[i], shots[j]);
+      log(`shot ${i} vs ${j}`, { bytesIdentical: same, ...stats });
+      if (!same) identical = false;
+      if (!worst || stats.maxDiff > worst.maxDiff || stats.over2 > worst.over2) worst = stats;
+    }
+    log("determinism", { bytesIdentical: identical, worst });
+    expect(worst!.width, "same screenshot size").toBeGreaterThan(0);
+    // MEASUREMENT.md tolerance: at most 0.1% of pixels differ by more than 2/255, none by more than 8/255.
+    expect(worst!.over8, "pixels differing by more than 8/255").toBe(0);
+    expect(worst!.over2 / worst!.pixels, "share of pixels differing by more than 2/255").toBeLessThanOrEqual(0.001);
+  });
+
+  test("?only=hero-clouds: only cloud loops run, one live WebGL context on hardware", async ({ page }) => {
+    test.setTimeout(90_000);
+    await openStudio(page, "?only=hero-clouds&perf=headless");
+    await waitPerfReady(page);
+    await waitHooks(page);
+    const only = await page.evaluate(() => [...((window as any).__hooks.hooks.only as Set<string>)]);
+    expect(only).toEqual(["hero-clouds"]);
+    await page.waitForTimeout(2_000);
+    const s = await syncedSnapshot(page);
+    log("only=hero-clouds tier", s.tier);
+    log("only=hero-clouds loops", loopSummary(s));
+    log("only=hero-clouds totals", s.totals);
+    const ran = ranLoops(s).map((l) => l.id);
+    const foreign = ran.filter((id) => !id.startsWith("hero-clouds:") && !id.startsWith("damper:"));
+    expect(foreign, "loops that ran outside hero-clouds").toEqual([]);
+    expect(ran.some((id) => id.startsWith("hero-clouds:")), "a hero-clouds loop ran").toBe(true);
+    // Software tier: the clouds are Canvas2D (no WebGL at all).
+    expect(s.totals.liveWebgl).toBe(s.tier === "software" ? 0 : 1);
+  });
+
+  test("?without=awards-arena: no arena thread and no mineral task to the footer", async ({ page }) => {
+    test.setTimeout(150_000);
+    await openStudio(page, "?without=awards-arena&perf=headless");
+    await waitPerfReady(page);
+    await scrollToFooter(page);
+    const s = await syncedSnapshot(page);
+    log("without=awards-arena tier", s.tier);
+    log("without=awards-arena workers", Object.keys(s.workers));
+    const mineralTasks = (s.tasks as { id: string }[]).filter((t) => t.id.includes("mineral"));
+    log("without=awards-arena mineral tasks", mineralTasks);
+    expect(s.workers.arena, "arena thread").toBeUndefined();
+    expect(s.workers.mineral, "mineral thread").toBeUndefined();
+    expect(mineralTasks).toEqual([]);
+    expect(ranLoops(s).filter((l) => l.id.startsWith("awards-arena:"))).toEqual([]);
+  });
+
+  test("?tier=software: zero WebGL contexts created through the whole scroll", async ({ page }) => {
+    test.setTimeout(150_000);
+    await openStudio(page, "?tier=software&perf=headless");
+    await waitPerfReady(page);
+    const seen: { main: number; perThread: Record<string, number> }[] = [];
+    const check = async () => {
+      const s = await syncedSnapshot(page);
+      expect(s.tier).toBe("software");
+      seen.push(createdGl(s));
+    };
+    await check();
+    await scrollToFooter(page, check);
+    await check();
+    log("tier=software created WebGL (main, per thread) per check", seen);
+    for (const c of seen) {
+      expect(c.main, "main-thread WebGL contexts created").toBe(0);
+      for (const [t, n] of Object.entries(c.perThread)) expect(n, `WebGL contexts created on ${t}`).toBe(0);
+    }
+  });
+
+  test("?only=koi&null=1: the koi loop ticks and the koi area is flat #808080", async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    await openStudio(page, "?only=koi&null=1&perf=headless");
+    await waitPerfReady(page);
+    await scrollToMonolith(page);
+    const deadline = Date.now() + 20_000;
+    let s = await syncedSnapshot(page);
+    const koiTicks = (snap: Snapshot) =>
+      (snap.loops as LoopJson[]).filter((l) => l.id.startsWith("koi:")).reduce((n, l) => n + l.ticks, 0);
+    while (koiTicks(s) === 0 && Date.now() < deadline) {
+      await page.waitForTimeout(500);
+      s = await syncedSnapshot(page);
+    }
+    log("only=koi&null=1 tier", s.tier);
+    log("only=koi&null=1 loops", loopSummary(s));
+    expect(koiTicks(s), "koi loop ticks").toBeGreaterThan(0);
+    const before = koiTicks(s);
+    await page.waitForTimeout(1_000);
+    const after = koiTicks(await syncedSnapshot(page));
+    log("koi ticks over 1 s", { before, after });
+    expect(after, "koi loop keeps ticking").toBeGreaterThan(before);
+
+    const koiCanvas = page.locator('section[data-zone="monolith"] canvas').first();
+    const box = await koiCanvas.boundingBox();
+    expect(box, "koi canvas box").toBeTruthy();
+    // Sample the pond area left of the terrarium canvas (which sits centred above it).
+    const clip = {
+      x: Math.round(box!.x + 40),
+      y: Math.round(box!.y + box!.height * 0.25),
+      width: Math.round(Math.min(320, box!.width * 0.15)),
+      height: Math.round(box!.height * 0.5),
+    };
+    const shot = await page.screenshot({ clip });
+    const stats = await decodeStats(browser, shot, null);
+    log("koi area", { clip, ...stats });
+    expect(stats.uniform!.slice(0, 3), "koi area colour").toEqual([128, 128, 128]);
+    expect(stats.maxDiff, "koi area is uniform").toBe(0);
+  });
+});

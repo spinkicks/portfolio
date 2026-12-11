@@ -8,6 +8,7 @@ import type {
   WindWorkerOutMessage,
 } from "./windFluidWorker";
 import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
+import { frameDt, hooksWire, layerEnabled } from "./core/testHooks";
 
 /* ============================================================================
    C01 NineOneLabs OffscreenCanvas WebGL2 Navier-Stokes Wind Fluid Overlay
@@ -124,6 +125,7 @@ function getOrCreateWindWorkerBridge(
       height,
       gpuTier,
       ...(PERF ? { perf: true } : null),
+      hooks: hooksWire(),
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -248,7 +250,7 @@ export default function CustomWindCursor() {
   const bracketsScaleRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isEnabled) return;
+    if (!isEnabled || !layerEnabled("wind")) return;
     const canvas = canvasRef.current;
     const crosshairPos = crosshairPosRef.current;
     const crosshairPress = crosshairPressRef.current;
@@ -351,7 +353,7 @@ export default function CustomWindCursor() {
 
       const stepDtMs =
         fallbackLastStepMs !== 0 ? Math.max(1, now - fallbackLastStepMs) : 16.67;
-      const dt = Math.min(FALLBACK_MAX_DT, Math.max(0.004, stepDtMs * 0.001));
+      const dt = frameDt(Math.min(FALLBACK_MAX_DT, Math.max(0.004, stepDtMs * 0.001)));
       fallbackLastStepMs = now;
 
       fallbackEngine.stepAndRender(dt);
@@ -1067,7 +1069,8 @@ export default function CustomWindCursor() {
     };
   }, [isEnabled]);
 
-  if (!isEnabled) {
+  // `?without=wind` (P0-05): no canvas, worker, loop or listener.
+  if (!isEnabled || !layerEnabled("wind")) {
     return null;
   }
 

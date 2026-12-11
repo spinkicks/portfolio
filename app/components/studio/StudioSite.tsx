@@ -17,6 +17,7 @@ import StudioSections from "./StudioSections";
 import { identity } from "./studioData";
 import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
 import { installPerf, markReady, PERF } from "./core/perfProbe";
+import { layerEnabled } from "./core/testHooks";
 
 if (PERF) installPerf();
 
@@ -69,7 +70,9 @@ export default function StudioSite({
       });
 
     const fontsP = document.fonts?.ready ?? Promise.resolve();
-    Promise.all([fontsP, ...HERO_D02_URLS.map(decodeImg)]).then(
+    // `?without=hero-plates` (P0-05): disabled plates count as decoded.
+    const plates = layerEnabled("hero-plates") ? HERO_D02_URLS.map(decodeImg) : [];
+    Promise.all([fontsP, ...plates]).then(
       () => {
         if (!cancelled) setHeroVisualsReady(true);
       },

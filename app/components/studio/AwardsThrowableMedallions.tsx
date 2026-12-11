@@ -24,6 +24,7 @@ import type {
   MineralWorkerSpec,
 } from "./awardsMineralWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
+import { hooksWire, layerEnabled, type TestHooks } from "./core/testHooks";
 
 const FONT_HARVEY =
   "var(--font-harvey), var(--font-cormorant), Georgia, serif";
@@ -174,7 +175,9 @@ function getOrCreateArenaWorker(
       lastDpr: dpr,
     };
 
-    const initMsg: AwardsArenaWorkerIn = {
+    // `hooks` (P0-05) is sent only when a test parameter is set.
+    const initMsg: AwardsArenaWorkerIn & { hooks?: TestHooks } = {
+      hooks: hooksWire(),
       type: "init",
       canvas: offscreen,
       width,
@@ -259,6 +262,7 @@ function getOrCreateArenaWorker(
         rearSize: 512,
         grainSize: 512,
         ...(PERF ? { perf: true } : null),
+        hooks: hooksWire(),
       };
       mineralWorker.postMessage(synthMsg);
     }
@@ -689,6 +693,8 @@ export default function AwardsThrowableMedallions() {
 
     const initArena = () => {
       if (disposed || initialized) return;
+      // `?without=awards-arena` (P0-05): no context, worker or loop.
+      if (!layerEnabled("awards-arena")) return;
       initialized = true;
 
       if (!isInViewport) {
