@@ -1,5 +1,5 @@
 {
-  "note": "P3-03. Served files: public/loader/<nn>-<slug>-<width>.(avif|webp), widths 420, 840, 1260. Inline the order and names; do not fetch this JSON at runtime.",
+  "note": "P3-03. Served files: public/loader/<nn>-<slug>-<width>.(avif|webp), widths 420, 840, 1260. Inline the order and names; do not fetch this JSON at runtime. The loop set is chosen in the loader's own list: this manifest lists every available picture (1 to 8 dawn landscapes, 9 to 16 varied nature subjects), not necessarily the order or subset the loader shows.",
   "widths": [
     420,
     840,
@@ -331,6 +331,342 @@
           "height": 709,
           "avifBytes": 69456,
           "webpBytes": 71106
+        }
+      }
+    },
+    {
+      "order": 9,
+      "slug": "forest-tall-trees",
+      "source": "09-forest-tall-trees.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 50,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 57,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 15515,
+          "webpBytes": 16296
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 58472,
+          "webpBytes": 59626
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 109538,
+          "webpBytes": 116934
+        }
+      }
+    },
+    {
+      "order": 10,
+      "slug": "mossy-rocks",
+      "source": "10-mossy-rocks.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 40,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 28,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 16748,
+          "webpBytes": 16488
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 59976,
+          "webpBytes": 59572
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 109396,
+          "webpBytes": 113666
+        }
+      }
+    },
+    {
+      "order": 11,
+      "slug": "birch-grove",
+      "source": "11-birch-grove.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 42,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 36,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 15823,
+          "webpBytes": 15612
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 57900,
+          "webpBytes": 59522
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 108685,
+          "webpBytes": 115342
+        }
+      }
+    },
+    {
+      "order": 12,
+      "slug": "waterfall-ravine",
+      "source": "12-waterfall-ravine.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 40,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 33,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 15016,
+          "webpBytes": 15758
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 57822,
+          "webpBytes": 59386
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 106927,
+          "webpBytes": 116226
+        }
+      }
+    },
+    {
+      "order": 13,
+      "slug": "alpine-wildflowers",
+      "source": "13-alpine-wildflowers.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 40,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 37,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 14501,
+          "webpBytes": 15678
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 56464,
+          "webpBytes": 58632
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 103770,
+          "webpBytes": 114698
+        }
+      }
+    },
+    {
+      "order": 14,
+      "slug": "rocky-coast",
+      "source": "14-rocky-coast.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 65,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 81,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 17383,
+          "webpBytes": 17394
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 58795,
+          "webpBytes": 59060
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 105158,
+          "webpBytes": 110500
+        }
+      }
+    },
+    {
+      "order": 15,
+      "slug": "canopy-from-below",
+      "source": "15-canopy-from-below.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 37,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 26,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 16071,
+          "webpBytes": 15896
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 58787,
+          "webpBytes": 58582
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 106752,
+          "webpBytes": 111254
+        }
+      }
+    },
+    {
+      "order": 16,
+      "slug": "snow-pines",
+      "source": "16-snow-pines.webp",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 51,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 67,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 18150,
+          "webpBytes": 18292
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 57203,
+          "webpBytes": 59726
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 95349,
+          "webpBytes": 108002
         }
       }
     }
