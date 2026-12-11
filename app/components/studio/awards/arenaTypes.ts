@@ -57,6 +57,8 @@ export type AwardsArenaWorkerIn =
       palettes: MineralPalette[];
       useExternalMineralWorker?: boolean;
       gpuTier?: GpuTier;
+      /** Frame registry (P0-03): sent only under `?perf`. */
+      perf?: boolean;
     }
   | {
       type: "resize";

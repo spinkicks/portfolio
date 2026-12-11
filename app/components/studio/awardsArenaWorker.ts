@@ -2248,8 +2248,7 @@ if (isDedicatedWorker) {
       case "init": {
         if (engine || initializing) return;
         initializing = true;
-        // `perf` is not part of the shared message type (awards/arenaTypes.ts); it is present only under `?perf`.
-        if ((msg as { perf?: boolean }).perf && !perf) {
+        if (msg.perf && !perf) {
           perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
           perf.setDescribe(() => ({
             engineReady: engine !== null,

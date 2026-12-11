@@ -185,9 +185,9 @@ function getOrCreateArenaWorker(
       palettes: STONE_PALETTES,
       useExternalMineralWorker: mineralWorker !== null,
       gpuTier,
+      ...(PERF ? { perf: true } : null),
     };
-    // `perf` is added only under `?perf` (the shared message type stays unchanged).
-    worker.postMessage(PERF ? { ...initMsg, perf: true } : initMsg, [offscreen]);
+    worker.postMessage(initMsg, [offscreen]);
 
     if (mineralWorker) {
       mineralWorker.onmessage = (

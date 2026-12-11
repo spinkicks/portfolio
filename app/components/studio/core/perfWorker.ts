@@ -7,11 +7,10 @@
  * run on the main thread receive a `LoopProbeFactory` instead.
  */
 
+import { ContextTracker, loopToJson } from "./perfContexts";
 import {
-  ContextTracker,
   createLoopStats,
   createProbe,
-  loopToJson,
   resetLoopStats,
   type LoopProbe,
   type LoopStats,

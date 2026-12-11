@@ -168,6 +168,39 @@ test.describe("frame registry off (no ?perf)", () => {
   });
 });
 
+test.describe("frame registry code loading", () => {
+  test("the on-demand registry chunk is requested only with ?perf", async ({ browser }) => {
+    test.setTimeout(120_000);
+    const scriptsOf = async (query: string, scroll: boolean) => {
+      const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+      const page = await context.newPage();
+      const urls = new Set<string>();
+      page.on("request", (request) => {
+        // Same-origin chunks only: worker blob: URLs differ on every visit.
+        const url = new URL(request.url());
+        if (request.resourceType() === "script" && url.pathname.startsWith("/_next/")) urls.add(url.pathname);
+      });
+      await openStudio(page, query);
+      await page.waitForTimeout(2_000);
+      const hasPerf = await page.evaluate(() => "__perf" in window);
+      if (scroll) await scrollToFooter(page);
+      await context.close();
+      return { urls, hasPerf };
+    };
+    const on = await scriptsOf("?perf=headless", false);
+    const offLoad = await scriptsOf("", false);
+    const offFull = await scriptsOf("", true);
+    const perfOnly = [...on.urls].filter((u) => !offLoad.urls.has(u));
+    log("script requests", { on: on.urls.size, offLoad: offLoad.urls.size, offFull: offFull.urls.size, perfOnly });
+    expect(on.hasPerf).toBe(true);
+    expect(offLoad.hasPerf).toBe(false);
+    expect(offFull.hasPerf).toBe(false);
+    expect(perfOnly.length, "?perf loads at least one extra chunk (perfApi)").toBeGreaterThan(0);
+    // Without ?perf, not even scrolling the whole page requests a perf-only chunk.
+    expect(perfOnly.filter((u) => offFull.urls.has(u))).toEqual([]);
+  });
+});
+
 test.describe("frame registry on (?perf=headless)", () => {
   test("hero loops, contexts, batch cadence, counters, marks and reset", async ({ page }) => {
     test.setTimeout(120_000);
