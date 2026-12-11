@@ -1,0 +1,100 @@
+# Owner decisions
+
+Recorded 2026-12-10 and 2026-12-11 from the planning interview. These are settled. An agent that finds a decision impossible to honor records why in its proof file and holds the change. It does not reinterpret the decision.
+
+Quoted text is the owner's own wording.
+
+## Goals
+
+| # | Decision |
+| --- | --- |
+| D1 | "240 fps on weak laptops is the goal. laptops that support 240hz should get 240hz, no matter the specs." Every device targets its own display's refresh rate. |
+| D2 | "EVERYTHING will be accomplished." No item is dropped as low value. Low-return items run late and merge only if they measure better. |
+| D3 | Full refresh rate "preferably on EVERY effect. if there's a floor, i want you to PROVE that floor." |
+| D4 | "identical everywhere (non-reduced resolution and non-weakened renders)." "we need to hyper optimize everything instead without opting for reduced resolution. let's not be lazy." |
+| D5 | If a goal still fails after a floor is proved: "show me options only after you've proved the floor." Options come with before/after examples. |
+| D6 | Existing reductions (42k particles on the `low` tier, 52k on phones, no anti-aliasing on `low`, DPR caps) are lifted as headroom appears. |
+| D7 | Slow motion (fog drift, cloud drift, idle breeze) is computed at its natural rate and blended on every screen refresh. |
+| D8 | Every section is treated as permanent and tuned fully, including the ones the owner may later replace. |
+
+## Acceleration off and old browsers
+
+| # | Decision |
+| --- | --- |
+| D9 | With hardware acceleration off, visitors get the lighter mode with smooth scrolling and intact content. The loader shows one dismissible line saying acceleration looks turned off, with steps for their browser. It stays silent for a GPU that is merely weak. |
+| D10 | The visitor who reported the PC lag had acceleration off and saw the software pipeline from commit `90af88a`. That mode still chugged for him, so it needs its own deep pass (P4-16). |
+| D11 | Old iPhones are not optimized for. Browsers that cannot run the Hero particles (iOS 16 and older) see a short notice suggesting an update or a newer device. The rest of the site still works for them. |
+
+## Scrolling
+
+| # | Decision |
+| --- | --- |
+| D12 | The wheel damper stays on for every desktop. Main-thread stalls are removed, not worked around by disabling smoothing. |
+
+## Loader
+
+| # | Decision |
+| --- | --- |
+| D13 | No time cap. The loader waits for everything to be loaded and warmed. |
+| D14 | A counter counts "00 01 02 03 to 60 fps with no bar." "it's just a gimmick." It tracks real loading and reaches 60 exactly when the site is ready. |
+| D15 | Pictures of "landscape nature (like hills, clouds, mountains, maybe a lake, etc.)" generated with Codex CLI flip while loading. Style: "similar light with new subjects," matching the mood of the rest of the site. |
+| D16 | Each picture stays for about 1 to 2 seconds. "if it's fast it's fast and if it's slow it's slow." |
+| D17 | "the last picture will ALWAYS be the hero background (without my face and without the David and without the buttons but everything else)" and it "will expand into the hero. so a rectangle." "something clean, exactly like the one here https://aday.daikifujita.com/" |
+| D18 | The label at the picture's top-left reads "David Ordonez". The counter sits at the top-right. |
+| D34 | The counter reads `37 / 60 fps`: the climbing number, then the fixed target. |
+| D35 | Pictures change with a hard cut, no fade. |
+| D36 | A cached repeat visit gets a short loader: one picture, the counter run, the Hero background, the expansion. About two seconds. It is not skipped and not padded. |
+
+Full design: [`loader/DESIGN.md`](loader/DESIGN.md).
+
+## Structure and guardrails
+
+| # | Decision |
+| --- | --- |
+| D19 | Scope is Studio `v3` only. The older views are touched only to repair their stale tests and keep their assets out of the `v3` boot. |
+| D20 | A shared runtime that every animated layer registers with, plus automated checks: budget tests, nothing-runs-offscreen tests, lint rules, bundle limits. |
+| D21 | A diagnostics overlay behind a URL parameter, with a copyable report. |
+| D22 | Files may be restructured freely. `AGENTS.md` and `docs/ARCHITECTURE.md` may be rewritten. |
+| D23 | No visitor tracking. The overlay reports only when someone opens it and copies the report. |
+
+## How the work runs
+
+| # | Decision |
+| --- | --- |
+| D24 | Order: measurement, then invisible fixes, then shared runtime and restructure, then loader, then deep per-effect work, then advanced items. |
+| D25 | "you should be able to run straight through. you will have to run benchmarks yourself, i do NOT want to be in the loop." No per-phase approvals. |
+| D26 | Floor proofs use a baseline plus a challenger: measure the effect, measure a trivial fill of the same canvas, explain each remaining difference, then a separate agent tries to beat the floor. |
+| D27 | The 240 Hz target is proven as frame cost under 4.16 ms with the frame cap off on the dev laptop, then again under slowed-down profiles. |
+| D28 | Benchmarks use what is already installed (Chrome, Edge, Playwright) and whatever agents can control without the owner. Capping CPU speed through the power plan is allowed and must be restored. Opera GX is not installed. |
+| D29 | Android measurements happen once, at the end, when the owner connects the phone by USB. |
+| D30 | Changes that are not pixel-identical ship if a blind reviewer cannot tell before from after. Each one is logged for the owner. "Pausing" only ever applies to pixels nobody can see. |
+| D31 | Work is committed to a branch and the branch is pushed. Nothing merges into `main`. |
+| D32 | Plan format: one master plan plus one brief per task. Execution starts after one final go from the owner. |
+| D33 | Opus subagents execute every task. |
+| D37 | Phone memory release (free a far section's graphics memory, rebuild it before it is scrolled back to) is built as a switch that stays off (P4-17). It is turned on only if the real phone shows memory trouble in P6-02, and only if the rebuild cannot be seen. |
+
+## Orchestrator rulings
+
+Made while reconciling the task briefs. Each follows from a decision above. The owner can overturn any of them.
+
+| # | Ruling | Follows from |
+| --- | --- | --- |
+| O1 | With acceleration off, the wheel damper is bypassed in today's code. P4-16 turns it on there only if that mode still meets its smoothness target with it on. Otherwise it stays off and the conflict is reported with numbers. | D9, D12 |
+| O2 | A third notice line covers browsers that give no 3D graphics at all: "3D graphics look unavailable in this browser. The site will run in a lighter mode." | D9 |
+| O3 | If a visitor has opened the notice's steps, the reveal waits until they close them. | D9 |
+| O4 | The site's existing analytics stay as they are and are excluded from the "no fetch after the reveal" check. No new tracking is added. | D23 |
+| O5 | Moving the older views' styles out of the `v3` boot is in scope, guarded by the parity test and a pixel comparison of each older view. | D19 |
+| O6 | npm development packages named in a brief are allowed. Nothing is installed on the machine itself except Android platform-tools at the end. | D28 |
+| O7 | Lifting an existing reduction (D6) is its own visual class: the change is expected to be visible, is logged before and after, and re-captures its baselines. | D6 |
+| O8 | Audit 07 suggested widening the `low` tier to more GPUs. That would be a new quality reduction, so it is rejected. | D4 |
+| O9 | The Editorial portrait `sizes` fix raises sharpness on some screens and adds a few bytes on phones. It is kept because it corrects an under-sized image. | D4 |
+
+## Defaults adopted without objection
+
+| # | Default |
+| --- | --- |
+| A1 | Phone memory release: now owner decision D37. The number A1 is kept because briefs cite it. |
+| A2 | Each gallery section owns its own background band, so a section can be replaced without touching its neighbors. The continuous painting is preserved by matching the bands at their seams. |
+| A3 | Archived experiments stay in the repo and out of the runtime. Assets used only by the archive stay. |
+| A4 | Editorial portrait quality stays at 90 unless a blind comparison at 75 passes. |
+| A5 | Units stay `lvh` as the code has them today. |

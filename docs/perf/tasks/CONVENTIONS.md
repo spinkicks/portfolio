@@ -1,0 +1,285 @@
+# Shared conventions
+
+Names that every brief and every executing agent uses, so that tasks written and run separately fit together. A task that creates one of these creates it under exactly this name. A task that needs to change a name changes it here in the same commit.
+
+## Paths
+
+| What | Where |
+| --- | --- |
+| Working branch | `perf/studio-v3` |
+| Proof for a task | `docs/perf/proofs/<ID>.md` |
+| Floor proof for an effect | `docs/perf/floors/<layer-id>.md` |
+| Committed baselines | `docs/perf/baseline/` (`perf-baseline.json`, `stills/`, `motion/`) |
+| Class B review captures | `docs/perf/review/<ID>/` |
+| Held changes and failures | `docs/perf/held/<ID>.md` |
+| Final report | `docs/perf/REPORT.md` |
+| Studio tests | `tests/studio/*.spec.ts` |
+| Visual tests | `tests/visual/*.spec.ts` |
+| Benchmark harness | `tests/perf/` |
+| Unit tests | `tests/unit/*.test.ts` |
+| Shared runtime | `app/components/studio/core/` |
+
+## npm scripts
+
+Created in Phase 0 by the task named. Later briefs call them by these names.
+
+| Script | Does | Created by |
+| --- | --- | --- |
+| `npm run perf:serve` | Production build, then `next start` on `127.0.0.1:8433` | P0-02 |
+| `npm run gates [-- <extra commands>]` | Takes the machine-wide lock, then build, serve, structural tests, visual tests, the extra commands; stops the server and deletes `.next` | P0-02 |
+| `npm run test:studio` | Structural tests against the production server | P0-02, filled by P0-08 |
+| `npm run test:unit` | Unit tests (tier classification, pure helpers) | P0-09 |
+| `npm run test:visual` | Frozen-still comparison against `docs/perf/baseline/stills/` | P0-07 |
+| `npm run test:visual:update [-- --anchors a,b --profile p]` | Re-capture stills. Only P0-07, tasks of visual class C, and P4-18 (class D) may run it, and only for what they changed | P0-07 |
+| `npm run perf:bench -- --profile <p> [--anchors a,b]` | One benchmark run set (five runs) for a profile | P0-06 |
+| `npm run perf:compare -- --task <ID> [--anchors a,b]` | Bench the affected anchors and compare with the committed baseline; writes a table for the proof file | P0-06 |
+| `npm run perf:floor -- --layer <layer-id>` | Isolated cost and trivial-fill baseline for one layer on every profile | P0-06 |
+| `npm run perf:baseline:update` | Rewrite `perf-baseline.json` from a fresh run set | P0-06 |
+| `npm run perf:budget` | Bundle and asset size budgets | P0-09 |
+
+Existing scripts keep working: `typecheck`, `lint`, `build`, `test:parity`.
+
+## URL parameters
+
+All are inert unless present, and none ships a visible change to a normal visit.
+
+| Parameter | Effect | Created by |
+| --- | --- | --- |
+| `?perf` | Turns the frame registry on and shows the diagnostics overlay | P0-03, P0-04 |
+| `?perf=headless` | Registry on, no overlay (for the harness) | P0-03 |
+| `?freeze=<ms>` | Every clock reads this fixed time; animations render that instant | P0-05 |
+| `?seed=<n>` | Every random source is seeded | P0-05 |
+| `?only=<layer-ids>` | Only these layers initialize and render | P0-05 |
+| `?without=<layer-ids>` | These layers do not initialize | P0-05 |
+| `?null=1` | With `?only`, the layer draws a flat fill instead of its content | P0-05 |
+| `?tier=<high\|low\|software>` | Forces the tier | P0-05 |
+| `?loader=<0..1>` | Pins loader progress for screenshots | P3-04 |
+
+## Registry API
+
+`window.__perf` exists only when `?perf` is present.
+
+| Member | Meaning |
+| --- | --- |
+| `snapshot()` | Per loop: id, thread, ticks, draws, frame-time histogram, active flag. Plus counts of live contexts, canvases and their pixel sizes, observers and listeners registered through the runtime |
+| `reset()` | Zeroes counters |
+| `ready` | Promise resolved when the site is loaded and settled (after P3-01: when the preload orchestrator reports ready) |
+| `mark(name)` | Named time mark for the harness |
+
+## Layer IDs
+
+Used by `?only`, `?without`, the registry, floor proofs and the section contract.
+
+| Layer ID | What |
+| --- | --- |
+| `hero-plates` | The four Hero image plates and their parallax |
+| `hero-clouds` | Hero cloud shader |
+| `hero-fog` | Hero valley fog shader |
+| `hero-particles` | Face and text particles |
+| `wave` | Wave overlay |
+| `koi` | ASCII koi pond |
+| `terrarium` | 3D crystal terrarium |
+| `wind` | Wind cursor fluid |
+| `damper` | Smooth scroll damper |
+| `projects-sheet` | Projects tilting sheet and cards |
+| `projects-sky` | Projects sky canvas |
+| `gallery-sky` | Gallery sky canvas |
+| `gallery-mountains` | Gallery watercolor mountains |
+| `gallery-fog` | Gallery fog bands |
+| `archive-preview` | Archive hover preview |
+| `experience-deck` | Experience card deck |
+| `awards-arena` | Awards mineral arena |
+| `editorial` | Editorial section |
+| `footer-ridgeline` | Footer dither ridgeline and wipe |
+
+## Zone IDs
+
+`hero`, `monolith`, `featured`, `gallery`, `editorial`, `footer`.
+
+## Scroll anchors
+
+`hero-rest`, `hero-interact`, `wave-sweep`, `monolith`, `projects`, `gallery-works`, `gallery-experience`, `gallery-awards`, `editorial`, `footer`. Defined in [`../MEASUREMENT.md`](../MEASUREMENT.md).
+
+## Target folder layout (after P2-02)
+
+```
+app/components/studio/
+  StudioSite.tsx
+  stage.ts                  shared geometry and seam colors
+  studioData.ts
+  core/
+    perfProbe.ts            frame registry (from P0-03)
+    testHooks.ts            ?freeze ?seed ?only ?without ?null ?tier (from P0-05)
+    tier.ts                 single tier decision (from P1-20)
+    viewport.ts  scrollHub.ts  zones.ts  layer.ts
+    preload.ts  reducedMotion.ts  math.ts
+    gl/compile.ts
+    worker/bridge.ts  worker/runtime.ts
+    paper/kozoTile.ts
+  chrome/                   SmoothScrollDamper, loader, HeroCopyEmail, wind/
+  sections/
+    hero/  monolith/  projects/
+    gallery/ (works/ experience/ awards/)
+    editorial/  footer/
+  archive/
+```
+
+A worker file stays in the same folder as the bridge that constructs it.
+
+## Section contract (provisional)
+
+P2-01, P2-05 and P2-06 own these and may refine them. Other briefs refer to them by name and do not restate them.
+
+```ts
+// stage.ts
+export const STAGE = {
+  heroLvh: 200, monolithLvh: 580, monolithFeaturedOverlapLvh: 200,
+  waveSpanVh: 0.96, featuredEnterDivisor: 1.12, footerRunwayLvh: 85,
+  seams: { heroToWave: "#041315", featuredToGallery: "#F7F4EC",
+           galleryToEditorial: "#FFFFFF", footer: "#f3f8f5" },
+} as const;
+
+// core/zones.ts
+export type ZoneId = "hero" | "monolith" | "featured" | "gallery" | "editorial" | "footer" | (string & {});
+export interface ZoneGeometry { top: number; height: number; vh: number; coversViewportAtY: number }
+export function useZone(id: ZoneId, ref: RefObject<HTMLElement>,
+  coversAt: (g: Omit<ZoneGeometry, "coversViewportAtY">) => number): void;
+
+// core/layer.ts
+export type Tier = "high" | "low" | "software";
+export interface FrameCtx { t: number; dt: number; scrollY: number; vw: number; vh: number; dpr: number; tier: Tier }
+export interface Renderer {
+  resize(c: FrameCtx): void;
+  draw(c: FrameCtx): boolean;          // false = nothing changed, skip present
+  setActive?(active: boolean): void;
+  dispose(): void;
+}
+export interface LayerSpec {
+  id: string;                          // a Layer ID from the table above
+  zone: ZoneId;
+  visibility?: { rootMargin?: string };
+  occludedBy?: ZoneId[];
+  pacing: "every-refresh" | { computeHz: number; blend: true };
+  reducedMotion: "static-frame" | "hide";
+  load: {
+    hardware: () => Promise<{ create(c: HTMLCanvasElement | OffscreenCanvas, ctx: FrameCtx): Renderer }>;
+    software?: () => Promise<{ create(c: HTMLCanvasElement, ctx: FrameCtx): Renderer }>;
+  };
+  worker?: () => Worker;               // static `new Worker(new URL(...))` literal at the call site
+  preload?: { urls?: string[]; warmUp?: (r: Renderer) => Promise<void> };
+}
+export function useLayer(spec: LayerSpec): RefObject<HTMLCanvasElement>;
+```
+
+The contract carries no per-tier resolution or particle-count table. Under the plan's Rule R3, tiers select a rendering path (hardware or software), not a quality level.
+
+## Tools on the reference machine
+
+- Shell: PowerShell 5.1 rules from `AGENTS.md`. Git Bash is also available.
+- Codex CLI is installed and signed in, with image generation enabled. If `codex` is not found, refresh `PATH` from the Machine and User environment variables in that shell, then run `codex exec "<prompt>"`.
+- `adb` is not installed. P6-02 installs Android platform-tools and updates this line.
+
+## Names added by the briefs
+
+The briefs define these beyond the tables above. Each is created by the task named. Where a brief and this section disagree, fix whichever is wrong in the same commit.
+
+### Scripts
+
+| Script | Does | Created by |
+| --- | --- | --- |
+| `npm run assets:versions` | Generates content-hash versions for `public/` assets | P1-22 |
+| `npm run perf:g5` | The "nothing after the reveal" gate | P3-07 |
+| `npm run perf:report` | Builds `docs/perf/REPORT.md` from run data | P6-01 |
+| `npm run perf:bench:android` | Benchmark on a phone over `adb` | P6-02 |
+| `npm run build:wasm`, `npm run check:wasm` | Build the WASM kernels; verify the committed binary | P5-02 |
+| `npm run encode:textures` | Encode GPU-compressed textures | P5-03 |
+| `npm run bake:*` | Offline bakes, if P4-12 or P4-14 adopt them | P4-12, P4-14 |
+
+### URL parameters
+
+| Parameter | Effect | Created by |
+| --- | --- | --- |
+| `?scissorProbe=1` | Paints scissored-away regions magenta, to prove nothing visible is cut | P1-05 |
+| `?preloadFail=<pipeline>` | Forces a preload pipeline to fail | P3-01 |
+| `?notice=<accel-off\|accel-unavailable\|old-browser\|none>` | Forces a loader notice | P3-05 |
+| `?release=1` | Turns on phone memory release | P4-17 |
+| `?lift=<names>` | Turns on a prepared quality lift | P4-18 |
+| `?gpu=webgpu\|webgl` | Chooses the GPU backend | P5-01 |
+| `?wasm=0\|1` | Chooses WASM or JS kernels | P5-02 |
+| `?precision=mediump` | Tests shader precision | P5-04 |
+| `?sda=0\|1` | Scroll-driven animations on or off | P5-06 |
+
+### Registry and test hooks
+
+| Member | Meaning | Created by |
+| --- | --- | --- |
+| `__perf.count(name)` and `snapshot().counters` | Named event counts. Reserved prefixes: `compile:`, `link:`, `upload:`, `decode:`, `bake:`, `fetch:`, `commit:` | P0-03 |
+| `__perf.sync()`, `__perf.debug()` | Flush worker batches; debug-only worker queries | P0-03 |
+| `snapshot().tier`, `snapshot().renderer`, `snapshot().layers[]` | Tier decision, renderer string, per-layer state including `instance` | P0-03, P1-20, P2-06 |
+| `__perf.revealed` | Promise resolved when the loader's expansion ends | P3-04 |
+| `window.__hooks.freezeCss()` | Freezes CSS animations at the frozen time | P0-05 |
+| Worker messages `debugState`, `debugLoseContext`, `cullProbe` | Accepted only when the worker was initialized with `perf: true` (set when `?perf` is on) | P0-03 (`debugState`, `debugLoseContext`), P1-06 (`cullProbe`) |
+| `commit:<id>` counters (`studio-root`, `hero-backdrop`, `monolith`, `curtain`) | React commit counts from `CommitProbe` | P1-01 |
+| `window.__perfWind` | Wind fluid debug state, only under `?perf` | P1-18 |
+| `data-zone` attributes | Mark each zone's root element for tests | P0-02 |
+
+### Test layout
+
+| What | Where | Created by |
+| --- | --- | --- |
+| Shared test helpers (`cdp.ts` with `layerStats` and `memoryStats`, `network.ts` with `isIgnoredRequest`) | `tests/support/` | P0-02, P0-06 |
+| Static guards | `tests/guards/`, `eslint-rules/` | P0-09 |
+| Playwright configs | `playwright.studio.config.ts`, `playwright.unit.config.ts` | P0-02, P0-09 |
+| Playwright projects | `studio`, `studio-phone`, `studio-gpu`, `visual`, `visual-phone`, `perf` | P0-02 |
+| Tags | `@phone` (phone emulation), `@gpu` (headed, real GPU; per-task perf specs `tests/studio/*-perf.spec.ts`) | P0-02 |
+| "Before" captures for a task | `test-results/<ID>/before/` (not committed) | P0-07 |
+| Budgets | `docs/perf/baseline/budgets.json` | P0-09 |
+| Machine-wide lock | `tests/perf/machine-lock.mjs`; lock file `portfolio-perf-machine.lock` in the OS temp directory; env `PORTFOLIO_MACHINE_LOCK_HELD` | P0-02 |
+| Generated guard files (regenerate by tool after merging the latest branch; never hand-edit or hand-merge) | `eslint-rules/perf-ratchet-baseline.json`, `tests/unit/css-cost-baseline.json`, `tests/studio/__snapshots__/*.json` | P0-08, P0-09 |
+| Environment variables | `STUDIO_CHROME_ARGS`, `PERF_SERVE_SKIP_BUILD`, `STRUCTURAL_UPDATE`, `VISUAL_UPDATE`, `VISUAL_ANCHORS`, `VISUAL_PROFILE` | P0-02, P0-07, P0-08 |
+| Extra profile names | `software-swiftshader`, `weak-gpu@2x`, `weak-gpu@4x` | P0-06 |
+
+### Modules
+
+| Module | Purpose | Created by |
+| --- | --- | --- |
+| `heroSignals.ts` (later `sections/hero/heroSignals.ts`) | Hero ready, settled and paused signals; `runAfterHeroSettledIdle` | P1-01 |
+| `core/tierClassify.ts` | Worker-safe renderer classification. The `Tier` type lives in `core/tier.ts`; `core/layer.ts` re-exports it | P1-20 |
+| `core/assetUrl.ts`, `core/assetVersions.generated.ts`, `scripts/asset-versions.mjs` | Versioned `public/` URLs | P1-22 |
+| `core/inputCoalescer.ts` | One pointer message per frame per worker | P1-19 |
+| `CustomWindCursorImpl.tsx` | Lazy-loaded wind cursor body | P1-18 |
+| `awards/awardsPrewarm.ts` (`requestAwardsPrewarm`) | Awards setup entry the loader calls | P1-16 |
+| `sections/hero/occlusion.ts`, `sections/monolith/occlusion.ts` | Per-layer cover points (`HERO_FOG_COVER`, `HERO_CLOUDS_COVER`, `FEATURED_COVER`, `KOI_SOFTWARE_ACTIVE_FROM`) | P2-05 |
+| `core/wave.ts` | The wave function shared by every shader that clips against it | P4-05 |
+| `core/lifts.ts` | Flags for prepared quality lifts | P4-18 |
+
+### Contract refinements (P2-01 to P2-06)
+
+The provisional contract above gains these. P2-06's brief is the full definition.
+
+- `STAGE` gains `heroSentinelLvh`, `featuredSoftwareCoverVh`, `heroFogCoverVh`, `heroFogSoftwareCoverPx`, `heroCloudsCoverVh`, `heroParallaxPointerCutoffVh`, `galleryBands` and `dprCap`. `STAGE_CLASS` holds the Tailwind class strings.
+- Viewport: `docHeight`, `bodyHeight`, `measureDocHeight()`.
+- Hub: `onScroll`, `addLoop`, `nextFrame`, `yieldFrame`, `yieldIdle`, `onInputFlush`, `requestInputFlush`, `onMeasure`, `setScrollDriver`, `wakeDriver`, `getScrollY`. Frame order: scroll driver (the damper), one `scrollY` read, input flush, zones, scroll subscribers, loops, one-shots.
+- Zones: `ZoneId` gains `"viewport"`. `coversAt(g, { vp, tier })`. `Occluder` is `{ zone, coveredAt, strict? }`. `ActiveFrom`, `watchActiveFrom`, pooled `watchVisibility`.
+- Layers: `FrameCtx` gains `cssWidth`, `cssHeight`, `frame`, `refreshMs`, `reducedMotion`; `t` is the rAF timestamp. `draw` returning `false` skips the present and keeps the loop running. `LayerHost` (`wake`, `sleep`, `emit`). `create(surface, ctx, host, init)`. `LayerSpec` gains `surface: "dom"`, `visibility.threshold`, `visibility: "none"` (no viewport gate), `activeFrom`; `worker` is `(tier) => Worker | null`; `load.software` may be `"none"`. `UseLayerOptions`: `enabled` (a start gate), `instance`, `parked`, `active`, `visibilityTarget`, `init`, `initTransfer`, `onEvent`. `LayerHandle` has `park` and `unpark`. `getLayerHandles(id)`, `useDomLayer`. One layer ID may be mounted by two specs with distinct `instance` values (footer wipe and canvas; terrarium canvas and software prism). `window.__hooks.getLayers()` (P2-20) lists registered layers for the contract tests and the preload orchestrator.
+- Worker messages use `__rt` keys. Reserved `type` values: `preload:warm`, `preload:warmed`, `preload:failed`. `begin` passes through to the renderer.
+- P4-01 adds `BlendRenderer` for compute-then-blend, `FrameCtx.refreshHz` and `FrameCtx.tAbs`, the modules `core/pacing.ts` and `core/gl/timer.ts`, and the registry counters `refreshes`, `presented`, `skippedStatic`, `computed` and `overrides`.
+- P4-08 adds `core/governor.ts` (which surfaces may present). P4-05 adds the test parameter `?wave=<variant>`.
+- P4-17 adds `Renderer.release`, `Renderer.rebuild`, `Renderer.memory()` and the `RELEASE_FAR_LAYERS` switch (off by default).
+- Inline one-shot `requestAnimationFrame` calls in ports are marked `// one-shot-raf` and converted in P2-19.
+
+## Floor files and budgets
+
+Every floor proof (`docs/perf/floors/<layer-id>.md`) uses these headings, in this order, so the challenger round (P4-19) can read them all the same way:
+
+1. `## Isolated cost`
+2. `## Trivial-fill baseline`
+3. `## Gap ledger`: each item with its experiment and measured result, failed experiments included
+4. `## Challenger (P4-19)`: empty until P4-19
+5. `## Software path`: optional, written by P4-16, with the same four parts as `###` headings
+6. `## Lifts`: optional, written by P4-18
+7. `## Accepted`: stamped by P4-19
+
+P4-19 also writes `docs/perf/floors/SUMMARY.md` and `docs/perf/floors/whole-page.md`.
+
+**Budget unit.** Per-layer budgets in the Phase 4 briefs are milliseconds per frame at p99 on the `uncapped` profile: GPU time plus main-thread time attributable to the layer. Worker CPU time is a separate per-thread budget and is not added to an anchor's sum. The per-anchor sums live in P4-19. All budgets are proposals until the Phase 0 baseline (P0-10) revises them.

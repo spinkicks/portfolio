@@ -1,0 +1,66 @@
+> Audit report, written 2026-12-10 against commit `90af88a`. Read-only code audit by an Opus agent. Findings are from reading the code unless a measurement is stated. Corrections and conflicts between reports are listed in [README.md](README.md).
+
+## 1. Verdict
+In this area, frame time and memory go mostly to the Recognition arena's **one-shot initialization**, not its steady state. The init burst stacks several things at once: parsing three.js and creating a context, a synchronous PMREM bake, `compileAsync` of 4 distinct `MeshPhysicalMaterial` programs, about 3.3M samples of CPU mineral synthesis, 15 main-thread 1024²/512² canvas paints, and about 70 MB of texture uploads with mipmap generation. It fires only **700 px** before the section is in view (the docs say 2400 px, which is wrong). On weak iGPU desktops (Chromium/Opera on ANGLE-D3D11) and on phones, that lands while the visitor is still scrolling the Experience deck. Moving the work into a worker spares the renderer's main thread but not the GPU process, which the page's compositor shares. Weak hardware is also never detected as weak: the tier regex misses Iris Xe, Ryzen "AMD Radeon(TM) Graphics", Apple, Adreno 6xx/7xx and Mali-G, so phones and most iGPUs get MSAA, DPR 1.5 and the full material set. The editorial portraits and the footer are cheap per frame. Their problems are a main-thread WebGL2 context compiled synchronously at page mount, and an unmeasured `clip-path` mask repaint.
+
+## 2. Findings (ranked)
+
+| # | Finding | Evidence | Hurts | Confidence | Fix that keeps the look | Effort | Visual risk |
+|---|---|---|---|---|---|---|---|
+| 1 | The tier classifier marks almost every real weak GPU as `high`. Only Intel HD/UHD, GeForce GT/MX, Vega 3/6/8, Mali-4, Adreno 3xx/4xx and PowerVR become `low`. `high` means `antialias:true` and DPR 1.5. `low` only turns MSAA off and sets DPR 1.0; materials, textures and synthesis are the same. | `gpuTier.ts:14-15`; `awardsArenaWorker.ts:322,341-346` | iGPU, phone | Proven | Add device signals (`hardwareConcurrency`≤4, `deviceMemory`≤4, coarse pointer, `MAX_TEXTURE_SIZE`) plus a runtime frame-time probe that downgrades. Give `low` real reductions (finding 4). | M | None on `high` |
+| 2 | Mineral textures are synthesized from scratch on every visit, even though the output is deterministic (fixed seeds, `mineralPalettes.ts`). Each stone is 1024×384 plus 512² of 8–13 `noise3` calls. **Measured 1,559 ms for 5 stones + 37 ms grain** in Node 24 on this dev box; on weak laptops and phones it is probably 3–5× that (estimate). Transient memory is about 8 MB per stone and about 33 MB is transferred. Until synthesis finishes, the visitor sees flat 2×2 placeholder stones that pop in one by one, and each arrival triggers `renderOnce` with about 10–14 MB of uploads plus mips. | `awardsMineralWorker.ts:359-508`; `awardsArenaWorker.ts:1535-1604` | All, worst on phone/weak CPU | Proven (time measured) | Bake the maps offline into small WebP/KTX2 assets, or cache them in CacheStorage. That removes synthesis entirely with byte-identical output. | M | None |
+| 3 | Textures are oversized. Front and rear inlays are 1024² for an inlay about 190 device px across (stone 150–160 CSS px × 1.5 DPR × 0.79), so the GPU samples mip ~2.4 anyway and a 512 base gives the same result. Body maps are 1024×384 for a narrow rim band, and the roughness map is RGBA with only 1 channel used. Rough VRAM: about 18.9 MB per stone, **~94 MB** for 5, plus PMREM (~6 MB) and the MSAA framebuffer (~36 B/px × 1.0M px ≈ **36 MB** desktop, ~16 MB phone). On top of that the worker heap keeps about 70 MB: DataTexture `.data` 23.6 MB, `frontBitmap` 20 MB, rear OffscreenCanvases 25 MB. | `AwardsThrowableMedallions.tsx:438-446`; `awardsArenaWorker.ts:535-536,1810-1833`; `cabochonGeometry.ts:79-95` | Phone (jetsam/context loss), iGPU | Proven (arithmetic) | Use 512² faces. Free the CPU copies after upload (`texture.onUpdate` → drop data, close bitmaps, release rear canvases once `rearCompositedFinal`). Pack roughness into a channel of another map, or shrink it to 256×96. | S | None |
+| 4 | Per-frame cost while interacting: 20 Physical material instances (body: clearcoat+sheen; halo: transparent clearcoat+iridescence+specular; front: clearcoat+bump; rear: clearcoat+sheen+bump), 3 directional + 1 hemisphere + 1 point light (the hover point light sits at intensity 0 but is always compiled in), PMREM env, ACES. That is about 20–25 draws per frame, with no shadow maps and no transmission. Stones cover about 226k px out of a 1.0M px MSAA canvas. The render loop runs at display rate with no cap (120/144 Hz) and only stops about 1.5 s idle + ~2 s envelope decay after the last pointer move. | `awardsArenaWorker.ts:361-378,470-573,1413-1441,1183-1197` | High-refresh iGPU | Likely; needs GPU timing | On non-`high` tiers, cap interactive rendering at 60 Hz and drop iridescence on the halo (opacity 0.22) and sheen on the rear. Change the light set only at init, because toggling lights recompiles. | S | Needs tuning on `low` only |
+| 5 | The init burst runs mid-scroll, at the 700 px margin (see section 3). | `AwardsThrowableMedallions.tsx:31,1024-1044` | iGPU, phone | Likely (GPU-process contention needs a trace) | Start compile and synthesis at `requestIdleCallback` after `heroSettled`, and spread the warm-up uploads across frames. | S | None |
+| 6 | The main thread paints 5 front faces at 1024² (650 arcs plus text each), 5 rear faces at 1024² and 5 bump maps at 512² with `filter: blur(2.5px)`, then calls `createImageBitmap` on each (a flush or readback on an accelerated canvas). That is 15 main-thread RAF tasks during scroll. On the `software` tier the same 1024² faces are CPU-rastered and then downscaled into **256²** sprites, so 16× the needed pixels. | `AwardsThrowableMedallions.tsx:425-608`; `softwareMineralArena.ts:10,463-472` | HW accel off, weak CPU | Proven | Paint at 512 on hardware tiers and 256 on `software`. | S | None |
+| 7 | The arena's pointer handler calls `getBoundingClientRect()` on every `pointermove`/`pointerdown`/`pointerenter`. That breaks the AGENTS.md hot-loop invariant. One unthrottled `postMessage` and a raycast per event (5 cylinders × 32 segments) are cheap. | `AwardsThrowableMedallions.tsx:379-389,789-829` | All (forced layout if styles are dirty) | Proven violation; impact low–medium | Cache the page-relative rect in RO/IO and subtract `scrollY`. | S | None |
+| 8 | The footer's WebGL2 context is created at **page mount**. Shader compile and link are synchronous (`getShaderParameter` right after compile), and six ridgelines and pools are computed then too. All of it runs during the hero intro, against the "zero boot contention" invariant, and the context is held for the whole session. | `RidgelineDitherFooter.tsx:406-407,1176-1182`; `ridgelineEngine.ts:520-560`; static import at `StudioSite.tsx:10` | Boot on weak CPU | Proven (magnitude needs a trace) | Initialize from the spacer's IntersectionObserver at about 1 viewport ahead, or at idle. Optionally move it into an OffscreenCanvas worker. | S | None |
+| 9 | Footer wipe: per frame there are 8 `toFixed` calls, 1 polygon string and 3–4 style writes, so the JS is trivial. The unknown cost is the clip-mask repaint of a 100vw × 360–520 px element (`will-change: clip-path` does not composite it in Chrome as far as I know), plus a full-viewport veil layer blended at opacity ≤0.18. | `MonumentRidgelineFooter.tsx:197-214,348-368` | HW accel off (CPU raster), iGPU at 4K | Needs measurement | Only if paint shows up: clip in the ridgeline shader plus a cheap DOM clip for the text row, or use a CSS scroll-driven `clip-path` animation. | M | Needs tuning |
+| 10 | Ridgeline idle drift: requestAnimationFrame runs at display Hz forever while the footer is visible, and draws at about 30 fps (32 ms gate; 18 fps on `software` with `p=3`). Grid is `pixel=2` CSS and not scaled by DPR: about 250k px at 1920×520, about 35k px on a phone. Per pixel: ≤3 `texelFetch` + 16 hashes. Canvas2D fallback: about 100k px per draw. | `RidgelineDitherFooter.tsx:589-606,955-967`; `ridgelineEngine.ts:402-490` | Negligible | Proven | Optional: schedule with `setTimeout` instead of an empty RAF. | S | None |
+| 11 | Editorial portraits: per scroll frame, 14 transform/opacity writes, all compositor-only. 14 `will-change` layers (headline, 6 words, row, 3 figures, 3 parallax wrappers). Images are 1200×1800 progressive JPEG served at 640–1200w (828w on phones) and displayed at about 576–1152 device px, so they are well matched. The `sizes` value of 38vw against a real card width of about 31vw over-fetches about 1.5× the pixels. Default lazy loading means decode happens on approach. | `ConwestEditorialSection.tsx:184-263,425-432` | Low | Proven | Use `sizes`≈32vw, and preload/decode in the planned loader. | S | None |
+
+**Tier and device behavior:**
+- **`software` tier:** the arena runs as main-thread Canvas2D at DPR 1 with 256 sprites, a 25 fps cap and no synthesis. The footer uses Canvas2D at `p=3`.
+- **Phones:** the workload is not meaningfully lighter. Synthesis, 1024 textures, materials and (usually) MSAA are the same; only canvas area drops (about 439k vs 1.0M px).
+
+**Pause and lifetime:**
+- **Pauses that hold:** the arena loop stops outside its 40 px IntersectionObserver margin and on `document.hidden`; the mineral worker terminates when done; the footer is gated by `revealActive`, its IntersectionObserver and `visibilitychange`.
+- **Never released:** about 130 MB of arena GPU and about 70 MB of worker heap stay alive after the visitor scrolls past.
+
+**Resize:**
+- **Mobile URL bar:** `lvh` units, the fixed-pixel arena stage and the ≥150 px hysteresis mean no relayout. Each resize event costs only about 6 `getBoundingClientRect`/`scrollHeight` reads.
+- **Placeholder mismatch:** the dynamic-import placeholder (440/481 px) differs from the real section height, which causes a layout shift that fires every body ResizeObserver.
+
+## 3. PERFORMANCE_MASTER_PLAN claims checked
+- **"20 heavy MeshPhysicalMaterial layers, 5×4 + MSAA":** count confirmed as instances, but they compile to only 4 Physical programs (+2 Basic), and MSAA applies only on `high`. A custom shader is a size-L job. Shrinking textures, baking them, and real `low`-tier reductions give more for less.
+- **Off-main-thread footer wipe:** the JS cost is already trivial. Any gain depends on the browser compositing `clip-path` animations; I could not verify that statically.
+- **"Pre-warms 2400px ahead" (ARCHITECTURE.md:56):** wrong. The code uses `PREWARM_MARGIN_PX = 700`.
+- **"Eagerly bundles `softwareMineralArena.ts`":** wrong. It is already loaded with dynamic `import()` (`AwardsThrowableMedallions.tsx:646`).
+- **Synthesizing mineral maps upfront in the loader:** this would add about 1.6 s (fast desktop) to several seconds to the loader. Baking offline is strictly better.
+- **Footer 32 ms judder:** confirmed it exists (30 fps at 60/120 Hz, 28.8 fps at 144 Hz), but it only affects a slow mist drift, so it is not worth fixing.
+- **`mediump` / WASM-SIMD for the ridgeline:** low value. The pass covers ≤250k px at 30 fps, and the hash needs `highp` integers.
+- **CSS scroll-driven animation for the Conwest parallax:** only removes one frame of scroll latency; the writes are already compositor-only.
+- **Gaps the plan missed:**
+  - Tier misclassification of most weak GPUs.
+  - Deterministic synthesis that could be baked.
+  - 1024² inlays.
+  - Retained CPU copies of textures.
+  - Footer WebGL init at boot.
+  - `getBoundingClientRect` in the pointer handlers.
+
+## 4. What static reading could not settle
+- **GPU-process stall during arena init:** take a Perfetto/`chrome://tracing` trace (gpu, viz, blink categories) while scrolling Experience → Awards on a UHD/Iris Xe laptop with 4× CPU throttle. Look for `DoLinkProgram`, texture uploads and `generateMipmap` in the GPU main thread, against dropped compositor frames.
+- **Arena GPU ms per frame:** wrap `renderer.render` in `EXT_disjoint_timer_query_webgl2` inside the worker while dragging, on `high` vs `low`.
+- **Synthesis on weak devices:** log `performance.now()` per stone in `awardsMineralWorker` on a phone or weak laptop. My figure (1.56 s) is from this dev machine.
+- **Footer clip-path cost:** DevTools Performance with paint profiling and the Layers panel, with hardware acceleration on and off. Check for a per-frame paint of the clip element.
+- **Memory:** GPU memory in the browser Task Manager and `performance.measureUserAgentSpecificMemory`, before and after arena init, on Android/iOS.
+- **Synthetic `pointermove` during wheel scroll over the stage:** count `pointermove` messages posted while wheel-scrolling with a stationary cursor.
+
+Benchmark harness (outside the repo): a scratch script (`bench.mts.`, not kept) Key files:
+- app/components/studio/gpuTier.ts
+- app/components/studio/AwardsThrowableMedallions.tsx
+- app/components/studio/awardsArenaWorker.ts
+- app/components/studio/awardsMineralWorker.ts
+- app/components/studio/RidgelineDitherFooter.tsx
+- app/components/studio/MonumentRidgelineFooter.tsx
+- docs/ARCHITECTURE.md
