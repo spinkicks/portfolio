@@ -10,10 +10,10 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | --- | --- | --- | --- |
 | P0-01 docs correction | Done, pushed | `f85d7bd` | Checks re-run by the orchestrator |
 | P0-02 test server, lock, gates | Done, pushed | `4c9c6cf` | Pass with follow-ups |
-| P0-02 lock hardening | Round 3 (redesign, ruling O12) in progress on `perf/lane-0-lock`. Not merged | `c59b12c`, `31972eb` | Round 1 FAILED (two kill-safety defects under PID reuse). Round 2 FAILED (a kill during the tree walk can hit a reused PID; a suspended waiter blocks everyone; waiting started 62 PowerShell processes a minute) |
+| P0-02 lock hardening | Round 3 (redesign, ruling O12) committed on `perf/lane-0-lock` as `90ea812`, not merged: the lock is a listening socket on a loopback port, crash cleanup is a Windows job object, and no process is ever stopped by an ID read from a file or a listing. Under verification (round 3) | `c59b12c`, `31972eb` | Round 1 FAILED (two kill-safety defects under PID reuse). Round 2 FAILED (a kill during the tree walk can hit a reused PID; a suspended waiter blocks everyone; waiting started 62 PowerShell processes a minute) |
 | P0-03 frame registry | Done, pushed | `2df8ec2`, `351322e`, `a628a86` (merge `57691c1`) | Pass with follow-ups (twice) |
 | P0-05 test switches | Done, pushed | `b9af5c3`, `6b07853` | Pass with follow-ups |
-| P0-05 follow-up 2 | Committed on `perf/lane-0-hooks`, not merged. Two size budgets missed (worker files 4,318 B over, first download +156 B); ruling waits for the verifier's per-visitor figures | `5be422f` | In progress |
+| P0-05 follow-up 2 | Committed on `perf/lane-0-hooks`, not merged. Two size budgets missed (worker files 4,318 B over, first download +156 B); ruling waits for the verifier's per-visitor figures | `5be422f` | The verifier ended without a report; asked again |
 | P0-04 diagnostics overlay | Done, pushed | `d996929` (merge `1df1db2`) | Pass with follow-ups |
 | P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | Committed on `perf/lane-0-registry-2`, not merged | `6297495`, `ba6d913` | In progress |
 | P0-06 benchmark harness | Partly done on `perf/lane-0-harness`, not merged. The harness exists and its power-restore check passes, but no timing run was accepted: the machine was never quiet (13 to 44% background CPU against a 10% limit). Calibration, the noise floor and four self-test checks are held in `held/P0-06.md`. A crash-proof power restore is being added | `565447c` | Code review: NOT YET TRUSTWORTHY for frame metrics and comparisons (power handling mostly sound). Required fixes sent back |
@@ -73,4 +73,4 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `verify-2` | detached (branch `perf/lane-0-hooks` holds P0-05 follow-up 2) | Verification (P0-09 follow-up) |
 | `verify` | detached | Verification (P0-05 follow-up 2) |
 | `verify-3` | detached | Verification (registry and overlay follow-ups) |
-| `verify-4` | detached | Free |
+| `verify-4` | detached | Verification (lock round 3) |
