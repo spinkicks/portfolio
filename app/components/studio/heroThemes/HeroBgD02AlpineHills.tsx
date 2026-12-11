@@ -3,6 +3,11 @@
 import Image from "next/image";
 import { useEffect, useRef } from "react";
 import { CloudShader } from "../CloudShader";
+import {
+  detectGpuTierFromContext,
+  getClientGpuTier,
+  type GpuTier,
+} from "../gpuTier";
 import type { HeroBgProps } from "./types";
 
 const FOG_VERT_SRC = `#version 300 es
@@ -20,8 +25,11 @@ void main() {
 }
 `;
 
-const FOG_MIN_INTERVAL_MS = 15.5;
+const FOG_HIGH_INTERVAL_MS = 32;
+const FOG_LOW_INTERVAL_MS = 42;
+const FOG_SOFTWARE_INTERVAL_MS = 66;
 const FOG_OCCLUSION_VH_RATIO = 0.4;
+const FOG_SOFTWARE_OCCLUSION_PX = 24;
 
 /**
  * Lightweight high-precision 3-octave quintic gradient-fBm valley fog shader.
@@ -305,6 +313,13 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       reduceMotion ? 0 : parallaxStateRef.current.curScrollY
     );
 
+    if (getClientGpuTier() === "software") {
+      for (const el of getLayerEls()) {
+        if (el) el.style.willChange = "auto";
+      }
+      return;
+    }
+
     if (paused) {
       return;
     }
@@ -430,6 +445,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
+    let gpuTier: GpuTier = getClientGpuTier();
     let disposed = false;
     let initialized = false;
     let initRafId = 0;
@@ -440,7 +456,11 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let lastVw = window.innerWidth || 0;
     let vh = window.innerHeight || 900;
-    let scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+    const isScrollBlocked = () =>
+      gpuTier === "software"
+        ? window.scrollY > FOG_SOFTWARE_OCCLUSION_PX
+        : window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+    let scrollOccluded = isScrollBlocked();
 
     let gl: WebGL2RenderingContext | null = null;
     let parallelExt: KHRParallelShaderCompile | null = null;
@@ -472,14 +492,25 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const syncCanvasSize = () => {
-      if (!initialized || !programReady && !ctx2d || disposed) return;
+      if (!initialized || (!programReady && !ctx2d) || disposed) return;
       const rect = canvas.getBoundingClientRect();
       const cssW = Math.max(1, Math.round(rect.width || window.innerWidth));
       const cssH = Math.max(1, Math.round(rect.height || window.innerHeight * 0.34));
-      // Smooth low-frequency fog needs only ~0.62x CSS resolution — 25x less GPU fill
-      const scale = gl && program ? 0.62 : 0.5;
-      const targetW = Math.max(160, Math.round(cssW * scale));
-      const targetH = Math.max(64, Math.round(cssH * scale));
+      let targetW: number;
+      let targetH: number;
+      if (gl && program) {
+        if (gpuTier === "low") {
+          targetW = Math.min(360, Math.max(160, Math.round(cssW * 0.25)));
+          targetH = Math.min(120, Math.max(56, Math.round(cssH * 0.28)));
+        } else {
+          // Smooth low-frequency valley mist looks silkier bilinearly filtered from <=480x160
+          targetW = Math.min(480, Math.max(160, Math.round(cssW * 0.32)));
+          targetH = Math.min(160, Math.max(64, Math.round(cssH * 0.32)));
+        }
+      } else {
+        targetW = Math.min(320, Math.max(120, Math.round(cssW * 0.2)));
+        targetH = Math.min(100, Math.max(48, Math.round(cssH * 0.25)));
+      }
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
@@ -566,14 +597,21 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         return;
       }
 
-      // Cap slow valley fog to 60 Hz (minIntervalMs = 15.5ms) -> 50% GPU savings at 120 Hz
+      const minInterval =
+        gpuTier === "software"
+          ? FOG_SOFTWARE_INTERVAL_MS
+          : gpuTier === "low"
+            ? FOG_LOW_INTERVAL_MS
+            : FOG_HIGH_INTERVAL_MS;
+
+      // Pace slow valley fog by GPU tier (30 Hz high, 24 Hz low, 15 Hz software Canvas2D)
       if (lastTimestamp > 0) {
         const elapsedMs = timestamp - lastTimestamp;
-        if (elapsedMs < FOG_MIN_INTERVAL_MS) {
+        if (elapsedMs < minInterval) {
           rafId = requestAnimationFrame(loop);
           return;
         }
-        const dt = Math.min(elapsedMs * 0.001, 0.05);
+        const dt = Math.min(elapsedMs * 0.001, 0.08);
         lastTimestamp = timestamp;
         simTime += dt;
 
@@ -581,7 +619,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         presence += (targetPresence - presence) * (1 - Math.exp(-dt * 2.4));
       } else {
         lastTimestamp = timestamp;
-        const dt = 1 / 60;
+        const dt = minInterval / 1000;
         simTime += dt;
 
         const targetPresence = settledRef.current ? 1.0 : 0.86;
@@ -654,7 +692,15 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       if (disposed || initialized) return;
       initialized = true;
 
-      // Try WebGL2 first; keep low resolution (~0.62x CSS) for ultra-silky 60 Hz mist
+      if (gpuTier === "software") {
+        ctx2d = canvas.getContext("2d");
+        presence = 1.0;
+        syncCanvasSize();
+        drawFrame();
+        return;
+      }
+
+      // Unified high-performance WebGL2 adapter (avoid dual-GPU copies); keep <=480x160
       gl = canvas.getContext("webgl2", {
         alpha: true,
         premultipliedAlpha: true,
@@ -662,10 +708,14 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         depth: false,
         stencil: false,
         preserveDrawingBuffer: false,
-        powerPreference: "low-power",
+        powerPreference: "high-performance",
       });
 
       if (gl) {
+        const detected = detectGpuTierFromContext(gl);
+        if (detected === "software" || detected === "low") {
+          gpuTier = detected;
+        }
         parallelExt = gl.getExtension(
           "KHR_parallel_shader_compile"
         ) as KHRParallelShaderCompile | null;
@@ -682,8 +732,8 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const startLoop = (anchorTimestamp = 0) => {
-      if (disposed) return;
-      scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+      if (disposed || gpuTier === "software") return;
+      scrollOccluded = isScrollBlocked();
       if (pausedRef.current || scrollOccluded || document.hidden) return;
       if (!initialized) {
         // Wait for deferred initial RAF if already pending; otherwise initialize immediately on resume
@@ -705,7 +755,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const syncScrollOcclusion = () => {
-      const nextOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+      const nextOccluded = isScrollBlocked();
       if (nextOccluded === scrollOccluded) return;
       scrollOccluded = nextOccluded;
       if (scrollOccluded) {
@@ -782,7 +832,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     initRafId = requestAnimationFrame((initTimestamp) => {
       initRafId = 0;
       if (disposed) return;
-      scrollOccluded = window.scrollY > vh * FOG_OCCLUSION_VH_RATIO;
+      scrollOccluded = isScrollBlocked();
       if (pausedRef.current || scrollOccluded || document.hidden) return;
       initFogRenderer(initTimestamp);
     });

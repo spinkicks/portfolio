@@ -17,6 +17,8 @@
  * `OffscreenCanvas.transferControlToOffscreen` is unavailable.
  */
 
+import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+
 export const WIND_IDLE_SLEEP_MS = 1800;
 export const WIND_MIN_STEP_INTERVAL_MS = 13.5;
 export const WIND_MAX_DT = 0.02;
@@ -44,6 +46,7 @@ export type WindWorkerInMessage =
       canvas: OffscreenCanvas;
       width: number;
       height: number;
+      gpuTier?: GpuTier;
     }
   | {
       type: "resize";
@@ -702,8 +705,11 @@ function destroyDoubleFBO(
 export function createWindFluidEngine(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   initialWidth: number,
-  initialHeight: number
+  initialHeight: number,
+  gpuTier?: GpuTier
 ): WindFluidEngine | null {
+  if (gpuTier === "software") return null;
+
   const gl = (canvas as HTMLCanvasElement).getContext("webgl2", {
     alpha: true,
     depth: false,
@@ -715,6 +721,19 @@ export function createWindFluidEngine(
   }) as WebGL2RenderingContext | null;
 
   if (!gl) return null;
+
+  const detectedTier = detectGpuTierFromContext(gl);
+  const resolvedTier: GpuTier =
+    detectedTier === "software"
+      ? "software"
+      : gpuTier === "low" || detectedTier === "low"
+        ? "low"
+        : "high";
+  if (resolvedTier === "software") return null;
+
+  const simRes = resolvedTier === "low" ? 64 : SIM_RES;
+  const pressureIterations = resolvedTier === "low" ? 6 : PRESSURE_ITERATIONS;
+  const displayScale = resolvedTier === "low" ? 0.6 : 0.75;
 
   const extColorBufferFloat =
     gl.getExtension("EXT_color_buffer_float") ||
@@ -760,7 +779,12 @@ export function createWindFluidEngine(
         format: gl.RGBA,
         type: gl.UNSIGNED_BYTE,
       };
-  const dyeResolution = useHighResDye ? DYE_RES_HIGH : DYE_RES_FALLBACK;
+  const dyeResolution =
+    resolvedTier === "low"
+      ? 256
+      : useHighResDye
+        ? DYE_RES_HIGH
+        : DYE_RES_FALLBACK;
 
   // Compile all shader programs
   const baseVS = compileShader(gl, gl.VERTEX_SHADER, BASE_VERTEX_SHADER);
@@ -883,7 +907,7 @@ export function createWindFluidEngine(
     const simDim = getResolution(
       gl.drawingBufferWidth,
       gl.drawingBufferHeight,
-      SIM_RES
+      simRes
     );
     const dyeDim = getResolution(
       gl.drawingBufferWidth,
@@ -936,11 +960,11 @@ export function createWindFluidEngine(
     );
   };
 
-  // Cap display canvas resolution strictly to dpr = 1.0 (soft mist looks identical, 4x lower fillrate on Retina)
+  // Cap display canvas resolution cleanly (soft glass mist looks identical with 44%-64% fewer pixels)
   const resize = (viewportWidth: number, viewportHeight: number) => {
     if (disposed || gl.isContextLost()) return;
-    const width = Math.max(1, Math.floor(viewportWidth));
-    const height = Math.max(1, Math.floor(viewportHeight));
+    const width = Math.max(1, Math.round(viewportWidth * displayScale));
+    const height = Math.max(1, Math.round(viewportHeight * displayScale));
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
@@ -1160,7 +1184,7 @@ export function createWindFluidEngine(
       velocity.texelSizeY
     );
     gl.uniform1i(pPressure.uniforms.uDivergence, divergence.attach(0));
-    for (let i = 0; i < PRESSURE_ITERATIONS; i++) {
+    for (let i = 0; i < pressureIterations; i++) {
       gl.uniform1i(pPressure.uniforms.uPressure, pressure.read.attach(1));
       blit(pressure.write);
       pressure.swap();
@@ -1296,6 +1320,7 @@ if (isDedicatedWorker) {
 
   let canvasRef: OffscreenCanvas | null = null;
   let engine: WindFluidEngine | null = null;
+  let gpuTier: GpuTier = "high";
   let width = 1;
   let height = 1;
   let hidden = false;
@@ -1373,8 +1398,9 @@ if (isDedicatedWorker) {
       return;
     }
 
-    // Pace solver at 60Hz (~16.6ms) even on 120Hz/240Hz displays
-    if (lastStepMs !== 0 && now - lastStepMs < WIND_MIN_STEP_INTERVAL_MS) {
+    // Pace solver at 60Hz (high) or 30Hz (low GPU)
+    const minStepInterval = gpuTier === "low" ? 32 : WIND_MIN_STEP_INTERVAL_MS;
+    if (lastStepMs !== 0 && now - lastStepMs < minStepInterval) {
       rafId = scheduleFrame(tick);
       return;
     }
@@ -1428,7 +1454,7 @@ if (isDedicatedWorker) {
   const buildEngine = () => {
     if (!canvasRef || disposed) return;
     engine?.dispose();
-    engine = createWindFluidEngine(canvasRef, width, height);
+    engine = createWindFluidEngine(canvasRef, width, height, gpuTier);
     if (!engine) {
       post({ type: "error" });
       return;
@@ -1444,6 +1470,7 @@ if (isDedicatedWorker) {
       canvasRef = msg.canvas;
       width = msg.width;
       height = msg.height;
+      gpuTier = msg.gpuTier ?? "high";
       disposed = false;
       hidden = false;
 

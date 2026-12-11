@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import * as THREE from "three";
+import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
 import {
   synthesizeLimestoneGrain,
   synthesizeStoneMineralAssets,
@@ -311,12 +312,14 @@ export async function createAwardsArenaEngine(
 
   const isAborted = () => Boolean(isCancelled && isCancelled());
 
+  const requestedTier = options.gpuTier ?? "high";
+
   let renderer: THREE.WebGLRenderer;
   try {
     renderer = new THREE.WebGLRenderer({
       canvas: canvas as HTMLCanvasElement,
       alpha: true,
-      antialias: true,
+      antialias: requestedTier === "high",
       powerPreference: "high-performance",
     });
   } catch {
@@ -328,7 +331,21 @@ export async function createAwardsArenaEngine(
     return null;
   }
 
-  const clampedDpr = Math.min(options.dpr || 1, MAX_RENDER_DPR);
+  const detectedTier = detectGpuTierFromContext(renderer.getContext());
+  const resolvedTier: GpuTier =
+    detectedTier === "software" || requestedTier === "software"
+      ? "software"
+      : detectedTier === "low" || requestedTier === "low"
+        ? "low"
+        : "high";
+  const maxRenderDpr =
+    resolvedTier === "software"
+      ? 0.65
+      : resolvedTier === "low"
+        ? 1.0
+        : MAX_RENDER_DPR;
+
+  const clampedDpr = Math.min(options.dpr || 1, maxRenderDpr);
   renderer.setPixelRatio(clampedDpr);
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -815,7 +832,7 @@ export async function createAwardsArenaEngine(
   const applyResize = (width: number, height: number, dpr: number) => {
     const w = Math.max(1, Math.floor(width));
     const h = Math.max(1, Math.floor(height));
-    renderer.setPixelRatio(Math.min(dpr || 1, MAX_RENDER_DPR));
+    renderer.setPixelRatio(Math.min(dpr || 1, maxRenderDpr));
     renderer.setSize(w, h, false);
 
     const aspect = w / h;
@@ -1392,6 +1409,7 @@ export async function createAwardsArenaEngine(
     rafScheduledAtMs = 0;
   };
 
+  let lastTickDrawMs = 0;
   const tick = (now: number) => {
     rafId = 0;
     rafScheduledAtMs = 0;
@@ -1399,8 +1417,18 @@ export async function createAwardsArenaEngine(
       return;
     }
     const perfNow = performance.now();
-    const dt = Math.min(0.05, Math.max(0.001, (perfNow - lastFrameTime) / 1000));
+    if (
+      resolvedTier === "software" &&
+      lastTickDrawMs > 0 &&
+      perfNow - lastTickDrawMs < 40
+    ) {
+      rafScheduledAtMs = perfNow;
+      rafId = scheduleRaf(tick);
+      return;
+    }
+    const dt = Math.min(0.06, Math.max(0.001, (perfNow - lastFrameTime) / 1000));
     lastFrameTime = perfNow;
+    lastTickDrawMs = perfNow;
 
     const settled = updateFrame(dt, perfNow, false);
     renderer.render(scene, camera);
@@ -1427,6 +1455,7 @@ export async function createAwardsArenaEngine(
     }
     if (!rafId) {
       lastFrameTime = perfNow;
+      lastTickDrawMs = 0;
       rafScheduledAtMs = perfNow;
       rafId = scheduleRaf(tick);
     }
@@ -2196,6 +2225,7 @@ if (isDedicatedWorker) {
           visible: msg.visible,
           palettes: msg.palettes,
           useExternalMineralWorker: msg.useExternalMineralWorker,
+          gpuTier: msg.gpuTier,
           onInteractiveState: (activeIndex, cursorMode) => {
             const out: AwardsArenaWorkerOut = {
               type: "interactiveState",

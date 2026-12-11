@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 
 import * as THREE from "three";
+import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
 import {
   createVitrineChassis,
   type VitrineChassisHandle,
@@ -17,6 +18,7 @@ export type MonolithWorkerIn =
       width: number;
       height: number;
       dpr: number;
+      gpuTier?: GpuTier;
     }
   | {
       type: "textures";
@@ -182,6 +184,12 @@ let pointerY = 0;
 let smoothPtrX = 0;
 let smoothPtrY = 0;
 let prevTime = 0;
+let lastDrawNow = 0;
+let gpuTier: GpuTier = "high";
+
+function getMonolithDprCap(): number {
+  return gpuTier === "software" ? 0.55 : gpuTier === "low" ? 1.0 : 1.25;
+}
 
 function renderOnce() {
   if (!renderer || !scene || !camera || !sceneCompiled || contextLost) return;
@@ -208,9 +216,16 @@ function tick(now: number) {
     rafId = 0;
     return;
   }
-  rafId = self.requestAnimationFrame(tick);
 
-  const dt = Math.max(0.001, Math.min((now - prevTime) * 0.001, 0.05));
+  const minInterval =
+    gpuTier === "software" ? 62 : gpuTier === "low" ? 32 : 15.5;
+  if (lastDrawNow > 0 && now - lastDrawNow < minInterval) {
+    rafId = self.requestAnimationFrame(tick);
+    return;
+  }
+  lastDrawNow = now;
+
+  const dt = Math.max(0.001, Math.min((now - prevTime) * 0.001, 0.06));
   prevTime = now;
 
   if (!dragging) {
@@ -239,7 +254,7 @@ function tick(now: number) {
   monolithGroup.rotation.z =
     Math.max(-0.05, Math.min(0.05, -spinVel * 0.007)) - smoothPtrX * 0.022;
 
-  const bob = Math.sin(tSec * 1.35) * 0.045;
+  const bob = gpuTier === "software" ? 0 : Math.sin(tSec * 1.35) * 0.045;
   monolithGroup.position.y = bob;
   if (shadowMesh) {
     shadowMesh.rotation.z = -viewAngleY;
@@ -251,6 +266,20 @@ function tick(now: number) {
   dioramas?.update(tSec, dt);
 
   renderer.render(scene, camera);
+
+  if (
+    gpuTier === "software" &&
+    !dragging &&
+    Math.abs(desiredY - currentAngleY) < 0.002 &&
+    Math.abs(dragVelY) < 0.002 &&
+    Math.abs(pointerX - smoothPtrX) < 0.005 &&
+    Math.abs(pointerY - smoothPtrY) < 0.005
+  ) {
+    rafId = 0;
+    return;
+  }
+
+  rafId = self.requestAnimationFrame(tick);
 }
 
 function startLoop() {
@@ -263,6 +292,7 @@ function startLoop() {
     renderer
   ) {
     prevTime = performance.now();
+    lastDrawNow = 0;
     rafId = self.requestAnimationFrame(tick);
   }
 }
@@ -379,10 +409,15 @@ async function initScene(
     renderer = new THREE.WebGLRenderer({
       canvas: canvas as unknown as HTMLCanvasElement,
       alpha: true,
-      antialias: true,
+      antialias: gpuTier === "high",
       powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(dpr || 1, 1.5));
+    const rawGl = renderer.getContext();
+    const detected = detectGpuTierFromContext(rawGl);
+    if (detected === "software" || (detected === "low" && gpuTier === "high")) {
+      gpuTier = detected;
+    }
+    renderer.setPixelRatio(Math.min(dpr || 1, getMonolithDprCap()));
     renderer.setSize(canvasW, canvasH, false);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
@@ -450,7 +485,7 @@ async function initScene(
 
     sceneCompiled = true;
     // Sync any resize or texture uploads that arrived while shaders compiled asynchronously
-    renderer.setPixelRatio(Math.min(canvasDpr || 1, 1.5));
+    renderer.setPixelRatio(Math.min(canvasDpr || 1, getMonolithDprCap()));
     renderer.setSize(canvasW, canvasH, false);
     camera.aspect = canvasW / canvasH;
     updateCameraDistance();
@@ -583,6 +618,7 @@ if (isDedicatedWorker) {
     const msg = e.data;
     switch (msg.type) {
       case "init":
+        gpuTier = msg.gpuTier ?? "high";
         void initScene(msg.canvas, msg.width, msg.height, msg.dpr);
         break;
       case "textures":
@@ -596,7 +632,7 @@ if (isDedicatedWorker) {
         canvasH = Math.max(1, msg.height);
         canvasDpr = msg.dpr;
         if (renderer && camera && sceneCompiled) {
-          renderer.setPixelRatio(Math.min(msg.dpr || 1, 1.5));
+          renderer.setPixelRatio(Math.min(msg.dpr || 1, getMonolithDprCap()));
           renderer.setSize(canvasW, canvasH, false);
           camera.aspect = canvasW / canvasH;
           updateCameraDistance();
@@ -610,6 +646,9 @@ if (isDedicatedWorker) {
       case "pointer":
         pointerX = msg.nx;
         pointerY = msg.ny;
+        if (!rafId && inView && sceneCompiled && gpuTier === "software") {
+          startLoop();
+        }
         break;
       case "drag":
         dragging = msg.dragging;
@@ -619,6 +658,7 @@ if (isDedicatedWorker) {
         } else if (dragging) {
           dragVelY = 0;
         }
+        if (!rafId && inView && sceneCompiled) startLoop();
         break;
       case "visibility":
         inView = msg.inView;

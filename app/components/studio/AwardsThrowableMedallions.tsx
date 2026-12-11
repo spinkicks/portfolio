@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import { protoAwards } from "./studioData";
 import type {
   ArenaSurfaceSource,
@@ -119,7 +120,8 @@ function getOrCreateArenaWorker(
   height: number,
   dpr: number,
   reducedMotion: boolean,
-  visible: boolean
+  visible: boolean,
+  gpuTier: GpuTier
 ): { bridge: ArenaWorkerBridge; reused: boolean } | null {
   const existing = arenaBridges.get(canvas);
   if (existing && !existing.terminated) {
@@ -179,6 +181,7 @@ function getOrCreateArenaWorker(
       visible,
       palettes: STONE_PALETTES,
       useExternalMineralWorker: mineralWorker !== null,
+      gpuTier,
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -430,15 +433,20 @@ export default function AwardsThrowableMedallions() {
       if (disposed) return;
 
       const fonts = resolveLoadedFonts();
+      const gpuTier = getClientGpuTier();
+      const isSoftware = gpuTier === "software";
+      const faceSize = 1024;
+
       const faceCanvas = document.createElement("canvas");
-      faceCanvas.width = 1024;
-      faceCanvas.height = 1024;
+      faceCanvas.width = faceSize;
+      faceCanvas.height = faceSize;
 
       const bumpCanvas = document.createElement("canvas");
-      bumpCanvas.width = 512;
-      bumpCanvas.height = 512;
+      bumpCanvas.width = isSoftware ? 1 : 512;
+      bumpCanvas.height = isSoftware ? 1 : 512;
 
       const canBitmap = typeof createImageBitmap === "function";
+      const bitmapOrient: ImageOrientation = isSoftware ? "none" : "flipY";
       const isModeAlive = () =>
         !disposed &&
         (mode === "worker" ? activeBridge !== null : fallbackEngine !== null);
@@ -466,7 +474,7 @@ export default function AwardsThrowableMedallions() {
 
           if (mode === "worker") {
             const bitmap = await createImageBitmap(faceCanvas, {
-              imageOrientation: "flipY",
+              imageOrientation: bitmapOrient,
             });
             if (!isModeAlive() || !activeBridge) {
               bitmap.close();
@@ -477,7 +485,7 @@ export default function AwardsThrowableMedallions() {
           } else if (fallbackEngine) {
             const source: ArenaSurfaceSource = canBitmap
               ? await createImageBitmap(faceCanvas, {
-                  imageOrientation: "flipY",
+                  imageOrientation: bitmapOrient,
                 })
               : cloneCanvas(faceCanvas);
             if (!isModeAlive() || !fallbackEngine) {
@@ -527,29 +535,34 @@ export default function AwardsThrowableMedallions() {
             return;
           }
 
-          await nextAnimationFrame();
-          if (!isModeAlive()) {
-            if (
-              typeof ImageBitmap !== "undefined" &&
-              albedoSource instanceof ImageBitmap
-            ) {
-              albedoSource.close();
+          let bumpSource: ArenaSurfaceSource;
+          if (isSoftware) {
+            bumpSource = cloneCanvas(bumpCanvas);
+          } else {
+            await nextAnimationFrame();
+            if (!isModeAlive()) {
+              if (
+                typeof ImageBitmap !== "undefined" &&
+                albedoSource instanceof ImageBitmap
+              ) {
+                albedoSource.close();
+              }
+              return;
             }
-            return;
+
+            drawStoneRearBumpOverlay(
+              bumpCanvas,
+              protoAwards[i],
+              i,
+              protoAwards.length,
+              fonts
+            );
+
+            bumpSource =
+              mode === "worker" || canBitmap
+                ? await createImageBitmap(bumpCanvas)
+                : cloneCanvas(bumpCanvas);
           }
-
-          drawStoneRearBumpOverlay(
-            bumpCanvas,
-            protoAwards[i],
-            i,
-            protoAwards.length,
-            fonts
-          );
-
-          const bumpSource: ArenaSurfaceSource =
-            mode === "worker" || canBitmap
-              ? await createImageBitmap(bumpCanvas)
-              : cloneCanvas(bumpCanvas);
 
           if (!isModeAlive()) {
             if (
@@ -610,24 +623,32 @@ export default function AwardsThrowableMedallions() {
       }
 
       try {
-        const { createAwardsArenaEngine } = await import("./awardsArenaWorker");
-        if (disposed) return;
-
+        const gpuTier = getClientGpuTier();
         const { width, height, dpr } = getStageDimensions();
         const visible = isInViewport && isTabVisible;
-        const engine = await createAwardsArenaEngine({
-          mode: "main",
+        const opts = {
+          mode: "main" as const,
           canvas: targetCanvas,
           width,
           height,
-          dpr,
+          dpr: gpuTier === "software" ? 1 : dpr,
           reducedMotion: reducedMotionQuery.matches,
           visible,
           palettes: STONE_PALETTES,
+          gpuTier,
           onInteractiveState: applyInteractiveState,
           onGrabState: applyGrabState,
           isCancelled: () => disposed,
-        });
+        };
+
+        const engine =
+          gpuTier === "software"
+            ? (await import("./awards/softwareMineralArena")).createSoftwareMineralArena(
+                opts
+              )
+            : await (
+                await import("./awardsArenaWorker")
+              ).createAwardsArenaEngine(opts);
 
         if (!engine || disposed) {
           engine?.dispose();
@@ -640,7 +661,7 @@ export default function AwardsThrowableMedallions() {
         syncVisibility();
         void streamEngravedInlays("fallback");
       } catch {
-        // Gracefully leave screen-reader recognition list accessible if WebGL is unavailable
+        // Gracefully leave screen-reader recognition list accessible if canvas is unavailable
       }
     };
 
@@ -657,6 +678,13 @@ export default function AwardsThrowableMedallions() {
       if (!isInViewport) {
         isInViewport = measureSectionInRange(VIEWPORT_MARGIN_PX);
       }
+      const gpuTier = getClientGpuTier();
+      if (gpuTier === "software") {
+        void startFallbackArena(false);
+        ro.observe(stageEl);
+        return;
+      }
+
       const { width, height, dpr } = getStageDimensions();
       const visible = isInViewport && isTabVisible;
       const workerResult = getOrCreateArenaWorker(
@@ -665,7 +693,8 @@ export default function AwardsThrowableMedallions() {
         height,
         dpr,
         reducedMotionQuery.matches,
-        visible
+        visible,
+        gpuTier
       );
 
       if (workerResult) {

@@ -7,6 +7,7 @@
  * main-thread GC.
  */
 
+import type { GpuTier } from "./gpuTier";
 import {
   FaceParticleEngine,
   parsePointCloud,
@@ -23,6 +24,7 @@ export type StudioWorkerInMessage =
       dpr: number;
       reduceMotion: boolean;
       maxCount: number;
+      gpuTier: GpuTier;
     }
   | { type: "resize"; cssWidth: number; cssHeight: number; dpr: number }
   | { type: "fontsReady" }
@@ -42,6 +44,7 @@ let canvasRef: OffscreenCanvas | null = null;
 let cloudData: PointCloudData | null = null;
 let rafId = 0;
 let lastTime = 0;
+let lastDrawMs = 0;
 let morphOriginMs: number | null = null;
 let pausedMorphSec = 0;
 let fontsReady = false;
@@ -52,6 +55,7 @@ let hidden = false;
 let reduceMotion = false;
 let settledPosted = false;
 let maxCount = 90000;
+let gpuTier: GpuTier = "high";
 let cssWidth = 1;
 let cssHeight = 1;
 let dpr = 1;
@@ -72,9 +76,11 @@ function stopLoop() {
     pausedMorphSec = engine.currentMorphTime;
   }
   lastTime = 0;
+  lastDrawMs = 0;
 }
 
 function tick(now: number) {
+  rafId = 0;
   if (disposed || !engine) return;
   if (hidden) {
     stopLoop();
@@ -83,8 +89,34 @@ function tick(now: number) {
   if (morphOriginMs === null) {
     morphOriginMs = now - pausedMorphSec * 1000;
   }
+
+  const tier = engine.tier;
+  const idle = engine.isIdle;
+
+  if (tier === "software" && idle && !reduceMotion) {
+    stopLoop();
+    return;
+  }
+
+  const minIntervalMs =
+    tier === "software"
+      ? 40
+      : tier === "low"
+        ? idle
+          ? 40
+          : 16
+        : idle
+          ? 32
+          : 0;
+
+  if (minIntervalMs > 0 && lastDrawMs > 0 && now - lastDrawMs < minIntervalMs) {
+    rafId = requestAnimationFrame(tick);
+    return;
+  }
+
   const dt = lastTime === 0 ? 0.016 : (now - lastTime) * 0.001;
   lastTime = now;
+  lastDrawMs = now;
   const wallMorphSec = (now - morphOriginMs) * 0.001;
 
   engine.step(dt, wallMorphSec);
@@ -94,16 +126,15 @@ function tick(now: number) {
     post({ type: "settled" });
   }
 
-  if (!reduceMotion) {
+  if (!reduceMotion && !(tier === "software" && engine.isIdle)) {
     rafId = requestAnimationFrame(tick);
-  } else {
-    rafId = 0;
   }
 }
 
 function startLoop() {
-  if (disposed || !engine || hidden || rafId) return;
+  if (disposed || !engine || hidden || rafId || reduceMotion) return;
   lastTime = 0;
+  lastDrawMs = 0;
   morphOriginMs = null;
   rafId = requestAnimationFrame(tick);
 }
@@ -156,6 +187,7 @@ function maybeBeginAlignedMorph() {
       engine.initFrameInterval(intervals[Math.floor(intervals.length / 2)]);
     }
     lastTime = now;
+    lastDrawMs = now;
     morphOriginMs = now;
     pausedMorphSec = 0;
     rafId = requestAnimationFrame(tick);
@@ -171,6 +203,7 @@ function buildEngine() {
     engine = new FaceParticleEngine(canvasRef, cloudData, {
       reduceMotion,
       maxCount,
+      gpuTier,
     });
     engine.resize(cssWidth, cssHeight, dpr);
     engine.prewarmGpu();
@@ -191,86 +224,101 @@ function buildEngine() {
   }
 }
 
-self.onmessage = (event: MessageEvent<StudioWorkerInMessage>) => {
-  const msg = event.data;
-  if (msg.type === "init") {
-    canvasRef = msg.canvas;
-    cssWidth = msg.cssWidth;
-    cssHeight = msg.cssHeight;
-    dpr = msg.dpr;
-    reduceMotion = msg.reduceMotion;
-    maxCount = msg.maxCount;
-    disposed = false;
+const isDedicatedWorker =
+  typeof self !== "undefined" &&
+  typeof WorkerGlobalScope !== "undefined" &&
+  self instanceof WorkerGlobalScope;
 
-    canvasRef.addEventListener("webglcontextlost", (e) => {
-      e.preventDefault();
+if (isDedicatedWorker) {
+  self.onmessage = (event: MessageEvent<StudioWorkerInMessage>) => {
+    const msg = event.data;
+    if (msg.type === "init") {
+      canvasRef = msg.canvas;
+      cssWidth = msg.cssWidth;
+      cssHeight = msg.cssHeight;
+      dpr = msg.dpr;
+      reduceMotion = msg.reduceMotion;
+      maxCount = msg.maxCount;
+      gpuTier = msg.gpuTier;
+      disposed = false;
+
+      canvasRef.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        stopLoop();
+        engine?.dispose();
+        engine = null;
+      });
+      canvasRef.addEventListener("webglcontextrestored", () => {
+        if (!disposed) buildEngine();
+      });
+
+      fetch(`${msg.origin}/scenes/face-particles.bin`)
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.arrayBuffer();
+        })
+        .then((buf) => {
+          if (disposed) return;
+          cloudData = parsePointCloud(buf);
+          buildEngine();
+        })
+        .catch(() => {
+          if (!disposed) post({ type: "error" });
+        });
+    } else if (msg.type === "resize") {
+      cssWidth = msg.cssWidth;
+      cssHeight = msg.cssHeight;
+      dpr = msg.dpr;
+      if (engine) {
+        engine.resize(cssWidth, cssHeight, dpr);
+        if (reduceMotion) engine.step(0.016);
+        else if (loopStarted && !rafId && !hidden) startLoop();
+      }
+    } else if (msg.type === "fontsReady") {
+      fontsReady = true;
+      maybeBeginAlignedMorph();
+    } else if (msg.type === "pointer") {
+      engine?.setPointerNdc(msg.ndcX, msg.ndcY, msg.active);
+      if (msg.active && loopStarted && !rafId && !hidden && !reduceMotion) {
+        startLoop();
+      }
+    } else if (msg.type === "held") {
+      engine?.setPointerHeld(msg.held);
+      if (msg.held && loopStarted && !rafId && !hidden && !reduceMotion) {
+        startLoop();
+      }
+    } else if (msg.type === "visibility") {
+      hidden = msg.hidden;
+      if (hidden) {
+        engine?.setPointerHeld(false);
+        stopLoop();
+      } else {
+        startLoop();
+      }
+    } else if (msg.type === "reduceMotion") {
+      reduceMotion = msg.reduceMotion;
+      engine?.setReduceMotion(reduceMotion);
+      if (reduceMotion) {
+        stopLoop();
+        engine?.step(0.016);
+        if (!settledPosted && engine?.isMorphComplete) {
+          settledPosted = true;
+          post({ type: "settled" });
+        }
+      } else {
+        startLoop();
+      }
+    } else if (msg.type === "dispose") {
+      disposed = true;
+      if (fontFallbackTimer !== null) {
+        clearTimeout(fontFallbackTimer);
+        fontFallbackTimer = null;
+      }
       stopLoop();
       engine?.dispose();
       engine = null;
-    });
-    canvasRef.addEventListener("webglcontextrestored", () => {
-      if (!disposed) buildEngine();
-    });
-
-    fetch(`${msg.origin}/scenes/face-particles.bin`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.arrayBuffer();
-      })
-      .then((buf) => {
-        if (disposed) return;
-        cloudData = parsePointCloud(buf);
-        buildEngine();
-      })
-      .catch(() => {
-        if (!disposed) post({ type: "error" });
-      });
-  } else if (msg.type === "resize") {
-    cssWidth = msg.cssWidth;
-    cssHeight = msg.cssHeight;
-    dpr = msg.dpr;
-    if (engine) {
-      engine.resize(cssWidth, cssHeight, dpr);
-      if (reduceMotion) engine.step(0.016);
+      cloudData = null;
+      canvasRef = null;
     }
-  } else if (msg.type === "fontsReady") {
-    fontsReady = true;
-    maybeBeginAlignedMorph();
-  } else if (msg.type === "pointer") {
-    engine?.setPointerNdc(msg.ndcX, msg.ndcY, msg.active);
-  } else if (msg.type === "held") {
-    engine?.setPointerHeld(msg.held);
-  } else if (msg.type === "visibility") {
-    hidden = msg.hidden;
-    if (hidden) {
-      engine?.setPointerHeld(false);
-      stopLoop();
-    } else {
-      startLoop();
-    }
-  } else if (msg.type === "reduceMotion") {
-    reduceMotion = msg.reduceMotion;
-    engine?.setReduceMotion(reduceMotion);
-    if (reduceMotion) {
-      stopLoop();
-      engine?.step(0.016);
-      if (!settledPosted && engine?.isMorphComplete) {
-        settledPosted = true;
-        post({ type: "settled" });
-      }
-    } else {
-      startLoop();
-    }
-  } else if (msg.type === "dispose") {
-    disposed = true;
-    if (fontFallbackTimer !== null) {
-      clearTimeout(fontFallbackTimer);
-      fontFallbackTimer = null;
-    }
-    stopLoop();
-    engine?.dispose();
-    engine = null;
-    cloudData = null;
-    canvasRef = null;
-  }
-};
+  };
+}

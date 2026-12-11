@@ -1,7 +1,11 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import AsciiKoiPondCanvas from "./AsciiKoiPondCanvas";
+import SoftwareVitrine3D, {
+  type SoftwareVitrineController,
+} from "./SoftwareVitrine3D";
+import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import NovapharmWaveOverlay from "./NovapharmWaveOverlay";
 import type { MonolithWorkerIn } from "./monolithWorker";
 
@@ -67,7 +71,8 @@ type MonolithBridge = {
 const monolithBridges = new WeakMap<HTMLCanvasElement, MonolithBridge>();
 
 function getOrCreateMonolithWorker(
-  canvas: HTMLCanvasElement
+  canvas: HTMLCanvasElement,
+  gpuTier: GpuTier
 ): MonolithBridge | null {
   const existing = monolithBridges.get(canvas);
   if (existing) {
@@ -113,6 +118,7 @@ function getOrCreateMonolithWorker(
       width,
       height,
       dpr,
+      gpuTier,
     };
     worker.postMessage(initMsg, [offscreen]);
     monolithBridges.set(canvas, bridge);
@@ -297,6 +303,10 @@ function scrollToFaceProgress(p: number): number {
   return seg + s;
 }
 
+const noopSubscribe = () => () => {};
+const getIsSoftwareClient = () => getClientGpuTier() === "software";
+const getIsSoftwareServer = () => false;
+
 export default function ScrollMonolithSection({
   heroSettled = true,
 }: {
@@ -307,18 +317,26 @@ export default function ScrollMonolithSection({
   const sheetRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
+  const isSoftware = useSyncExternalStore(
+    noopSubscribe,
+    getIsSoftwareClient,
+    getIsSoftwareServer
+  );
   const [pondActive, setPondActive] = useState(false);
   const [earlyScrolled, setEarlyScrolled] = useState(false);
-  const canInit = heroSettled || earlyScrolled;
+  const swVitrineRef = useRef<SoftwareVitrineController | null>(null);
+
+  const canInit = isSoftware ? earlyScrolled : heroSettled || earlyScrolled;
 
   useEffect(() => {
     if (canInit) return;
+    const sw = isSoftware || getClientGpuTier() === "software";
     let initRaf = 0;
-    if (typeof window !== "undefined" && window.scrollY >= 1) {
+    if (typeof window !== "undefined" && window.scrollY >= (sw ? 4 : 1)) {
       initRaf = window.requestAnimationFrame(() => setEarlyScrolled(true));
     }
     const onEarlyScroll = () => {
-      if (window.scrollY >= 1) {
+      if (window.scrollY >= (sw ? 4 : 1)) {
         setEarlyScrolled(true);
       }
     };
@@ -330,46 +348,53 @@ export default function ScrollMonolithSection({
     const onEarlyTouchMove = () => {
       setEarlyScrolled(true);
     };
-    // Hard 2600ms safety ceiling runs safely after the 1.40s Hero morph settles
-    const timer = window.setTimeout(() => setEarlyScrolled(true), 2600);
+    // Software tier waits for real scroll so Hero startup & idle stay 100% uncontested;
+    // Hardware/low tier uses a 2600ms safety ceiling after the 1.40s Hero morph settles.
+    const timer = sw
+      ? null
+      : window.setTimeout(() => setEarlyScrolled(true), 2600);
     window.addEventListener("scroll", onEarlyScroll, { passive: true });
     window.addEventListener("wheel", onEarlyWheel, { passive: true });
     window.addEventListener("touchmove", onEarlyTouchMove, { passive: true });
     return () => {
       if (initRaf) window.cancelAnimationFrame(initRaf);
-      window.clearTimeout(timer);
+      if (timer !== null) window.clearTimeout(timer);
       window.removeEventListener("scroll", onEarlyScroll);
       window.removeEventListener("wheel", onEarlyWheel);
       window.removeEventListener("touchmove", onEarlyTouchMove);
     };
-  }, [canInit]);
+  }, [canInit, isSoftware]);
 
-  // Dedicated OffscreenCanvas Three.js Web Worker bridge (0ms WebGL blocking on main thread)
+  // Unified scroll/drag controller: OffscreenCanvas Three.js Worker on HW GPU, CSS 3D Vitrine on software tier
   useEffect(() => {
     if (!canInit) return;
     const runway = runwayRef.current;
     const stage = stageRef.current;
     const sheet = sheetRef.current;
     const canvas = canvasRef.current;
-    if (!runway || !stage || !sheet || !canvas) return;
-
-    const bridge = getOrCreateMonolithWorker(canvas);
-    if (!bridge) return;
+    const gpuTier = getClientGpuTier();
+    const useSoftware = isSoftware || gpuTier === "software";
+    if (!runway || !stage || !sheet || (!useSoftware && !canvas)) return;
 
     let cancelled = false;
+    let bridge: MonolithBridge | null = null;
     let idleTextHandle: number | null = null;
     let idleTextTimer: number | null = null;
     let assetRafHandle = 0;
 
-    const post = (msg: MonolithWorkerIn, transfer?: Transferable[]) => {
+    const sendToWorker = (
+      msg: MonolithWorkerIn,
+      transfer?: Transferable[]
+    ) => {
+      if (!bridge) return;
       if (transfer) bridge.worker.postMessage(msg, transfer);
       else bridge.worker.postMessage(msg);
     };
 
-    const startDeferredAssets = () => {
+    const startDeferredAssets = (targetBridge: MonolithBridge) => {
       if (cancelled) return;
 
-      if (!bridge.texturesSent) {
+      if (!targetBridge.texturesSent) {
         buildTransferableTextBitmaps(() => cancelled)
           .then((bitmaps) => {
             if (cancelled) {
@@ -377,14 +402,14 @@ export default function ScrollMonolithSection({
               return;
             }
             if (bitmaps.length > 0) {
-              bridge.texturesSent = true;
-              post({ type: "textures", bitmaps }, bitmaps);
+              targetBridge.texturesSent = true;
+              sendToWorker({ type: "textures", bitmaps }, bitmaps);
             }
           })
           .catch(() => {});
       }
 
-      if (!bridge.cloudsSent) {
+      if (!targetBridge.cloudsSent) {
         buildTransferableCloudBitmaps()
           .then((cloudBitmaps) => {
             if (cancelled) {
@@ -392,35 +417,45 @@ export default function ScrollMonolithSection({
               return;
             }
             if (cloudBitmaps.length > 0) {
-              bridge.cloudsSent = true;
-              post({ type: "cloudTextures", bitmaps: cloudBitmaps }, cloudBitmaps);
+              targetBridge.cloudsSent = true;
+              sendToWorker(
+                { type: "cloudTextures", bitmaps: cloudBitmaps },
+                cloudBitmaps
+              );
             }
           })
           .catch(() => {});
       }
     };
 
-    if (!bridge.texturesSent || !bridge.cloudsSent) {
-      if (window.scrollY >= 1) {
-        assetRafHandle = window.requestAnimationFrame(() => {
-          assetRafHandle = 0;
-          startDeferredAssets();
-        });
-      } else if (typeof window.requestIdleCallback === "function") {
-        idleTextHandle = window.requestIdleCallback(
-          () => {
-            idleTextHandle = null;
-            startDeferredAssets();
-          },
-          { timeout: 600 }
-        );
-      } else {
-        idleTextTimer = window.setTimeout(() => {
-          idleTextTimer = null;
-          startDeferredAssets();
-        }, 120);
+    const initHardwareWorker = () => {
+      if (cancelled || useSoftware || !canvas || bridge) return;
+      const b = getOrCreateMonolithWorker(canvas, gpuTier);
+      if (!b) return;
+      bridge = b;
+
+      if (!b.texturesSent || !b.cloudsSent) {
+        if (window.scrollY >= 1) {
+          assetRafHandle = window.requestAnimationFrame(() => {
+            assetRafHandle = 0;
+            startDeferredAssets(b);
+          });
+        } else if (typeof window.requestIdleCallback === "function") {
+          idleTextHandle = window.requestIdleCallback(
+            () => {
+              idleTextHandle = null;
+              startDeferredAssets(b);
+            },
+            { timeout: 600 }
+          );
+        } else {
+          idleTextTimer = window.setTimeout(() => {
+            idleTextTimer = null;
+            startDeferredAssets(b);
+          }, 120);
+        }
       }
-    }
+    };
 
     // Cached layout offsets updated ONLY inside ResizeObserver / resize (0 reflows in scroll!)
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
@@ -441,24 +476,59 @@ export default function ScrollMonolithSection({
     let lastAngleSent = Number.POSITIVE_INFINITY;
     let lastVisibleSent: boolean | null = null;
 
-    const setVisible = (visible: boolean) => {
-      if (visible === lastVisibleSent) return;
-      lastVisibleSent = visible;
-      inView = visible;
-      post({ type: "visibility", inView: visible });
-      setPondActive(visible);
+    const emitVisibility = (visible: boolean) => {
+      if (useSoftware) {
+        swVitrineRef.current?.setVisibility(visible);
+      } else {
+        sendToWorker({ type: "visibility", inView: visible });
+      }
+    };
+
+    const emitAngle = (targetAngleY: number) => {
+      if (useSoftware) {
+        swVitrineRef.current?.setTargetAngle(targetAngleY);
+      } else {
+        sendToWorker({ type: "scroll", targetAngleY });
+      }
+    };
+
+    const emitPointer = (nx: number, ny: number) => {
+      if (useSoftware) {
+        swVitrineRef.current?.setPointer(nx, ny);
+      } else {
+        sendToWorker({ type: "pointer", nx, ny });
+      }
+    };
+
+    const emitDrag = (isDragging: boolean, deltaX?: number) => {
+      if (useSoftware) {
+        swVitrineRef.current?.setDrag(isDragging, deltaX);
+      } else {
+        sendToWorker({ type: "drag", dragging: isDragging, deltaX });
+      }
+    };
+
+    const setVisible = (visible: boolean, pondAnimActive: boolean) => {
+      if (visible !== lastVisibleSent) {
+        lastVisibleSent = visible;
+        inView = visible;
+        emitVisibility(visible);
+      }
+      setPondActive(pondAnimActive);
     };
 
     const updateScroll = () => {
       const sy = window.scrollY;
-      // Hard-pause both AsciiKoiPondCanvas and monolithWorker whenever hidden,
+      // Hard-pause both AsciiKoiPondCanvas and 3D Vitrine whenever hidden,
       // above hero reveal threshold, or completely occluded by StudioFeaturedH2
       const visible =
         !document.hidden &&
         runwayIntersecting &&
         sy >= heroRevealStart &&
         sy < featuredCoverY + 2;
-      setVisible(visible);
+      const pondAnimActive =
+        visible && (!useSoftware || sy >= heroRevealStart + stableVh * 0.85);
+      setVisible(visible, pondAnimActive);
       if (!visible) return;
 
       const p = Math.max(0, Math.min(1, (sy - spinStart) / spinRange));
@@ -466,7 +536,7 @@ export default function ScrollMonolithSection({
       const targetAngleY = -0.28 - faceProg * (Math.PI * 0.5);
       if (Math.abs(targetAngleY - lastAngleSent) > 0.0005) {
         lastAngleSent = targetAngleY;
-        post({ type: "scroll", targetAngleY });
+        emitAngle(targetAngleY);
       }
     };
 
@@ -482,14 +552,16 @@ export default function ScrollMonolithSection({
         lastVw = nextVw;
         stableVh = nextVh;
       }
-      const w = Math.max(1, Math.round(canvas.clientWidth || 640));
-      const h = Math.max(1, Math.round(canvas.clientHeight || 640));
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-      if (w !== bridge.lastW || h !== bridge.lastH || dpr !== bridge.lastDpr) {
-        bridge.lastW = w;
-        bridge.lastH = h;
-        bridge.lastDpr = dpr;
-        post({ type: "resize", width: w, height: h, dpr });
+      if (!useSoftware && bridge && canvas) {
+        const w = Math.max(1, Math.round(canvas.clientWidth || 640));
+        const h = Math.max(1, Math.round(canvas.clientHeight || 640));
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+        if (w !== bridge.lastW || h !== bridge.lastH || dpr !== bridge.lastDpr) {
+          bridge.lastW = w;
+          bridge.lastH = h;
+          bridge.lastDpr = dpr;
+          sendToWorker({ type: "resize", width: w, height: h, dpr });
+        }
       }
       const runwayRect = runway.getBoundingClientRect();
       const runwayTop = runwayRect.top + window.scrollY;
@@ -502,10 +574,17 @@ export default function ScrollMonolithSection({
       spinStart = runwayTop + lvh;
       // All 4 faces finish spinning cleanly BEFORE StudioFeaturedH2's +15deg sheet starts sweeping up
       spinRange = Math.max(1, featuredTop - spinStart - lvh * 0.1);
-      // Pause Koi Pond + 3D worker to 0% GPU the instant StudioFeaturedH2 settles flat (pIn >= 1.0)
-      featuredCoverY = featuredTop + stableVh / 1.12;
+      // Pause Koi Pond + 3D worker to 0% GPU the instant StudioFeaturedH2 sweeps in
+      // (even earlier on software WebGL so double-section overlap stays silky smooth)
+      featuredCoverY =
+        featuredTop + (gpuTier === "software" ? stableVh * 0.45 : stableVh / 1.12);
       updateScroll();
     };
+
+    if (!useSoftware) {
+      initHardwareWorker();
+    }
+
     measure();
 
     const ro = new ResizeObserver(measure);
@@ -527,7 +606,7 @@ export default function ScrollMonolithSection({
               dragging = true;
               touchDragCandidate = false;
               lastDragX = e.clientX;
-              post({ type: "drag", dragging: true });
+              emitDrag(true);
             } else {
               // Vertical scroll intent — yield cleanly to native pan-y
               touchDragCandidate = false;
@@ -538,16 +617,16 @@ export default function ScrollMonolithSection({
         if (!dragging) return;
         const dx = e.clientX - lastDragX;
         lastDragX = e.clientX;
-        post({ type: "drag", dragging: true, deltaX: dx });
+        emitDrag(true, dx);
         return;
       }
       const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
       const ny = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1;
-      post({ type: "pointer", nx, ny });
+      emitPointer(nx, ny);
       if (dragging) {
         const dx = e.clientX - lastDragX;
         lastDragX = e.clientX;
-        post({ type: "drag", dragging: true, deltaX: dx });
+        emitDrag(true, dx);
       }
     };
 
@@ -564,14 +643,14 @@ export default function ScrollMonolithSection({
       }
       dragging = true;
       lastDragX = e.clientX;
-      post({ type: "drag", dragging: true });
+      emitDrag(true);
     };
 
     const onPointerUp = () => {
       touchDragCandidate = false;
       if (!dragging) return;
       dragging = false;
-      post({ type: "drag", dragging: false });
+      emitDrag(false);
     };
 
     sheet.addEventListener("pointerdown", onPointerDown);
@@ -615,18 +694,21 @@ export default function ScrollMonolithSection({
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
       sheet.removeEventListener("pointerdown", onPointerDown);
-      post({ type: "visibility", inView: false });
+      emitVisibility(false);
       setPondActive(false);
 
-      bridge.disposeTimer = setTimeout(() => {
-        if (!canvas.isConnected) {
-          post({ type: "dispose" });
-          bridge.worker.terminate();
-          monolithBridges.delete(canvas);
-        }
-      }, 60);
+      if (bridge && canvas) {
+        const activeBridge = bridge;
+        activeBridge.disposeTimer = setTimeout(() => {
+          if (!canvas.isConnected) {
+            activeBridge.worker.postMessage({ type: "dispose" } satisfies MonolithWorkerIn);
+            activeBridge.worker.terminate();
+            monolithBridges.delete(canvas);
+          }
+        }, 60);
+      }
     };
-  }, [canInit]);
+  }, [canInit, isSoftware]);
 
   return (
     <section
@@ -666,12 +748,16 @@ export default function ScrollMonolithSection({
             />
           </div>
 
-          {/* Dedicated OffscreenCanvas Web Worker — Optical Crystal Botanical Terrarium */}
-          <canvas
-            ref={canvasRef}
-            aria-label="Interactive spinning 3D optical crystal botanical terrarium"
-            className="relative z-20 block h-[min(86svh,780px)] w-[min(94vw,780px)] select-none"
-          />
+          {/* Dedicated OffscreenCanvas Web Worker — Optical Crystal Botanical Terrarium (or CSS 3D Vitrine on software tier) */}
+          {isSoftware ? (
+            <SoftwareVitrine3D controllerRef={swVitrineRef} />
+          ) : (
+            <canvas
+              ref={canvasRef}
+              aria-label="Interactive spinning 3D optical crystal botanical terrarium"
+              className="relative z-20 block h-[min(86svh,780px)] w-[min(94vw,780px)] select-none"
+            />
+          )}
         </div>
 
         {/* 1:1 Novapharm luminous cyan-white liquid meniscus crest locked pixel-for-pixel to the clipped pond wave */}

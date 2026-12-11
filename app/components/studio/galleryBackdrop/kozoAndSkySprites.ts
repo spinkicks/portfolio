@@ -1,4 +1,5 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
+import { getClientGpuTier } from "../gpuTier";
 
 /* ============================================================================
    DETERMINISTIC MATH, PRNG & NOISE HELPERS
@@ -931,6 +932,8 @@ export function createSkyCanvasController(opts: {
   if (!ctx) return null;
 
   const bank = createSkySpriteBank();
+  const isSoftware = getClientGpuTier() === "software";
+  const minIntervalMs = isSoftware ? 66 : SKY_MIN_INTERVAL_MS;
   const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   let reducedMotion = reducedMotionQuery.matches;
   let disposed = false;
@@ -952,7 +955,10 @@ export function createSkyCanvasController(opts: {
   };
 
   const syncFogPauseState = () => {
-    backdropEl?.classList.toggle("sgb-paused", document.hidden || !backdropInView);
+    backdropEl?.classList.toggle(
+      "sgb-paused",
+      isSoftware || document.hidden || !backdropInView,
+    );
   };
 
   const measure = () => {
@@ -960,8 +966,8 @@ export function createSkyCanvasController(opts: {
     const rect = rootEl.getBoundingClientRect();
     metrics.vw = Math.max(1, window.innerWidth);
     metrics.vh = Math.max(1, window.innerHeight);
-    // Cap Sky2D backing store at DPR 1.0 (4x fewer Retina pixels)
-    metrics.dpr = 1;
+    // Cap Sky2D backing store at DPR 1.0 (0.5 on software tier for 4x lighter Canvas2D composite)
+    metrics.dpr = isSoftware ? 0.5 : 1;
     metrics.containerTop = rect.top + scrollY;
     metrics.containerHeight = Math.max(metrics.vh * 1.15, rect.height || rootEl.offsetHeight);
 
@@ -1012,7 +1018,7 @@ export function createSkyCanvasController(opts: {
     // Throttle slow atmospheric sky drift to 60 Hz (cuts 120Hz drawImage rate in half)
     if (lastFrameMs > 0) {
       const deltaMs = now - lastFrameMs;
-      if (deltaMs < SKY_MIN_INTERVAL_MS) {
+      if (deltaMs < minIntervalMs) {
         rafId = window.requestAnimationFrame(tick);
         return;
       }

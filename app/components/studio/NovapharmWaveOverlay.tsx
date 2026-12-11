@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import { getClientGpuTier } from "./gpuTier";
 
 /** Number of horizontal wave segments (49 vertices along the crest curve for smooth, compact clip-path). */
 export const NOVAPHARM_WAVE_SAMPLES = 48;
@@ -302,7 +303,11 @@ export default function NovapharmWaveOverlay({
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    const gpuTier = getClientGpuTier();
+    const isSoftware = gpuTier === "software";
+
     let gl: WebGL2RenderingContext | null = null;
+    let ctx2d: CanvasRenderingContext2D | null = null;
     let glInitialized = false;
     let parallelExt: KHRParallelShaderCompile | null = null;
     let pendingProgram: PendingWaveProgram | null = null;
@@ -420,6 +425,17 @@ export default function NovapharmWaveOverlay({
       if (glInitialized || contextLost) return;
       glInitialized = true;
       syncCanvasBackingSize();
+      if (isSoftware) {
+        canvas.style.bottom = "auto";
+        canvas.style.height = "180px";
+        ctx2d = canvas.getContext("2d", { alpha: true });
+        if (!ctx2d) {
+          programFailed = true;
+        } else {
+          programReady = true;
+        }
+        return;
+      }
       gl = canvas.getContext("webgl2", {
         alpha: true,
         antialias: false,
@@ -440,8 +456,9 @@ export default function NovapharmWaveOverlay({
       gl.viewport(0, 0, pw, ph);
     };
 
-    // Pre-computed horizontal percentage prefixes for zero-overhead 48-segment polygon generation
+    // Pre-computed horizontal percentage prefixes + wave buffer for zero-overhead curve evaluation
     const uCoords = new Float32Array(NOVAPHARM_WAVE_SAMPLES + 1);
+    const waveYCache = new Float32Array(NOVAPHARM_WAVE_SAMPLES + 1);
     const uPrefixes: string[] = new Array(NOVAPHARM_WAVE_SAMPLES + 1);
     for (let i = 0; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
       const u = i / NOVAPHARM_WAVE_SAMPLES;
@@ -464,10 +481,16 @@ export default function NovapharmWaveOverlay({
       }
       vw = nextVw;
       vh = nextVh;
-      // Cap DPR strictly at 1.0: translucent refractive meniscus is visually identical at 1x CSS px
-      const dpr = Math.min(window.devicePixelRatio || 1, 1.0);
-      pw = Math.max(1, Math.round(vw * dpr));
-      ph = Math.max(1, Math.round(vh * dpr));
+      // Adaptive resolution scale: software rasterizers use a slim 160px wave strip @ 0.5x;
+      // hardware GPUs stay crisp at 0.75x CSS px (saves 44%-80% fragment fillrate)
+      if (isSoftware) {
+        pw = Math.max(1, Math.round(vw * 0.5));
+        ph = 90;
+      } else {
+        const scale = gpuTier === "low" ? 0.6 : 0.75;
+        pw = Math.max(1, Math.round(vw * scale));
+        ph = Math.max(1, Math.round(vh * scale));
+      }
       if (glInitialized) {
         syncCanvasBackingSize();
       }
@@ -477,6 +500,8 @@ export default function NovapharmWaveOverlay({
     let rafId = 0;
     let prewarmTimerId: number | null = null;
     let lastState: "below" | "active" | "above" | "init" = "init";
+    let lastSwRenderMs = 0;
+    let lastSwScrollY = -1;
 
     const clearPrewarmTimer = () => {
       if (prewarmTimerId !== null) {
@@ -485,13 +510,124 @@ export default function NovapharmWaveOverlay({
       }
     };
 
-    const clearWebGL = () => {
+    const clearSurface = () => {
+      if (isSoftware) {
+        ctx2d?.clearRect(0, 0, pw, ph);
+        return;
+      }
       if (!gl || contextLost) return;
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
     };
 
-    const drawLiquidCrest = (timeSec: number, progress: number) => {
+    const smoothstep = (e0: number, e1: number, x: number) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const drawSoftwareCrest = (
+      progress: number,
+      stripTopCss: number,
+      maxNormY: number
+    ) => {
+      if (!ctx2d) return;
+      const p = Math.max(0, Math.min(1, progress));
+      const edgeFade = smoothstep(0, 0.045, p) * smoothstep(1, 0.945, p);
+      ctx2d.clearRect(0, 0, pw, ph);
+
+      const scaleX = pw / Math.max(vw, 1);
+      const scaleY = ph / 180;
+      const localY = (normY: number) => (normY * vh - stripTopCss) * scaleY;
+      const flatLineY = Math.max(0, Math.min(ph, localY(maxNormY) + 3));
+
+      // 1. Curved liquid cap bridging wave crest down to fast axis-aligned inset clip edge
+      ctx2d.beginPath();
+      ctx2d.moveTo(0, localY(waveYCache[0]));
+      for (let i = 1; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
+        ctx2d.lineTo(uCoords[i] * pw, localY(waveYCache[i]));
+      }
+      ctx2d.lineTo(pw, flatLineY);
+      ctx2d.lineTo(0, flatLineY);
+      ctx2d.closePath();
+      ctx2d.fillStyle = "#041315";
+      ctx2d.fill();
+
+      if (edgeFade <= 0.002) return;
+
+      const bandDepth = Math.min(ph * 0.9, 130 * scaleY);
+
+      // 2. Subsurface botanical pond-jade sheen band underneath the 49-point wave crest
+      let minWavePxY = ph;
+      let maxWavePxY = 0;
+      for (let i = 0; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
+        const yPx = localY(waveYCache[i]);
+        if (yPx < minWavePxY) minWavePxY = yPx;
+        if (yPx > maxWavePxY) maxWavePxY = yPx;
+      }
+
+      const grad = ctx2d.createLinearGradient(
+        0,
+        minWavePxY,
+        0,
+        Math.min(ph, maxWavePxY + bandDepth)
+      );
+      grad.addColorStop(0, `rgba(48, 98, 95, ${(0.34 * edgeFade).toFixed(3)})`);
+      grad.addColorStop(
+        0.4,
+        `rgba(16, 48, 50, ${(0.16 * edgeFade).toFixed(3)})`
+      );
+      grad.addColorStop(1, "rgba(4, 19, 21, 0)");
+
+      ctx2d.beginPath();
+      ctx2d.moveTo(0, localY(waveYCache[0]));
+      for (let i = 1; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
+        ctx2d.lineTo(uCoords[i] * pw, localY(waveYCache[i]));
+      }
+      for (let i = NOVAPHARM_WAVE_SAMPLES; i >= 0; i--) {
+        ctx2d.lineTo(
+          uCoords[i] * pw,
+          Math.min(ph, localY(waveYCache[i]) + bandDepth)
+        );
+      }
+      ctx2d.closePath();
+      ctx2d.fillStyle = grad;
+      ctx2d.fill();
+
+      // 3. Subtle dark-jade refractive undercut immediately below meniscus
+      const undercutOff = 4.2 * scaleY;
+      ctx2d.beginPath();
+      ctx2d.moveTo(0, localY(waveYCache[0]) + undercutOff);
+      for (let i = 1; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
+        ctx2d.lineTo(uCoords[i] * pw, localY(waveYCache[i]) + undercutOff);
+      }
+      ctx2d.lineWidth = Math.max(1.2, 3.0 * scaleX);
+      ctx2d.strokeStyle = `rgba(8, 28, 28, ${(0.24 * edgeFade).toFixed(3)})`;
+      ctx2d.lineCap = "round";
+      ctx2d.lineJoin = "round";
+      ctx2d.stroke();
+
+      // 4. Natural daylight sky-reflection meniscus lip locked along the curve
+      const crestOff = 0.8 * scaleY;
+      ctx2d.beginPath();
+      ctx2d.moveTo(0, localY(waveYCache[0]) + crestOff);
+      for (let i = 1; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
+        ctx2d.lineTo(uCoords[i] * pw, localY(waveYCache[i]) + crestOff);
+      }
+      ctx2d.lineWidth = Math.max(1.0, 2.0 * scaleX);
+      ctx2d.strokeStyle = `rgba(228, 239, 236, ${(0.58 * edgeFade).toFixed(3)})`;
+      ctx2d.stroke();
+    };
+
+    const drawLiquidCrest = (
+      timeSec: number,
+      progress: number,
+      stripTopCss: number,
+      maxNormY: number
+    ) => {
+      if (isSoftware) {
+        drawSoftwareCrest(progress, stripTopCss, maxNormY);
+        return;
+      }
       if (!ensureProgramReady()) return;
       if (!gl || !program || !vao || contextLost) return;
       gl.useProgram(program);
@@ -512,7 +648,7 @@ export default function NovapharmWaveOverlay({
       }
       canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
-      clearWebGL();
+      clearSurface();
     };
 
     const applyAboveState = () => {
@@ -524,7 +660,7 @@ export default function NovapharmWaveOverlay({
       }
       canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
-      clearWebGL();
+      clearSurface();
     };
 
     const stopLoop = () => {
@@ -541,6 +677,7 @@ export default function NovapharmWaveOverlay({
       const progress = Math.max(0, Math.min(1, sy / waveSpan));
 
       if (sy <= 0 || progress <= 0.0005) {
+        lastSwScrollY = -1;
         if (lastState !== "below") {
           lastState = "below";
           applyBelowState();
@@ -549,6 +686,7 @@ export default function NovapharmWaveOverlay({
       }
 
       if (sy >= waveSpan || progress >= 0.999) {
+        lastSwScrollY = -1;
         if (lastState !== "above") {
           lastState = "above";
           applyAboveState();
@@ -560,10 +698,25 @@ export default function NovapharmWaveOverlay({
         return;
       }
 
+      if (
+        isSoftware &&
+        lastState === "active" &&
+        lastSwScrollY === sy &&
+        lastSwRenderMs > 0 &&
+        nowMs - lastSwRenderMs < 32
+      ) {
+        if (!prefersReducedMotion) {
+          rafId = window.requestAnimationFrame(renderFrame);
+        }
+        return;
+      }
+      lastSwScrollY = sy;
+      lastSwRenderMs = nowMs;
+
       clearPrewarmTimer();
       ensureGLInitialized();
 
-      // Active wave transition: update 48-segment clip-path & WebGL2 meniscus in the exact same tick
+      // Active wave transition: update clip-path & liquid meniscus in the exact same tick
       const target = clipTargetRef.current;
       if (lastState !== "active") {
         lastState = "active";
@@ -579,20 +732,35 @@ export default function NovapharmWaveOverlay({
 
       const timeSec = prefersReducedMotion ? 0 : nowMs * 0.001;
 
+      let minNormY = 1;
+      let maxNormY = 0;
       for (let i = 0; i <= NOVAPHARM_WAVE_SAMPLES; i++) {
         const normY = evaluateNovapharmWaveY(uCoords[i], timeSec, progress);
-        const clampedPct = Math.max(-2, Math.min(102, normY * 100));
-        clipParts[i] = `${uPrefixes[i]}${clampedPct.toFixed(2)}%`;
+        waveYCache[i] = normY;
+        if (normY < minNormY) minNormY = normY;
+        if (normY > maxNormY) maxNormY = normY;
+        if (!isSoftware) {
+          const clampedPct = Math.max(-2, Math.min(102, normY * 100));
+          clipParts[i] = `${uPrefixes[i]}${clampedPct.toFixed(2)}%`;
+        }
       }
+      maxNormY = Math.max(0, Math.min(1, maxNormY));
+      const stripTopCss = Math.round(minNormY * vh) - 12;
 
       if (target) {
-        target.style.clipPath = `polygon(${clipParts.join(",")})`;
+        // Software tier uses Skia O(1) rectangular inset scissor while 160px Canvas2D strip paints curved liquid cap
+        target.style.clipPath = isSoftware
+          ? `inset(${(maxNormY * 100).toFixed(2)}% 0 0 0)`
+          : `polygon(${clipParts.join(",")})`;
+      }
+      if (isSoftware) {
+        canvas.style.transform = `translate3d(0px, ${stripTopCss}px, 0)`;
       }
 
-      drawLiquidCrest(timeSec, progress);
+      drawLiquidCrest(timeSec, progress, stripTopCss, maxNormY);
 
-      // Keep smooth live water drift while mid-transition (or until async shader link finishes)
-      if (!prefersReducedMotion || (!programReady && !programFailed)) {
+      // Keep smooth live water drift while mid-transition on HW/low GPUs; scroll-driven on software
+      if (!isSoftware && (!prefersReducedMotion || (!programReady && !programFailed))) {
         rafId = window.requestAnimationFrame(renderFrame);
       }
     };
@@ -677,10 +845,10 @@ export default function NovapharmWaveOverlay({
     // Apply initial clip/visibility state immediately without idle GPU compile bursts.
     renderFrame(performance.now());
 
-    // Pre-warm WebGL2 context + async shader link after 1200ms idle so shader link
-    // completes off the scroll hot path before the user sweeps through the wave.
+    // Pre-warm WebGL2 context + async shader link after 2200ms idle on HW GPU so shader link
+    // completes cleanly after the Hero morph settles without blocking startup.
     const initialWaveSpan = Math.max(1, stableWaveVh * NOVAPHARM_WAVE_SPAN_VH);
-    if (!glInitialized && window.scrollY < initialWaveSpan) {
+    if (!isSoftware && !glInitialized && window.scrollY < initialWaveSpan) {
       prewarmTimerId = window.setTimeout(() => {
         prewarmTimerId = null;
         const currentWaveSpan = Math.max(
@@ -690,7 +858,7 @@ export default function NovapharmWaveOverlay({
         if (!document.hidden && window.scrollY < currentWaveSpan) {
           ensureGLInitialized();
         }
-      }, 1200);
+      }, 2200);
     }
 
     const canvasRo =

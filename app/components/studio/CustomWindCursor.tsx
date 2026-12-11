@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import type {
   WindFluidEngine,
   WindWorkerInMessage,
@@ -27,7 +28,7 @@ const COMPACT_MAX_HEIGHT = 80;
 const COMPACT_PAD = 6;
 const LARGE_RETICLE_SIZE = 44;
 
-const DEFERRED_INIT_IDLE_TIMEOUT_MS = 2600;
+const DEFERRED_INIT_IDLE_TIMEOUT_MS = 5500;
 const SCROLL_SETTLE_HIT_TEST_MS = 140;
 
 const EASE_MORPH = "cubic-bezier(0.22, 1, 0.36, 1)";
@@ -52,8 +53,10 @@ const windWorkerBridges = new WeakMap<HTMLCanvasElement, WindWorkerBridge>();
 function getOrCreateWindWorkerBridge(
   canvas: HTMLCanvasElement,
   width: number,
-  height: number
+  height: number,
+  gpuTier: GpuTier
 ): WindWorkerBridge | null {
+  if (gpuTier === "software") return null;
   const existing = windWorkerBridges.get(canvas);
   if (existing) {
     if (existing.disposeTimer !== null) {
@@ -117,6 +120,7 @@ function getOrCreateWindWorkerBridge(
       canvas: offscreen,
       width,
       height,
+      gpuTier,
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -282,6 +286,7 @@ export default function CustomWindCursor() {
     // Cached viewport CSS dimensions (updated only on resize — zero layout reads during pointermove/RAF)
     let viewportWidth = Math.max(1, window.innerWidth);
     let viewportHeight = Math.max(1, window.innerHeight);
+    const gpuTier = getClientGpuTier();
 
     /* ------------------------------------------------------------------------
        Deferred Fluid Backend (OffscreenCanvas Web Worker + Main-Thread Fallback)
@@ -326,9 +331,10 @@ export default function CustomWindCursor() {
         stopFallbackLoop(true);
         return;
       }
+      const minStepMs = gpuTier === "low" ? 32 : FALLBACK_MIN_STEP_INTERVAL_MS;
       if (
         fallbackLastStepMs !== 0 &&
-        now - fallbackLastStepMs < FALLBACK_MIN_STEP_INTERVAL_MS
+        now - fallbackLastStepMs < minStepMs
       ) {
         fallbackRafId = window.requestAnimationFrame(tickFallback);
         return;
@@ -368,7 +374,8 @@ export default function CustomWindCursor() {
         fallbackEngine = createWindFluidEngine(
           canvas,
           viewportWidth,
-          viewportHeight
+          viewportHeight,
+          gpuTier
         );
         if (!fallbackEngine) {
           canvas.style.display = "none";
@@ -388,7 +395,8 @@ export default function CustomWindCursor() {
           const engine = createWindFluidEngine(
             canvas,
             viewportWidth,
-            viewportHeight
+            viewportHeight,
+            gpuTier
           );
           if (!engine) {
             canvas.style.display = "none";
@@ -419,10 +427,17 @@ export default function CustomWindCursor() {
       backendInitAttempted = true;
       cancelDeferredInit();
 
+      if (gpuTier === "software") {
+        canvas.style.display = "none";
+        canvas.dataset.fluidActive = "false";
+        return;
+      }
+
       const bridge = getOrCreateWindWorkerBridge(
         canvas,
         viewportWidth,
-        viewportHeight
+        viewportHeight,
+        gpuTier
       );
       if (bridge) {
         workerBridge = bridge;

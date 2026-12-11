@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { getClientGpuTier, type GpuTier } from "./gpuTier";
+import {
+  createSoftwareKoiPond,
+  type SoftwareKoiPondHandle,
+} from "./softwareKoiPond";
 import type {
   AsciiKoiPondEngine,
   KoiPondWorkerIn,
@@ -36,7 +41,8 @@ function measureCanvasMetrics(canvas: HTMLCanvasElement) {
 
 function getOrCreateKoiPondWorker(
   canvas: HTMLCanvasElement,
-  initialActive: boolean
+  initialActive: boolean,
+  gpuTier: GpuTier
 ): KoiPondBridge | null {
   const existing = koiPondBridges.get(canvas);
   if (existing) {
@@ -79,6 +85,7 @@ function getOrCreateKoiPondWorker(
       cssHeight,
       dpr,
       active: initialActive,
+      gpuTier,
     };
     worker.postMessage(initMsg, [offscreen]);
     koiPondBridges.set(canvas, bridge);
@@ -116,8 +123,69 @@ export default function AsciiKoiPondCanvas({
     let pointerListening = false;
     let lastPointerSentMs = 0;
 
+    const gpuTier = getClientGpuTier();
     const initialEffectiveActive = activeRef.current && !document.hidden;
-    const bridge = getOrCreateKoiPondWorker(canvas, initialEffectiveActive);
+
+    if (gpuTier === "software") {
+      const { cssWidth, cssHeight, dpr } = measureCanvasMetrics(canvas);
+      const swPond: SoftwareKoiPondHandle = createSoftwareKoiPond(canvas, {
+        origin: window.location.origin,
+        cssWidth,
+        cssHeight,
+        active: initialEffectiveActive,
+      });
+
+      let swPointerListening = false;
+      let swLastPointerSentMs = 0;
+      const onSwPointerMove = (e: PointerEvent) => {
+        const now = performance.now();
+        if (now - swLastPointerSentMs < 24) return;
+        swLastPointerSentMs = now;
+        const w = Math.max(window.innerWidth, 1);
+        const h = Math.max(window.innerHeight, 1);
+        swPond.setPointer(e.clientX / w, 1.0 - e.clientY / h);
+      };
+      const syncSwPointerListener = (shouldListen: boolean) => {
+        if (shouldListen && !swPointerListening) {
+          window.addEventListener("pointermove", onSwPointerMove, { passive: true });
+          swPointerListening = true;
+        } else if (!shouldListen && swPointerListening) {
+          window.removeEventListener("pointermove", onSwPointerMove);
+          swPointerListening = false;
+        }
+      };
+      const syncSwActive = () => {
+        if (disposed) return;
+        const eff = activeRef.current && !document.hidden;
+        syncSwPointerListener(eff);
+        swPond.setActive(eff);
+      };
+      const syncSwSize = () => {
+        if (disposed) return;
+        const metrics = measureCanvasMetrics(canvas);
+        swPond.resize(metrics.cssWidth, metrics.cssHeight, metrics.dpr);
+      };
+
+      void dpr;
+      syncActiveRef.current = syncSwActive;
+      syncSwPointerListener(initialEffectiveActive);
+      const roSw = new ResizeObserver(syncSwSize);
+      roSw.observe(canvas);
+      document.addEventListener("visibilitychange", syncSwActive);
+
+      return () => {
+        disposed = true;
+        if (syncActiveRef.current === syncSwActive) {
+          syncActiveRef.current = null;
+        }
+        roSw.disconnect();
+        document.removeEventListener("visibilitychange", syncSwActive);
+        syncSwPointerListener(false);
+        swPond.dispose();
+      };
+    }
+
+    const bridge = getOrCreateKoiPondWorker(canvas, initialEffectiveActive, gpuTier);
     let fallbackEngine: AsciiKoiPondEngine | null = null;
     let fallbackLastActive = initialEffectiveActive;
 
@@ -208,6 +276,7 @@ export default function AsciiKoiPondCanvas({
             cssHeight,
             dpr,
             active: effectiveActive,
+            gpuTier,
           });
           syncPointerListener(effectiveActive);
         })

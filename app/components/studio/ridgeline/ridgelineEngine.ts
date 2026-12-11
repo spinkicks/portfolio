@@ -546,7 +546,7 @@ export function initRidgelineWebGL2(
     stencil: false,
     premultipliedAlpha: false,
     preserveDrawingBuffer: false,
-    powerPreference: "low-power",
+    powerPreference: "high-performance",
   });
   if (!gl || gl.isContextLost()) return null;
 

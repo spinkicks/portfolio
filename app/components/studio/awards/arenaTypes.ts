@@ -4,6 +4,7 @@ import type {
   RGB,
   StoneMineralPayload,
 } from "../awardsMineralWorker";
+import type { GpuTier } from "../gpuTier";
 
 export type { MineralPattern, RGB };
 
@@ -55,6 +56,7 @@ export type AwardsArenaWorkerIn =
       visible: boolean;
       palettes: MineralPalette[];
       useExternalMineralWorker?: boolean;
+      gpuTier?: GpuTier;
     }
   | {
       type: "resize";
@@ -215,6 +217,7 @@ export interface CreateAwardsArenaOptions {
   visible: boolean;
   palettes: MineralPalette[];
   useExternalMineralWorker?: boolean;
+  gpuTier?: GpuTier;
   onInteractiveState: (activeIndex: number | null, cursorMode: CursorMode) => void;
   onGrabState: (grabbing: boolean, pointerId: number) => void;
   isCancelled?: () => boolean;

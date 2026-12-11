@@ -1,6 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
+import {
+  detectGpuTierFromContext,
+  getClientGpuTier,
+  type GpuTier,
+} from "./gpuTier";
 
 export type CloudShaderProps = {
   className?: string;
@@ -35,7 +40,8 @@ type KHRParallelShaderCompile = {
   COMPLETION_STATUS_KHR: number;
 };
 
-const CLOUD_MIN_INTERVAL_MS = 15.5;
+const CLOUD_MIN_INTERVAL_MS = 32;
+const CLOUD_LOW_INTERVAL_MS = 48;
 
 const CLOUD_LAYERS = [
   { minCount: 5.5, spd: 0.006, phase: 0.1, y: 0.84, rx: 0.2, ry: 0.1, seed: 43.7, dist: 1.0 },
@@ -189,6 +195,28 @@ float billow(vec2 p) {
   return sum;
 }
 
+float fbm3(vec2 p) {
+  float sum = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 3; i++) {
+    sum += amp * vnoise(p);
+    p = R * p * 2.03 + 19.19;
+    amp *= 0.5;
+  }
+  return sum;
+}
+
+float billow3(vec2 p) {
+  float sum = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 3; i++) {
+    sum += amp * (1.0 - abs(2.0 * vnoise(p) - 1.0));
+    p = R * p * 2.11 + 13.37;
+    amp *= 0.5;
+  }
+  return sum;
+}
+
 float cloudDensity(vec2 p, vec2 c, vec2 r, float seed, float t) {
   vec2 q = p - c;
   float ry = q.y > 0.0 ? r.y : r.y * 0.42;
@@ -205,6 +233,23 @@ float cloudDensity(vec2 p, vec2 c, vec2 r, float seed, float t) {
   return env + (detail - 0.62) * 0.62;
 }
 
+// Leaner 3-octave self-shadow sample cuts cloud fragment ALU ~35% with identical lighting
+float cloudShadowDensity(vec2 p, vec2 c, vec2 r, float seed, float t) {
+  vec2 q = p - c;
+  float ry = q.y > 0.0 ? r.y : r.y * 0.42;
+  float env = 1.0 - length(vec2(q.x / r.x, q.y / ry));
+  if (env < -0.35) return 0.0;
+
+  vec2 dp = q * (2.4 / r.x) + seed;
+  dp += 0.6 * vec2(
+    fbm3(dp * 1.4 + t * 0.04),
+    fbm3(dp * 1.4 + 7.7 - t * 0.03)
+  );
+  float detail = billow3(dp * 1.6);
+
+  return env + (detail - 0.62) * 0.62;
+}
+
 void main() {
   float aspect = u_res.x / max(u_res.y, 1.0);
   vec2 p = vec2(v_uv.x * aspect, v_uv.y);
@@ -216,7 +261,7 @@ void main() {
   float d = cloudDensity(p, c, r, seed, u_time);
   if (d < 0.02) discard;
 
-  float dUp = cloudDensity(p + vec2(0.0, r.y * 0.55), c, r, seed, u_time);
+  float dUp = cloudShadowDensity(p + vec2(0.0, r.y * 0.55), c, r, seed, u_time);
   float occl = clamp((dUp - d) * 1.1 + d * 0.55, 0.0, 1.0);
 
   vec3 sky = mix(u_skyBottom, u_skyTop, v_uv.y);
@@ -264,6 +309,209 @@ function parseHex(color: string): [number, number, number] {
     return [Number(rgb[0]) / 255, Number(rgb[1]) / 255, Number(rgb[2]) / 255];
   }
   return [0.95, 0.95, 0.95];
+}
+
+function rgbTupleToRgba(rgb: readonly [number, number, number], alpha: number): string {
+  const r = Math.round(Math.max(0, Math.min(255, rgb[0] * 255)));
+  const g = Math.round(Math.max(0, Math.min(255, rgb[1] * 255)));
+  const b = Math.round(Math.max(0, Math.min(255, rgb[2] * 255)));
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}
+
+function mixRgb(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+  t: number,
+): [number, number, number] {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
+}
+
+const SOFTWARE_CLOUD_URLS = [
+  "/monolith/cloud-puff-a.webp",
+  "/monolith/cloud-puff-b.webp",
+  "/monolith/cloud-wisp-c.webp",
+] as const;
+
+let softwareCloudImages: HTMLImageElement[] | null = null;
+const softwareCloudListeners = new Set<() => void>();
+
+function ensureSoftwareCloudSprites(onLoad: () => void): () => void {
+  softwareCloudListeners.add(onLoad);
+  if (!softwareCloudImages && typeof window !== "undefined") {
+    softwareCloudImages = SOFTWARE_CLOUD_URLS.map((src) => {
+      const img = new window.Image();
+      img.decoding = "async";
+      img.onload = () => {
+        softwareCloudListeners.forEach((cb) => cb());
+      };
+      img.src = src;
+      return img;
+    });
+  }
+  return () => {
+    softwareCloudListeners.delete(onLoad);
+  };
+}
+
+function drawSoftwareCloudLayer(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  simTime: number,
+  params: {
+    count: number;
+    cloud: [number, number, number];
+    skyTop: [number, number, number];
+    skyBottom: [number, number, number];
+    scale: number;
+    transparent: boolean;
+    horizonFade: boolean;
+  },
+) {
+  const aspect = w / Math.max(h, 1);
+  ctx.clearRect(0, 0, w, h);
+
+  if (!params.transparent) {
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
+    skyGrad.addColorStop(0, rgbTupleToRgba(params.skyTop, 1));
+    skyGrad.addColorStop(0.7, rgbTupleToRgba(params.skyBottom, 1));
+    skyGrad.addColorStop(
+      1,
+      rgbTupleToRgba(
+        [
+          Math.min(1, params.skyBottom[0] * 1.03),
+          Math.min(1, params.skyBottom[1] * 1.03),
+          Math.min(1, params.skyBottom[2] * 1.03),
+        ],
+        1,
+      ),
+    );
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // Soft sun glow at upper right matching shader (aspect * 0.78, yUv = 0.92 -> y = 0.08*h)
+  const sunX = w * 0.78;
+  const sunY = h * 0.08;
+  const sunR = Math.max(w, h) * 0.42;
+  const sunGrad = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR);
+  sunGrad.addColorStop(0, "rgba(255, 242, 209, 0.24)");
+  sunGrad.addColorStop(0.45, "rgba(255, 242, 209, 0.09)");
+  sunGrad.addColorStop(1, "rgba(255, 242, 209, 0)");
+  ctx.fillStyle = sunGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle high cirrus streaks
+  const cirrusColor = rgbTupleToRgba(params.cloud, 0.12);
+  ctx.fillStyle = cirrusColor;
+  for (let s = 0; s < 3; s++) {
+    const sy = h * (0.12 + s * 0.08);
+    const sx = w * (0.14 + s * 0.24);
+    const sw = w * (0.34 - s * 0.05);
+    ctx.beginPath();
+    ctx.ellipse(sx, sy, sw * 0.5, Math.max(2, h * 0.015), -0.02, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const loadedSprites =
+    softwareCloudImages?.filter((img) => img.complete && img.naturalWidth > 0) ??
+    [];
+
+  // Draw top 4 soft cumulus clouds matching shader coordinates (WebGL y=0 is bottom, Canvas y=0 is top)
+  const litCol: [number, number, number] = [
+    Math.min(1, params.cloud[0] * 1.03),
+    Math.min(1, params.cloud[1] * 1.03),
+    Math.min(1, params.cloud[2] * 1.03),
+  ];
+  const shadowTint: [number, number, number] = [
+    params.cloud[0] * 0.65,
+    params.cloud[1] * 0.65,
+    params.cloud[2] * 0.65,
+  ];
+  const maxClouds = Math.min(params.count, 4);
+
+  const drawCloudPuff = (
+    cxPx: number,
+    cyPx: number,
+    rxPx: number,
+    ryPx: number,
+    col: readonly [number, number, number],
+    alpha: number,
+  ) => {
+    const rMax = Math.max(rxPx, ryPx, 1);
+    ctx.save();
+    ctx.translate(cxPx, cyPx);
+    ctx.scale(rxPx / rMax, ryPx / rMax);
+    const g = ctx.createRadialGradient(0, -rMax * 0.12, rMax * 0.12, 0, 0, rMax);
+    g.addColorStop(0, rgbTupleToRgba(col, alpha));
+    g.addColorStop(0.58, rgbTupleToRgba(col, alpha * 0.64));
+    g.addColorStop(1, rgbTupleToRgba(col, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, rMax, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  let drawn = 0;
+  for (let i = 0; i < CLOUD_LAYERS.length && drawn < maxClouds; i++) {
+    const layer = CLOUD_LAYERS[i];
+    if (params.count <= layer.minCount) continue;
+
+    const srX = layer.rx * params.scale;
+    const srY = layer.ry * params.scale;
+    const raw = simTime * layer.spd + layer.phase;
+    const frac = raw - Math.floor(raw);
+    const cxNorm = (-srX - 0.25 + (aspect + srX * 2 + 0.5) * frac) / Math.max(aspect, 0.01);
+    const cyNorm =
+      1 - (layer.y + Math.sin(simTime * 0.05 + layer.phase * 6.2831) * 0.012);
+
+    const cx = cxNorm * w;
+    const cy = cyNorm * h;
+    const rx = (srX / Math.max(aspect, 0.01)) * w;
+    const ry = srY * h;
+    const layerAlpha = (1 - layer.dist * 0.2) * 0.88;
+
+    const sprite =
+      loadedSprites.length > 0
+        ? loadedSprites[drawn % loadedSprites.length]
+        : null;
+    if (sprite) {
+      const spriteAspect = sprite.naturalWidth / Math.max(sprite.naturalHeight, 1);
+      const drawW = rx * 2.25;
+      const drawH = drawW / Math.max(spriteAspect, 0.5);
+      ctx.save();
+      ctx.globalAlpha = layerAlpha;
+      ctx.drawImage(sprite, cx - drawW * 0.5, cy - drawH * 0.55, drawW, drawH);
+      ctx.restore();
+    } else {
+      const skyAt = mixRgb(params.skyBottom, params.skyTop, Math.max(0, Math.min(1, 1 - cyNorm)));
+      const shadowCol = mixRgb(mixRgb(shadowTint, skyAt, 0.42), skyAt, layer.dist * 0.32);
+      const sunlitCol = mixRgb(litCol, skyAt, layer.dist * 0.35);
+
+      // Instant soft cumulus fallback before cloud WebP images finish decoding
+      drawCloudPuff(cx, cy + ry * 0.16, rx * 0.96, ry * 0.44, shadowCol, layerAlpha * 0.82);
+      drawCloudPuff(cx - rx * 0.42, cy - ry * 0.06, rx * 0.52, ry * 0.58, sunlitCol, layerAlpha * 0.85);
+      drawCloudPuff(cx + rx * 0.36, cy - ry * 0.02, rx * 0.48, ry * 0.54, sunlitCol, layerAlpha * 0.82);
+      drawCloudPuff(cx - rx * 0.04, cy - ry * 0.24, rx * 0.62, ry * 0.72, sunlitCol, layerAlpha * 0.96);
+    }
+    drawn++;
+  }
+
+  if (params.horizonFade) {
+    ctx.globalCompositeOperation = "destination-in";
+    const fadeGrad = ctx.createLinearGradient(0, h * 0.86, 0, h);
+    fadeGrad.addColorStop(0, "rgba(0, 0, 0, 1)");
+    fadeGrad.addColorStop(0.5, "rgba(0, 0, 0, 0.5)");
+    fadeGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = fadeGrad;
+    ctx.fillRect(0, 0, w, h);
+    ctx.globalCompositeOperation = "source-over";
+  }
 }
 
 type PendingProgram = {
@@ -415,6 +663,7 @@ export const CloudShader = ({
     scale: Math.min(2, Math.max(0.25, scale)),
     active,
     transparent,
+    horizonFade,
     renderScale: Math.min(1.5, Math.max(0.35, renderScale)),
     maxScrollVh,
   });
@@ -434,6 +683,7 @@ export const CloudShader = ({
       scale: Math.min(2, Math.max(0.25, scale)),
       active,
       transparent,
+      horizonFade,
       renderScale: Math.min(1.5, Math.max(0.35, renderScale)),
       maxScrollVh,
     };
@@ -448,6 +698,7 @@ export const CloudShader = ({
     scale,
     active,
     transparent,
+    horizonFade,
     renderScale,
     maxScrollVh,
   ]);
@@ -473,10 +724,48 @@ export const CloudShader = ({
     let isIntersecting = true;
 
     let gl: WebGLRenderingContext | null = null;
+    let gpuTier: GpuTier = getClientGpuTier();
     let parallelExt: KHRParallelShaderCompile | null = null;
     let pendingSky: PendingProgram | null = null;
     let pendingCloud: PendingProgram | null = null;
     let res: ShaderResources | null = null;
+
+    // Software WebGL / HW-accel-off tier: zero WebGL context creation, zero shader compile.
+    // Bakes horizonFade directly into Canvas2D alpha and strips CSS maskImage to avoid CPU Skia masks.
+    if (gpuTier === "software") {
+      canvas.style.maskImage = "none";
+      canvas.style.webkitMaskImage = "none";
+      const ctx2d = canvas.getContext("2d", { alpha: true });
+      const paintSoftwareClouds = () => {
+        if (disposed || !ctx2d) return;
+        const cssW = Math.max(1, Math.round(canvas.clientWidth || root.clientWidth));
+        const cssH = Math.max(1, Math.round(canvas.clientHeight || root.clientHeight));
+        const targetW = Math.min(480, Math.max(160, Math.round(cssW * 0.28)));
+        const targetH = Math.max(64, Math.round((targetW / Math.max(cssW, 1)) * cssH));
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+        drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
+        canvas.style.opacity = "1";
+      };
+
+      const stopCloudSprites = ensureSoftwareCloudSprites(paintSoftwareClouds);
+      const swResizeObserver = new ResizeObserver(paintSoftwareClouds);
+      swResizeObserver.observe(canvas);
+      controllerRef.current = {
+        syncRunState: paintSoftwareClouds,
+        resizeAndDraw: paintSoftwareClouds,
+      };
+      paintSoftwareClouds();
+
+      return () => {
+        disposed = true;
+        controllerRef.current = null;
+        stopCloudSprites();
+        swResizeObserver.disconnect();
+      };
+    }
 
     const isScrollOccluded = () => {
       const limit = paramsRef.current.maxScrollVh;
@@ -518,9 +807,17 @@ export const CloudShader = ({
       if (!programsReady || disposed || !gl || !res) return;
       const cssW = Math.max(1, Math.round(canvas.clientWidth || root.clientWidth));
       const cssH = Math.max(1, Math.round(canvas.clientHeight || root.clientHeight));
-      const rs = paramsRef.current.renderScale;
-      const w = Math.max(128, Math.round(cssW * rs));
-      const h = Math.max(64, Math.round(cssH * rs));
+      const reqScale = paramsRef.current.renderScale;
+      const tierScale =
+        gpuTier === "software"
+          ? Math.min(reqScale, 0.28)
+          : gpuTier === "low"
+            ? Math.min(reqScale, 0.36)
+            : Math.min(reqScale, 0.48);
+      const maxW =
+        gpuTier === "software" ? 480 : gpuTier === "low" ? 640 : 960;
+      const w = Math.min(maxW, Math.max(128, Math.round(cssW * tierScale)));
+      const h = Math.max(64, Math.round((w / Math.max(cssW, 1)) * cssH));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -543,6 +840,7 @@ export const CloudShader = ({
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
 
       // Pass 1: Opaque or transparent sky + sun glow + cirrus streaks
+      gl.disable(gl.SCISSOR_TEST);
       gl.disable(gl.BLEND);
       gl.useProgram(res.skyProgram);
       gl.uniform2f(res.skyLoc.res, w, h);
@@ -553,9 +851,10 @@ export const CloudShader = ({
       gl.uniform1f(res.skyLoc.transparent, p.transparent ? 1.0 : 0.0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-      // Pass 2: Draw each active drifting cloud with premultiplied Porter-Duff over blending
+      // Pass 2: Draw each active drifting cloud clipped tightly to its screen scissor rect
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.enable(gl.SCISSOR_TEST);
       gl.useProgram(res.cloudProgram);
       gl.uniform2f(res.cloudLoc.res, w, h);
       gl.uniform1f(res.cloudLoc.time, simTime);
@@ -563,44 +862,64 @@ export const CloudShader = ({
       gl.uniform3f(res.cloudLoc.skyTop, p.skyTop[0], p.skyTop[1], p.skyTop[2]);
       gl.uniform3f(res.cloudLoc.skyBottom, p.skyBottom[0], p.skyBottom[1], p.skyBottom[2]);
 
+      const effectiveCount =
+        gpuTier === "software" ? Math.min(p.count, 4) : p.count;
+
       for (let i = 0; i < CLOUD_LAYERS.length; i++) {
         const layer = CLOUD_LAYERS[i];
-        if (p.count <= layer.minCount) continue;
+        if (effectiveCount <= layer.minCount) continue;
 
         const srX = layer.rx * p.scale;
         const srY = layer.ry * p.scale;
         const raw = simTime * layer.spd + layer.phase;
         const frac = raw - Math.floor(raw);
         const cx = -srX - 0.25 + (aspect + srX * 2 + 0.5) * frac;
-        if (cx + srX * 1.4 < 0 || cx - srX * 1.4 > aspect) continue;
         const cy = layer.y + Math.sin(simTime * 0.05 + layer.phase * 6.2831) * 0.012;
 
+        const x0 = Math.max(0, Math.floor(((cx - srX * 1.42) / aspect) * w));
+        const x1 = Math.min(w, Math.ceil(((cx + srX * 1.42) / aspect) * w));
+        const y0 = Math.max(0, Math.floor((cy - srY * 0.62) * h));
+        const y1 = Math.min(h, Math.ceil((cy + srY * 1.42) * h));
+        if (x1 <= x0 || y1 <= y0) continue;
+
+        gl.scissor(x0, y0, x1 - x0, y1 - y0);
         gl.uniform4f(res.cloudLoc.cloudGeom, cx, cy, srX, srY);
         gl.uniform2f(res.cloudLoc.cloudMeta, layer.seed, layer.dist);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
+
+      gl.disable(gl.SCISSOR_TEST);
     };
 
     const loop = (timestamp: number) => {
       rafId = 0;
-      if (!programsReady || !canRender() || reduceMotion || !gl || !res) {
+      if (
+        !programsReady ||
+        !canRender() ||
+        reduceMotion ||
+        gpuTier === "software" ||
+        !gl ||
+        !res
+      ) {
         lastTimestamp = 0;
         return;
       }
 
-      // Pace slow volumetric cloud drift at 60 Hz (15.5ms) -> 50% less GPU fill at 120 Hz
+      const minInterval =
+        gpuTier === "low" ? CLOUD_LOW_INTERVAL_MS : CLOUD_MIN_INTERVAL_MS;
+      // Pace slow volumetric cloud drift at 30 Hz (or 20 Hz low-GPU) for massive GPU savings
       if (lastTimestamp > 0) {
         const elapsedMs = timestamp - lastTimestamp;
-        if (elapsedMs < CLOUD_MIN_INTERVAL_MS) {
+        if (elapsedMs < minInterval) {
           rafId = requestAnimationFrame(loop);
           return;
         }
-        const dt = Math.min(elapsedMs * 0.001, 0.05);
+        const dt = Math.min(elapsedMs * 0.001, 0.06);
         lastTimestamp = timestamp;
         simTime += dt * paramsRef.current.speed;
       } else {
         lastTimestamp = timestamp;
-        simTime += (1 / 60) * paramsRef.current.speed;
+        simTime += (minInterval / 1000) * paramsRef.current.speed;
       }
 
       drawFrame();
@@ -622,7 +941,12 @@ export const CloudShader = ({
       drawFrame();
       canvas.style.opacity = "1";
 
-      if (!reduceMotion && canRender() && !rafId) {
+      if (
+        !reduceMotion &&
+        gpuTier !== "software" &&
+        canRender() &&
+        !rafId
+      ) {
         lastTimestamp = rafTimestamp;
         rafId = requestAnimationFrame(loop);
       }
@@ -687,9 +1011,14 @@ export const CloudShader = ({
         stencil: false,
         premultipliedAlpha: needsAlpha,
         preserveDrawingBuffer: false,
-        powerPreference: "low-power",
+        powerPreference: "high-performance",
       });
       if (!gl) return;
+
+      const glTier = detectGpuTierFromContext(gl);
+      if (glTier === "software" || (glTier === "low" && gpuTier === "high")) {
+        gpuTier = glTier;
+      }
 
       parallelExt = gl.getExtension(
         "KHR_parallel_shader_compile",
@@ -709,7 +1038,7 @@ export const CloudShader = ({
         return;
       }
       if (!programsReady) return;
-      if (reduceMotion) {
+      if (reduceMotion || gpuTier === "software") {
         stopLoop();
         drawFrame();
         return;

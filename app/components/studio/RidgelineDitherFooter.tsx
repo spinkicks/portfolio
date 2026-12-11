@@ -16,6 +16,7 @@
 // crest beneath it. Click the range and a gust sweeps the mist sideways.
 
 import * as React from "react";
+import { getClientGpuTier } from "./gpuTier";
 import { identity } from "./studioData";
 import {
   PRESETS,
@@ -376,6 +377,7 @@ export default function RidgelineDitherFooter({
     let glState: RidgelineWebGL2State | null = null;
     let ctx2d: CanvasRenderingContext2D | null = null;
     let contextLost = false;
+    const gpuTier = getClientGpuTier();
 
     const acquire2DFallback = () => {
       if (ctx2d) return true;
@@ -401,7 +403,7 @@ export default function RidgelineDitherFooter({
       return ctx2d !== null;
     };
 
-    if (nTones <= RDF_MAX_TONES) {
+    if (gpuTier !== "software" && nTones <= RDF_MAX_TONES) {
       glState = initRidgelineWebGL2(activeCanvas, palRGB, nTones, layers);
     }
     if (!glState && !acquire2DFallback()) return;
@@ -586,7 +588,7 @@ export default function RidgelineDitherFooter({
 
     const layout = () => {
       updateCachedRects();
-      p = Math.max(1, Math.round(pixel));
+      p = Math.max(gpuTier === "software" ? 3 : 1, Math.round(pixel));
       cols = Math.max(8, Math.ceil(sceneRect.width / p));
       rows = Math.max(8, Math.ceil(sceneRect.height / p));
       margin = Math.ceil(cols * 0.045) + 3;
@@ -953,8 +955,9 @@ export default function RidgelineDitherFooter({
     const loop = (now: number) => {
       raf = 0;
       if (!canRun()) return;
-      // Full rate while revealing or under the pointer; idle drift ticks at ~30fps.
-      if (busy() || now - lastDraw > 32) {
+      // Full rate while revealing or under the pointer; idle drift paces by GPU tier (30fps / 18fps software).
+      const idleInterval = gpuTier === "software" ? 55 : 32;
+      if (busy() || now - lastDraw > idleInterval) {
         draw(now);
         lastDraw = now;
       }

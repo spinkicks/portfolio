@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 
+import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
+
 // ============================================================================
 // DEDICATED OFFSCREENCANVAS WEBGL2 WORKER — HYBRID PAINTERLY-TO-ASCII KOI POND
 // Pass 1 (SCENE_FBO @ 2x cell resolution):
@@ -26,6 +28,7 @@ export type KoiPondWorkerIn =
       cssHeight: number;
       dpr: number;
       active: boolean;
+      gpuTier?: GpuTier;
     }
   | {
       type: "resize";
@@ -48,7 +51,11 @@ export type KoiPondWorkerIn =
 
 const ATLAS_COUNT = 32;
 const GLYPH_TILE_PX = 32;
-const MAX_DPR = 1.5;
+const MAX_DPR = 1.25;
+
+function getKoiDprCap(tier: GpuTier): number {
+  return tier === "software" ? 0.5 : tier === "low" ? 1.0 : MAX_DPR;
+}
 
 const VERTEX_SHADER_SRC = `#version 300 es
 precision highp float;
@@ -1330,6 +1337,7 @@ export interface AsciiKoiPondEngineOptions {
   cssHeight: number;
   dpr: number;
   active: boolean;
+  gpuTier?: GpuTier;
 }
 
 /**
@@ -1370,6 +1378,7 @@ export class AsciiKoiPondEngine {
   private cssWidth = 1;
   private cssHeight = 1;
   private dpr = 1;
+  private gpuTier: GpuTier = "high";
   private widthPx = 1;
   private heightPx = 1;
   private cellPx = 8;
@@ -1420,10 +1429,20 @@ export class AsciiKoiPondEngine {
     this.rafId = 0;
     if (this.disposed || !this.active || this.contextLost) return;
 
+    const minInterval =
+      this.gpuTier === "software" ? 66 : this.gpuTier === "low" ? 32 : 15.5;
+    if (this.lastNow > 0 && now - this.lastNow < minInterval) {
+      this.rafId = self.requestAnimationFrame(this.onFrame);
+      return;
+    }
+
     // Stagger at most 1 decoded texture upload per frame
     this.drainOneUpload();
 
-    const dt = Math.min(Math.max((now - this.lastNow) * 0.001, 0), 0.05);
+    const dt =
+      this.lastNow > 0
+        ? Math.min(Math.max((now - this.lastNow) * 0.001, 0), 0.068)
+        : 0.016;
     this.lastNow = now;
     this.renderPass(dt);
 
@@ -1436,9 +1455,10 @@ export class AsciiKoiPondEngine {
   ) {
     this.canvas = canvas;
     this.origin = options.origin;
+    this.gpuTier = options.gpuTier ?? "high";
     this.cssWidth = Math.max(1, Math.round(options.cssWidth || 1));
     this.cssHeight = Math.max(1, Math.round(options.cssHeight || 1));
-    this.dpr = Math.min(options.dpr || 1, MAX_DPR);
+    this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
     this.active = options.active;
 
     for (let i = 0; i < 6; i++) {
@@ -1462,6 +1482,14 @@ export class AsciiKoiPondEngine {
     }) as WebGL2RenderingContext | null;
 
     if (!this.gl) return;
+    const detected = detectGpuTierFromContext(this.gl);
+    if (
+      detected === "software" ||
+      (detected === "low" && this.gpuTier === "high")
+    ) {
+      this.gpuTier = detected;
+      this.dpr = Math.min(options.dpr || 1, getKoiDprCap(this.gpuTier));
+    }
     if (!this.initGLResources()) return;
 
     this.applyResize();
@@ -1746,9 +1774,12 @@ export class AsciiKoiPondEngine {
       this.canvas.height = this.heightPx;
     }
 
-    // Crisp ~180 columns at 1440px -> exact integer physical pixels per square cell
-    const targetCellCss = Math.max(7.2, Math.min(8.4, this.cssWidth / 180));
-    this.cellPx = Math.max(7, Math.round(targetCellCss * this.dpr));
+    // Crisp ~180 columns at 1440px (or lighter grid on software WebGL for smaller SCENE_FBO)
+    const targetCellCss =
+      this.gpuTier === "software"
+        ? Math.max(10.0, Math.min(13.0, this.cssWidth / 120))
+        : Math.max(7.2, Math.min(8.4, this.cssWidth / 180));
+    this.cellPx = Math.max(6, Math.round(targetCellCss * this.dpr));
     const nextCols = Math.max(1, Math.ceil(this.widthPx / this.cellPx));
     const nextRows = Math.max(1, Math.ceil(this.heightPx / this.cellPx));
 
@@ -1778,7 +1809,7 @@ export class AsciiKoiPondEngine {
     if (this.disposed) return;
     const nextW = Math.max(1, Math.round(cssWidth || 1));
     const nextH = Math.max(1, Math.round(cssHeight || 1));
-    const nextDpr = Math.min(dpr || 1, MAX_DPR);
+    const nextDpr = Math.min(dpr || 1, getKoiDprCap(this.gpuTier));
 
     if (nextW === this.cssWidth && nextH === this.cssHeight && nextDpr === this.dpr) {
       return;
@@ -1818,7 +1849,7 @@ export class AsciiKoiPondEngine {
     if (this.disposed || this.contextLost || !this.active || !this.gl || this.rafId) {
       return;
     }
-    this.lastNow = performance.now();
+    this.lastNow = 0;
     this.rafId = self.requestAnimationFrame(this.onFrame);
   }
 
@@ -1969,6 +2000,7 @@ if (isWorkerScope) {
           cssHeight: msg.cssHeight,
           dpr: msg.dpr,
           active: msg.active,
+          gpuTier: msg.gpuTier,
         });
         break;
       case "resize":

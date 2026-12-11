@@ -11,6 +11,7 @@
  *   curl-sheared hold-to-vortex
  */
 
+import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
 import { generateIntroTextTargets } from "./introTextTargets";
 
 export type PointCloudData = {
@@ -466,7 +467,7 @@ void main() {
   float edgeScale = mix(1.0, 0.84, smoothstep(0.3, 0.9, loose));
   float pt = uPointSizeBase * grainVar * mix(0.86, 1.10, sizeW) * edgeScale;
   pt += energy * uPointSizeBase * 0.52;
-  gl_PointSize = clamp(pt, 1.8, 11.5);
+  gl_PointSize = clamp(pt, 1.8, 15.5);
 
   float hiTone = mix(0.04, 0.14, aSeed);
   float vShade = mix(hiTone, shade, morph);
@@ -572,10 +573,12 @@ function linkProgram(
 export type ParticleEngineOptions = {
   reduceMotion: boolean;
   maxCount?: number;
+  gpuTier?: GpuTier;
 };
 
 export class FaceParticleEngine {
   private gl: WebGL2RenderingContext;
+  private gpuTier: GpuTier;
   private bustCount: number;
   private totalCount: number;
   private updateProg: WebGLProgram;
@@ -646,6 +649,7 @@ export class FaceParticleEngine {
   private pointerHeld = false;
   private vortex = 0;
   private releaseKick = 0;
+  private idleSeconds = 0;
   private disposed = false;
 
   constructor(
@@ -666,9 +670,27 @@ export class FaceParticleEngine {
     if (!gl) throw new Error("WebGL2 unavailable");
 
     this.gl = gl;
+    const detected = detectGpuTierFromContext(gl);
+    this.gpuTier =
+      options.gpuTier === "software" || detected === "software"
+        ? "software"
+        : options.gpuTier === "low" || detected === "low"
+          ? "low"
+          : "high";
+
     this.reduceMotion = options.reduceMotion;
-    this.bustCount = Math.min(data.count, options.maxCount ?? data.count);
-    const wispCount = options.reduceMotion ? 0 : Math.round(this.bustCount * 0.014);
+    const requestedMax = options.maxCount ?? data.count;
+    const tierCap =
+      this.gpuTier === "software"
+        ? 16000
+        : this.gpuTier === "low"
+          ? 42000
+          : requestedMax;
+    this.bustCount = Math.min(data.count, requestedMax, tierCap);
+    const wispCount =
+      options.reduceMotion || this.gpuTier === "software"
+        ? 0
+        : Math.round(this.bustCount * 0.014);
     this.totalCount = this.bustCount + wispCount;
     this.morphTime = options.reduceMotion ? 5.0 : 0.0;
 
@@ -857,6 +879,14 @@ export class FaceParticleEngine {
     return this.morphTime;
   }
 
+  get tier(): GpuTier {
+    return this.gpuTier;
+  }
+
+  get isIdle(): boolean {
+    return this.isMorphComplete && this.idleSeconds >= 2.2;
+  }
+
   /**
    * Forces the GPU driver (ANGLE/D3D11/Vulkan/Metal) to finish all lazy shader
    * PSO compilation, warp specialization, and VBO DMA upload across EVERY
@@ -869,6 +899,12 @@ export class FaceParticleEngine {
     if (this.reduceMotion) {
       this.runGpuFrame(0.016, 0.0, 5.0, 0, 0, 0, 0);
       this.gl.finish();
+      return;
+    }
+
+    if (this.gpuTier === "software") {
+      // Skip expensive 4-pass warm + gl.finish() on software WebGL so Hero starts instantaneously
+      this.runGpuFrame(0.016, 0.0, 0.0, 0, 0, 0, 0);
       return;
     }
 
@@ -903,7 +939,10 @@ export class FaceParticleEngine {
 
   resize(cssWidth: number, cssHeight: number, dpr: number) {
     if (this.disposed || cssWidth <= 0 || cssHeight <= 0) return;
-    this.dpr = Math.min(dpr, 1.5);
+    this.idleSeconds = 0;
+    const dprCap =
+      this.gpuTier === "software" ? 0.65 : this.gpuTier === "low" ? 1.0 : 1.5;
+    this.dpr = Math.min(dpr, dprCap);
     this.width = Math.max(1, Math.round(cssWidth * this.dpr));
     this.height = Math.max(1, Math.round(cssHeight * this.dpr));
     const canvas = this.gl.canvas as HTMLCanvasElement | OffscreenCanvas;
@@ -936,6 +975,14 @@ export class FaceParticleEngine {
   setPointerNdc(ndcX: number, ndcY: number, active: boolean) {
     const nx = ndcX / Math.max(this.scaleX, 1e-4);
     const ny = (ndcY - this.offsetY) / Math.max(this.scaleY, 1e-4);
+    if (
+      active &&
+      (Math.abs(nx - this.targetPtrX) > 1e-4 ||
+        Math.abs(ny - this.targetPtrY) > 1e-4 ||
+        !this.pointerOver)
+    ) {
+      this.idleSeconds = 0;
+    }
     this.targetPtrX = nx;
     this.targetPtrY = ny;
     this.pointerOver = active;
@@ -946,8 +993,10 @@ export class FaceParticleEngine {
   }
 
   setPointerHeld(held: boolean) {
+    if (held) this.idleSeconds = 0;
     if (this.pointerHeld && !held && this.vortex > 0.25) {
       this.releaseKick = Math.min(1.0, this.vortex * 0.9);
+      this.idleSeconds = 0;
     }
     this.pointerHeld = held;
   }
@@ -1148,6 +1197,18 @@ export class FaceParticleEngine {
     this.trailBounds[1] = minY;
     this.trailBounds[2] = maxX;
     this.trailBounds[3] = maxY;
+
+    if (
+      this.morphTime < 1.55 ||
+      this.pointerOver ||
+      this.pointerActive > 0.002 ||
+      this.vortex > 0.002 ||
+      this.releaseKick > 0.002
+    ) {
+      this.idleSeconds = 0;
+    } else {
+      this.idleSeconds += dt;
+    }
 
     this.runGpuFrame(dt, this.time, this.morphTime, effX, effY, effVx, effVy);
   }

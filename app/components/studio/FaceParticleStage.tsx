@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { getClientGpuTier, type GpuTier } from "./gpuTier";
 import {
   FaceParticleEngine,
   parsePointCloud,
@@ -42,7 +43,8 @@ function loadFacePointCloud(): Promise<PointCloudData> {
 function getOrCreateWorkerBridge(
   canvas: HTMLCanvasElement,
   reduceMotion: boolean,
-  maxCount: number
+  maxCount: number,
+  gpuTier: GpuTier
 ): WorkerBridge | null {
   const existing = canvasWorkerBridges.get(canvas);
   if (existing) {
@@ -62,9 +64,14 @@ function getOrCreateWorkerBridge(
 
   try {
     const offscreen = canvas.transferControlToOffscreen();
-    const worker = new Worker(new URL("./worker.ts", import.meta.url), {
-      type: "module",
-    });
+    const worker =
+      gpuTier === "software"
+        ? new Worker(new URL("./softwareFaceWorker.ts", import.meta.url), {
+            type: "module",
+          })
+        : new Worker(new URL("./worker.ts", import.meta.url), {
+            type: "module",
+          });
 
     const cssWidth = canvas.clientWidth || window.innerWidth;
     const cssHeight = canvas.clientHeight || window.innerHeight;
@@ -83,9 +90,26 @@ function getOrCreateWorkerBridge(
     };
 
     worker.onmessage = (event: MessageEvent<StudioWorkerOutMessage>) => {
-      if (event.data.type === "ready") bridge.ready = true;
-      if (event.data.type === "settled") bridge.settled = true;
+      if (event.data.type === "ready") {
+        bridge.ready = true;
+      } else if (event.data.type === "settled") {
+        bridge.settled = true;
+      } else if (event.data.type === "error") {
+        bridge.ready = true;
+        bridge.settled = true;
+        bridge.onMessage?.({ type: "ready" });
+        bridge.onMessage?.({ type: "settled" });
+        return;
+      }
       bridge.onMessage?.(event.data);
+    };
+
+    worker.onerror = () => {
+      if (bridge.ready && bridge.settled) return;
+      bridge.ready = true;
+      bridge.settled = true;
+      bridge.onMessage?.({ type: "ready" });
+      bridge.onMessage?.({ type: "settled" });
     };
 
     const initMsg: StudioWorkerInMessage = {
@@ -97,6 +121,7 @@ function getOrCreateWorkerBridge(
       dpr,
       reduceMotion,
       maxCount,
+      gpuTier,
     };
     worker.postMessage(initMsg, [offscreen]);
 
@@ -250,9 +275,17 @@ export default function FaceParticleStage({
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reduceMotion = motionQuery.matches;
     const maxCount = window.innerWidth < 768 ? 52000 : 90000;
+    const gpuTier = getClientGpuTier();
+
+    if (gpuTier === "software") {
+      canvas.style.left = "50%";
+      canvas.style.right = "auto";
+      canvas.style.width = "min(100%, 960px)";
+      canvas.style.transform = "translateX(-50%)";
+    }
 
     // Preferred path: dedicated OffscreenCanvas Web Worker (100% immune to main-thread React/Next jank)
-    const bridge = getOrCreateWorkerBridge(canvas, reduceMotion, maxCount);
+    const bridge = getOrCreateWorkerBridge(canvas, reduceMotion, maxCount, gpuTier);
     if (bridge) {
       const post = (msg: StudioWorkerInMessage) => bridge.worker.postMessage(msg);
 
@@ -433,28 +466,57 @@ export default function FaceParticleStage({
 
     let settledCalled = false;
     let morphOriginMs: number | null = null;
+    let lastDrawMs = 0;
     const tick = (now: number) => {
+      rafId = 0;
       if (disposed || !engine) return;
       if (document.hidden) {
         lastTime = 0;
-        rafId = 0;
+        lastDrawMs = 0;
         return;
       }
       if (morphOriginMs === null) morphOriginMs = now;
+
+      const tier = engine.tier;
+      const idle = engine.isIdle;
+      if (tier === "software" && idle && !reduceMotion) {
+        lastTime = 0;
+        lastDrawMs = 0;
+        return;
+      }
+
+      const minIntervalMs =
+        tier === "software"
+          ? 40
+          : tier === "low"
+            ? idle
+              ? 40
+              : 16
+            : idle
+              ? 32
+              : 0;
+      if (minIntervalMs > 0 && lastDrawMs > 0 && now - lastDrawMs < minIntervalMs) {
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+
       const dt = lastTime === 0 ? 0.016 : (now - lastTime) * 0.001;
       lastTime = now;
+      lastDrawMs = now;
       engine.step(dt, (now - morphOriginMs) * 0.001);
       if (!settledCalled && engine.isMorphComplete) {
         settledCalled = true;
         settledCbRef.current?.();
       }
-      if (!reduceMotion) rafId = requestAnimationFrame(tick);
-      else rafId = 0;
+      if (!reduceMotion && !(tier === "software" && engine.isIdle)) {
+        rafId = requestAnimationFrame(tick);
+      }
     };
 
     const startLoop = () => {
-      if (disposed || !engine || document.hidden || rafId) return;
+      if (disposed || !engine || document.hidden || rafId || reduceMotion) return;
       lastTime = 0;
+      lastDrawMs = 0;
       rafId = requestAnimationFrame(tick);
     };
 
@@ -464,12 +526,17 @@ export default function FaceParticleStage({
         rafId = 0;
       }
       lastTime = 0;
+      lastDrawMs = 0;
     };
 
     const initEngine = (data: PointCloudData) => {
       if (disposed) return;
       try {
-        engine = new FaceParticleEngine(canvas, data, { reduceMotion, maxCount });
+        engine = new FaceParticleEngine(canvas, data, {
+          reduceMotion,
+          maxCount,
+          gpuTier,
+        });
         applyResize();
         engine.prewarmGpu();
         readyCbRef.current?.();
@@ -498,6 +565,7 @@ export default function FaceParticleStage({
       const v = (e.clientY - cachedTop) / cachedH;
       const inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
       engine.setPointerNdc(u * 2 - 1, 1 - v * 2, inside);
+      if (inside) startLoop();
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -507,6 +575,7 @@ export default function FaceParticleStage({
       if (target?.closest("a, button")) return;
       updatePointer(e);
       engine.setPointerHeld(true);
+      startLoop();
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -547,8 +616,14 @@ export default function FaceParticleStage({
       canvas,
       () => ({ left: cachedLeft, top: cachedTop, w: cachedW, h: cachedH }),
       () => Boolean(engine) && !document.hidden,
-      (ndcX, ndcY, active) => engine?.setPointerNdc(ndcX, ndcY, active),
-      (held) => engine?.setPointerHeld(held)
+      (ndcX, ndcY, active) => {
+        engine?.setPointerNdc(ndcX, ndcY, active);
+        if (active) startLoop();
+      },
+      (held) => {
+        engine?.setPointerHeld(held);
+        if (held) startLoop();
+      }
     );
 
     const observer = new ResizeObserver(applyResize);

@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { getClientGpuTier } from "./gpuTier";
 import {
   ATMOS_MIN_INTERVAL_MS,
   ATMOS_RENDER_SCALE,
@@ -85,6 +86,8 @@ export default function StudioFeaturedH2() {
     }
 
     const atmosCtx = atmosCanvas.getContext("2d", { alpha: true });
+    const isSoftware = getClientGpuTier() === "software";
+    const atmosScale = isSoftware ? 0.5 : ATMOS_RENDER_SCALE;
     // Chunked 1-sprite-per-idle-frame atmosphere & async kozo tile bake (zero Hero/scroll cost)
     let assets: AtmosphereAssets | null = getCachedAtmosphereAssets();
     let kozoTileRequested = false;
@@ -163,10 +166,10 @@ export default function StudioFeaturedH2() {
     };
 
     const syncAtmosCanvasSize = () => {
-      // Render soft sky mist/swallows at 0.75x CSS resolution (~1.8x–7x lighter fillrate)
+      // Render soft sky mist/swallows at 0.75x CSS resolution (0.5x on software tier)
       const canvasH = metrics.isDesktop ? metrics.vh : metrics.sheetH;
-      const targetW = Math.max(1, Math.round(metrics.vw * ATMOS_RENDER_SCALE));
-      const targetH = Math.max(1, Math.round(canvasH * ATMOS_RENDER_SCALE));
+      const targetW = Math.max(1, Math.round(metrics.vw * atmosScale));
+      const targetH = Math.max(1, Math.round(canvasH * atmosScale));
       if (atmosCanvas.width !== targetW || atmosCanvas.height !== targetH) {
         atmosCanvas.width = targetW;
         atmosCanvas.height = targetH;
@@ -192,7 +195,7 @@ export default function StudioFeaturedH2() {
       }
 
       const shouldWarm =
-        isInViewport && metrics.isDesktop && !prefersReducedMotion;
+        !isSoftware && isInViewport && metrics.isDesktop && !prefersReducedMotion;
       if (shouldWarm === lastCardLayersWarmed) return;
       lastCardLayersWarmed = shouldWarm;
       const wc = shouldWarm ? "transform" : "";
@@ -225,8 +228,8 @@ export default function StudioFeaturedH2() {
 
       const { vw, vh, isDesktop } = metrics;
       const canvasH = isDesktop ? vh : metrics.sheetH;
-      const expectedW = Math.max(1, Math.round(vw * ATMOS_RENDER_SCALE));
-      const expectedH = Math.max(1, Math.round(canvasH * ATMOS_RENDER_SCALE));
+      const expectedW = Math.max(1, Math.round(vw * atmosScale));
+      const expectedH = Math.max(1, Math.round(canvasH * atmosScale));
       if (atmosCanvas.width !== expectedW || atmosCanvas.height !== expectedH) {
         syncAtmosCanvasSize();
       }
@@ -429,7 +432,7 @@ export default function StudioFeaturedH2() {
         scheduleAssetBake(true);
         return;
       }
-      if (prefersReducedMotion) {
+      if (prefersReducedMotion || isSoftware) {
         stopAtmosLoop();
         renderAtmosphereFrame(atmosElapsedSec);
         return;
@@ -591,9 +594,10 @@ export default function StudioFeaturedH2() {
         trackEl.style.transform = nextTrackTransform;
       }
 
-      const absSkew = Math.abs(skew);
+      const effectiveSkew = isSoftware ? 0 : skew;
+      const absSkew = Math.abs(effectiveSkew);
       const isFlat = absSkew < 0.06;
-      const qSkew = isFlat ? 0 : quantizeStep(skew, 0.03);
+      const qSkew = isFlat ? 0 : quantizeStep(effectiveSkew, 0.03);
       const skewNorm = absSkew / MAX_SKEW_DEG;
       const qScaleY = isFlat ? 1 : quantizeStep(1 - skewNorm * MAX_SCALE_TENSION, 0.001);
       const plateTransform = isFlat
@@ -602,7 +606,7 @@ export default function StudioFeaturedH2() {
 
       const qImgLag = isFlat
         ? 0
-        : quantizeStep((-skew / MAX_SKEW_DEG) * MAX_IMAGE_LAG_PX, 0.25);
+        : quantizeStep((-effectiveSkew / MAX_SKEW_DEG) * MAX_IMAGE_LAG_PX, 0.25);
       const qImgScale = isFlat
         ? 1
         : quantizeStep(1 + skewNorm * MAX_IMAGE_BLEED_SCALE, 0.001);
@@ -613,7 +617,7 @@ export default function StudioFeaturedH2() {
 
       const qCaptionLag = isFlat
         ? 0
-        : quantizeStep(-skew * CAPTION_LAG_FACTOR, 0.25);
+        : quantizeStep(-effectiveSkew * CAPTION_LAG_FACTOR, 0.25);
       const captionTransform =
         isFlat || qCaptionLag === 0
           ? "translate3d(0, 0, 0)"

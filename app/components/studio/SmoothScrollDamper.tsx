@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { getClientGpuTier } from "./gpuTier";
 
 /**
  * Global wheel damper that slows vertical wheel scrolling by 25% (0.75x)
@@ -120,10 +121,10 @@ function isScrollableContainer(node: Element, now: number): boolean {
 
 export default function SmoothScrollDamper() {
   useEffect(() => {
-    // 100% bypass on touch-only / coarse-pointer mobile devices so native iOS/Android
-    // inertial scroll, scroll-up momentum, and window.scrollTo are never intercepted.
+    // 100% bypass on touch-only / coarse-pointer mobile devices OR software WebGL PCs
+    // so native compositor inertial scroll runs smoothly on its own thread.
     const finePointerQuery = window.matchMedia("(any-pointer: fine)");
-    if (!finePointerQuery.matches) {
+    if (!finePointerQuery.matches || getClientGpuTier() === "software") {
       return;
     }
 
