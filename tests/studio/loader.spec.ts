@@ -332,7 +332,7 @@ test.describe("loader", () => {
       const m = marks as Record<string, number>;
       expect(m["loader:start"]).toBeLessThan(m["loader:sixty"]);
       expect(m["loader:sixty"]).toBeLessThanOrEqual(m["loader:cut"]);
-      expect(m["loader:cut"]).toBeLessThan(m["loader:expand-start"]);
+      expect(m["loader:cut"]).toBeLessThanOrEqual(m["loader:expand-start"]); // the same task, so the same millisecond is possible
       expect(m["loader:expand-start"]).toBeLessThan(m["loader:end"]);
       // 450 ms hold plus 1100 ms expansion after the cut.
       expect(m["loader:end"] - m["loader:cut"]).toBeGreaterThanOrEqual(1_500);
