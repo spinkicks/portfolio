@@ -34,6 +34,8 @@ Both run in workers and used to start only after the Hero intro (`ScrollMonolith
 
 A compile or link error, a lost context or a worker error reports `ok: false`: the loader logs it and goes on. The page forwards the report with `reportPipelineWarm("koi" | "terrarium", result)` (`loader/items.ts`), which also remembers it so a cycle that begins later (Studio entered again) hears it. `?without=koi` / `?without=terrarium` report done at once. **Software tier**: the pond is a Canvas 2D drawing and the terrarium a CSS 3D vitrine, with no shader compile or texture upload, and they start on real scroll, which the loader locks; both items report done at mount and keep their start on first scroll. Weights are the measured seconds of a cold-cache first visit (about 2.2 s and 1.8 s after the Hero particles), so the counter keeps climbing while they warm; a repeat visit (warm shader cache) finishes them in well under a second.
 
+**Guard**: a pipeline item (`koi`, `terrarium`) that has neither reported nor failed 30 s after the loader started is marked failed with `no report after 30 s` (`GPU_PIPELINE_REPORT_TIMEOUT_MS` in `readiness.ts`): logged, the loader goes on. It exists only for a browser where a pipeline step silently never completes, and applies to these two items only, never to fonts, images or the particles (loading itself has no time cap). The timer is cleared when the loader is ready or disposed; a later genuine report is ignored. Test switch `?noParallelCompile=1` makes both workers behave as in a browser without `KHR_parallel_shader_compile` (Firefox): the extension is hidden, links are waited for, and both items still report warm.
+
 ## Adding an item (stage 2)
 
 1. Add an entry to `MANIFEST` in `items.ts`: `{ id: "koi", weight: 585 }`. Entries are declared when a cycle starts, so the denominator is fixed before anything reports and a section that mounts late (a `next/dynamic` import) cannot make the counter fall. The weight is rough milliseconds of work; it only shapes how the counter paces, never when it finishes.
@@ -72,6 +74,7 @@ All are inert without the parameter, and `window.__loader` exists only when a `l
 | `?loader=<0..1>` | Pins progress: the counter shows `floor(60 * p)` (at most 59), no stepping, never reveals. `?loader=1` shows 60, cuts to the Hero background and holds like `hold` |
 | `?loader=full` / `?loader=short` | Force the first-visit or the repeat-visit form |
 | `?loaderHold=a,b` | Registers extra items `a` and `b` that stay open until `window.__loader.finish("a")` or `.fail("b", "why")`. Naming `koi` or `terrarium` holds that real item: its own report is kept back until `finish` / `fail` |
+| `?noParallelCompile=1` | Both GPU workers behave as without `KHR_parallel_shader_compile` (read once, sent in their init message) |
 | `?notice=accel-off\|accel-unavailable\|none` | Forces the acceleration notice (or none) |
 
 `window.__loader`: `phase` (`loading`, `cut`, `expanding`, `done`), `form`, `display()` (counter on screen), `progress()`, `snapshot()` (items, failures), `release()`, `finish(id)`, `fail(id, reason)`. `performance.getEntriesByName("loader:start" | "loader:sixty" | "loader:cut" | "loader:expand-start" | "loader:end")` carry the timeline of every visit.

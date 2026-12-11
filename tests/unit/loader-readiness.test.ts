@@ -1,6 +1,12 @@
 import { expect, test } from "@playwright/test";
 import { CounterStepper, twoDigits } from "../../app/components/studio/loader/counter";
-import { Readiness } from "../../app/components/studio/loader/readiness";
+import {
+  GPU_PIPELINE_ITEMS,
+  GPU_PIPELINE_REPORT_TIMEOUT_MS,
+  GPU_PIPELINE_TIMEOUT_REASON,
+  Readiness,
+  type Timers,
+} from "../../app/components/studio/loader/readiness";
 import { parseLoaderParams } from "../../app/components/studio/loader/params";
 
 // Loader readiness orchestrator, counter stepper and test switches (loader stage 1).
@@ -224,6 +230,103 @@ test("at 60 Hz and above the wall-clock rule never adds a step", () => {
     }
     expect(steps).toBe(60);
   }
+});
+
+/** A clock that only moves when the test says so. */
+function fakeClock() {
+  let now = 0;
+  let nextId = 1;
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  const timers: Timers = {
+    setTimeout(fn, ms) {
+      const id = nextId++;
+      pending.set(id, { at: now + ms, fn });
+      return id;
+    },
+    clearTimeout(handle) {
+      pending.delete(handle as number);
+    },
+  };
+  return {
+    timers,
+    pendingCount: () => pending.size,
+    advance(ms: number) {
+      now += ms;
+      for (const [id, t] of [...pending]) {
+        if (t.at <= now) {
+          pending.delete(id);
+          t.fn();
+        }
+      }
+    },
+  };
+}
+
+function pipelineSet(log: (m: string) => void) {
+  const r = new Readiness(log);
+  r.register("fonts", 90);
+  for (const id of GPU_PIPELINE_ITEMS) r.register(id, 100);
+  r.seal();
+  return r;
+}
+
+test("a GPU pipeline that has not reported after 30 s fails and the loader finishes", () => {
+  const logs: string[] = [];
+  const clock = fakeClock();
+  const r = pipelineSet((m) => logs.push(m));
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.done("fonts");
+  r.done("koi");
+  clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS - 1);
+  expect(r.isReady()).toBe(false);
+  clock.advance(1);
+  expect(r.isReady()).toBe(true);
+  expect(r.counterTarget()).toBe(60);
+  expect(r.snapshot().failures).toEqual([{ id: "terrarium", reason: "no report after 30 s" }]);
+  expect(logs).toEqual(['[loader] readiness item "terrarium" failed: no report after 30 s']);
+  expect(clock.pendingCount()).toBe(0);
+});
+
+test("a pipeline reporting at 29 s is done, and the timer does not outlive the loader", () => {
+  const logs: string[] = [];
+  const clock = fakeClock();
+  const r = pipelineSet((m) => logs.push(m));
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.done("fonts");
+  r.done("koi");
+  clock.advance(29_000);
+  r.done("terrarium");
+  expect(r.isReady()).toBe(true);
+  expect(clock.pendingCount()).toBe(0); // cleared when ready
+  clock.advance(60_000);
+  expect(r.snapshot().failures).toEqual([]);
+  expect(logs).toEqual([]);
+});
+
+test("a late report after the timeout is ignored without error; only pipeline items time out", () => {
+  const clock = fakeClock();
+  const r = pipelineSet(quiet);
+  r.register("hero-particles", 560); // network-bound item: never timed out
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.done("fonts");
+  clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS);
+  expect(r.snapshot().items.find((i) => i.id === "koi")?.status).toBe("failed");
+  expect(r.snapshot().items.find((i) => i.id === "terrarium")?.status).toBe("failed");
+  expect(r.snapshot().items.find((i) => i.id === "hero-particles")?.status).toBe("pending");
+  expect(r.isReady()).toBe(false); // the particles are still loading: no cap on that
+  expect(() => {
+    r.done("koi");
+    r.fail("terrarium", "too late");
+  }).not.toThrow();
+  expect(r.snapshot().items.find((i) => i.id === "koi")?.status).toBe("failed");
+  r.done("hero-particles");
+  expect(r.isReady()).toBe(true);
+  // cancel before it fires leaves everything open
+  const clock2 = fakeClock();
+  const r2 = pipelineSet(quiet);
+  const cancel = r2.failIfOpenAfter(GPU_PIPELINE_ITEMS, 30_000, "x", clock2.timers);
+  cancel();
+  expect(clock2.pendingCount()).toBe(0);
 });
 
 test("two-digit text", () => {
