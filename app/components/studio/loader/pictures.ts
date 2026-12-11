@@ -4,9 +4,11 @@
  * The eight generated landscape pictures, in loop order, served as
  * `public/loader/<nn>-<slug>-<width>.avif` and `.webp` at 420, 840 and 1260 px
  * wide (already encoded at the served sizes by `tools/loader-pictures.mjs`).
- * `LOADER_SLUGS` mirrors `docs/perf/loader/source/manifest.json` (the manifest is
- * not fetched at runtime and not bundled); `tests/unit/loader-pictures.test.ts`
- * fails if the two differ.
+ * `LOADER_PICTURE_STEMS` is the one list that decides which manifest pictures the
+ * loader loops through, in order (`<nn>-<slug>`, `nn` being the manifest's
+ * `order`). Edit it here only; `tests/unit/loader-pictures.test.ts` checks every
+ * stem against `docs/perf/loader/source/manifest.json` and the files on disk.
+ * The manifest is not fetched at runtime and not bundled.
  *
  * Delivery: AVIF `<source>` with a WebP `<img>` fallback, `srcset` of the three
  * widths, `sizes` equal to the window's CSS width, `decoding="async"`, decoded
@@ -18,24 +20,23 @@
  */
 
 export interface LoaderPicture {
-  order: number;
-  slug: string;
+  stem: string;
   avifSrcSet: string;
   webpSrcSet: string;
   /** Mid-size WebP, the `<img>` `src`. */
   fallbackSrc: string;
 }
 
-export const LOADER_SLUGS = [
-  "lake-mist",
-  "pine-fog",
-  "cloud-sea",
-  "river-meadow",
-  "terraced-slopes",
-  "far-mountain",
-  "stone-stream",
-  "reed-pond",
-] as const;
+export const LOADER_PICTURE_STEMS: readonly string[] = [
+  "01-lake-mist",
+  "02-pine-fog",
+  "03-cloud-sea",
+  "04-river-meadow",
+  "05-terraced-slopes",
+  "06-far-mountain",
+  "07-stone-stream",
+  "08-reed-pond",
+];
 
 export const PICTURE_WIDTHS = [420, 840, 1260] as const;
 /** The window's CSS width (`loader.css`, `geometry.ts`). */
@@ -44,17 +45,16 @@ export const PICTURE_SIZES =
 /** Each picture stays this long (D16: about 1 to 2 seconds). */
 export const PICTURE_DWELL_MS = 1500;
 
-const url = (order: number, slug: string, width: number, ext: "avif" | "webp") =>
-  `/loader/${String(order).padStart(2, "0")}-${slug}-${width}.${ext}`;
-const srcSet = (order: number, slug: string, ext: "avif" | "webp") =>
-  PICTURE_WIDTHS.map((w) => `${url(order, slug, w, ext)} ${w}w`).join(", ");
+const url = (stem: string, width: number, ext: "avif" | "webp") =>
+  `/loader/${stem}-${width}.${ext}`;
+const srcSet = (stem: string, ext: "avif" | "webp") =>
+  PICTURE_WIDTHS.map((w) => `${url(stem, w, ext)} ${w}w`).join(", ");
 
-export const LOADER_PICTURES: readonly LoaderPicture[] = LOADER_SLUGS.map((slug, i) => ({
-  order: i + 1,
-  slug,
-  avifSrcSet: srcSet(i + 1, slug, "avif"),
-  webpSrcSet: srcSet(i + 1, slug, "webp"),
-  fallbackSrc: url(i + 1, slug, 840, "webp"),
+export const LOADER_PICTURES: readonly LoaderPicture[] = LOADER_PICTURE_STEMS.map((stem) => ({
+  stem,
+  avifSrcSet: srcSet(stem, "avif"),
+  webpSrcSet: srcSet(stem, "webp"),
+  fallbackSrc: url(stem, 840, "webp"),
 }));
 
 /** Fetch picture `i` at low priority and resolve once it is decoded. Rejects if it fails. */
