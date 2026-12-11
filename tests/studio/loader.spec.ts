@@ -36,6 +36,9 @@ const COUNTER_LOG_SCRIPT = () => {
 
 async function open(page: Page, query = "") {
   await page.goto(`/${query}`, { waitUntil: "commit" });
+  // After "commit" the document can still be empty: a wait for `[data-loader]` to be gone
+  // would pass before the loader's markup arrived and the test would run during the loader.
+  await page.waitForLoadState("domcontentloaded");
 }
 
 async function loaderState(page: Page): Promise<LoaderState> {
@@ -552,8 +555,16 @@ test.describe("loader", () => {
     const noiseDiff = await decodeStats(browser, without, noise);
     console.log(`[loader] with-loader vs skip: ${JSON.stringify(loaderDiff)}; skip vs skip (noise): ${JSON.stringify(noiseDiff)}`);
     expect(loaderDiff.size).toBe(true);
-    expect(loaderDiff.differing).toBeLessThanOrEqual(noiseDiff.differing);
-    expect(loaderDiff.maxDiff).toBeLessThanOrEqual(Math.max(noiseDiff.maxDiff, 0));
+    // A frozen page at rest in headless Chrome is not bit-stable: some runs of the SAME URL differ
+    // from each other by 1/255 on a few pixels up to a few thousand (the face-particle canvas and
+    // other GL layers, which `freeze` holds in time but not in float rounding; seen with the loader
+    // absent, the warm-up scheduler disabled and `without=hero-particles`). One skip-versus-skip run is
+    // too thin a noise sample, so the rule is: at most 1/255 anywhere (or the noise maximum, if
+    // larger) on no more than 0.05 % of the pixels (or the noise count, if larger). A loader
+    // leftover is a visible layer, which this still catches.
+    const allowedPixels = Math.max(noiseDiff.differing, Math.round(1440 * 844 * 0.0005));
+    expect(loaderDiff.differing).toBeLessThanOrEqual(allowedPixels);
+    expect(loaderDiff.maxDiff).toBeLessThanOrEqual(Math.max(noiseDiff.maxDiff, 1));
   });
 });
 
