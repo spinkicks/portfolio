@@ -537,15 +537,13 @@ if (isDedicatedWorker) {
   const workerSelf = self as unknown as DedicatedWorkerGlobalScope;
   let perf: WorkerPerf | null = null;
 
-  workerSelf.onmessage = (event: MessageEvent<AwardsMineralWorkerIn>) => {
-    const msg = event.data;
-    if (perf && perf.handle(msg)) return;
-    if (!msg || msg.type !== "synthesize") return;
-    if (holdForHooks(msg.hooks, event)) return;
-    if (msg.perf && !perf) {
-      perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
-    }
+  // One stone is a synchronous run of a few hundred ms; the worker yields to its
+  // event loop between the grain and each stone so its message handling (the
+  // perf registry, a terminate) is never held for the whole synthesis. The output
+  // is the same bytes in the same order.
+  const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+  const synthesize = async (msg: AwardsMineralWorkerIn & { type: "synthesize" }) => {
     let taskT0 = perf ? performance.now() : 0;
     const grain = synthesizeLimestoneGrain(msg.grainSize ?? 512);
     if (perf) perf.task("awards-arena:mineral:grain", performance.now() - taskT0);
@@ -560,6 +558,7 @@ if (isDedicatedWorker) {
     const rearSize = msg.rearSize ?? 512;
 
     for (let i = 0; i < msg.specs.length; i++) {
+      await yieldToEventLoop();
       if (perf) taskT0 = performance.now();
       const stone = synthesizeStoneMineralAssets(
         msg.specs[i],
@@ -592,5 +591,16 @@ if (isDedicatedWorker) {
     } else {
       workerSelf.postMessage(doneMsg);
     }
+  };
+
+  workerSelf.onmessage = (event: MessageEvent<AwardsMineralWorkerIn>) => {
+    const msg = event.data;
+    if (perf && perf.handle(msg)) return;
+    if (!msg || msg.type !== "synthesize") return;
+    if (holdForHooks(msg.hooks, event)) return;
+    if (msg.perf && !perf) {
+      perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
+    }
+    void synthesize(msg);
   };
 }

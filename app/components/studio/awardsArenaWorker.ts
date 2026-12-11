@@ -757,7 +757,10 @@ export async function createAwardsArenaEngine(
   let synthesisCompleted = false;
   const frontInlaysApplied = new Uint8Array(stones.length);
   let frontInlaysCount = 0;
-  let warmupRendered = false;
+  let hiddenRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  const rearOverlaysApplied = new Uint8Array(stones.length);
+  let rearOverlaysCount = 0;
+  let warmNotified = false;
 
   const scheduleRaf = (cb: (time: number) => void): number => {
     if (mode === "worker") {
@@ -1424,19 +1427,44 @@ export async function createAwardsArenaEngine(
     present();
   };
 
-  const maybeRenderOffscreenWarmup = () => {
-    if (
-      disposed ||
-      contextLost ||
-      isVisible ||
-      warmupRendered ||
-      !synthesisCompleted ||
-      frontInlaysCount < stones.length
-    ) {
-      return;
+  /** Synthesis, every front inlay and every rear overlay have been applied. */
+  const isFullyApplied = () =>
+    synthesisCompleted &&
+    frontInlaysCount >= stones.length &&
+    rearOverlaysCount >= stones.length;
+
+  const notifyWarmIfReady = () => {
+    if (warmNotified || !isFullyApplied()) return;
+    warmNotified = true;
+    options.onWarm?.();
+  };
+
+  /**
+   * While the arena is hidden (the warm-up builds it long before it scrolls into
+   * view) every piece that arrives is drawn once off screen, coalesced to one
+   * render per task. Each render uploads only the textures that are new, so the
+   * GPU work is spread over the seconds the pieces take to arrive instead of
+   * landing as one burst when the arena is first shown.
+   */
+  const requestHiddenRender = () => {
+    if (disposed || contextLost || isVisible || hiddenRenderTimer !== null) return;
+    hiddenRenderTimer = setTimeout(() => {
+      hiddenRenderTimer = null;
+      if (disposed || contextLost || isVisible) return;
+      renderOnce();
+      notifyWarmIfReady();
+    }, 0);
+  };
+
+  /** After any piece is applied: show it now when visible, else draw it off screen. */
+  const afterPieceApplied = () => {
+    if (disposed) return;
+    if (isVisible) {
+      if (rafId === 0) renderOnce();
+      notifyWarmIfReady();
+    } else {
+      requestHiddenRender();
     }
-    warmupRendered = true;
-    renderOnce();
   };
 
   const stopLoop = () => {
@@ -1575,9 +1603,7 @@ export async function createAwardsArenaEngine(
     }
     prevGrain.dispose();
 
-    if (isVisible && rafId === 0) {
-      renderOnce();
-    }
+    afterPieceApplied();
   };
 
   const applyStoneMineralPayload = (payload: StoneMineralPayload) => {
@@ -1647,9 +1673,7 @@ export async function createAwardsArenaEngine(
     );
     compositeStoneRearFace(m, rearStagingSurface);
 
-    if (isVisible && rafId === 0) {
-      renderOnce();
-    }
+    afterPieceApplied();
   };
 
   const onContextLost = (event: Event) => {
@@ -1729,11 +1753,7 @@ export async function createAwardsArenaEngine(
       fallbackMineralWorker = null;
     }
     if (disposed) return;
-    if (isVisible && rafId === 0) {
-      renderOnce();
-    } else {
-      maybeRenderOffscreenWarmup();
-    }
+    afterPieceApplied();
   };
 
   const runChunkedLocalSynthesis = () => {
@@ -1835,6 +1855,7 @@ export async function createAwardsArenaEngine(
           if (!settled && !prefersReducedMotion && !frozen) {
             wakeLoop();
           }
+          notifyWarmIfReady();
         }
       } else {
         stopLoop();
@@ -1893,11 +1914,7 @@ export async function createAwardsArenaEngine(
         frontInlaysCount += 1;
       }
 
-      if (isVisible && rafId === 0) {
-        renderOnce();
-      } else {
-        maybeRenderOffscreenWarmup();
-      }
+      afterPieceApplied();
     },
 
     applyRearOverlay(
@@ -1924,9 +1941,11 @@ export async function createAwardsArenaEngine(
 
       compositeStoneRearFace(m, rearStagingSurface);
 
-      if (isVisible && rafId === 0) {
-        renderOnce();
+      if (rearOverlaysApplied[index] === 0) {
+        rearOverlaysApplied[index] = 1;
+        rearOverlaysCount += 1;
       }
+      afterPieceApplied();
     },
 
     applyExternalLimestoneGrain(payload: LimestoneGrainPayload) {
@@ -2199,6 +2218,10 @@ export async function createAwardsArenaEngine(
         clearTimeout(synthTimer);
         synthTimer = null;
       }
+      if (hiddenRenderTimer !== null) {
+        clearTimeout(hiddenRenderTimer);
+        hiddenRenderTimer = null;
+      }
       if (fallbackMineralWorker) {
         fallbackMineralWorker.terminate();
         fallbackMineralWorker = null;
@@ -2311,6 +2334,10 @@ if (isDedicatedWorker) {
               grabbing,
               pointerId,
             };
+            workerSelf.postMessage(out);
+          },
+          onWarm: () => {
+            const out: AwardsArenaWorkerOut = { type: "warm" };
             workerSelf.postMessage(out);
           },
           isCancelled: () => workerDisposed,
