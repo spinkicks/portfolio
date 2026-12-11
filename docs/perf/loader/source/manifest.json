@@ -1,0 +1,338 @@
+{
+  "note": "P3-03. Served files: public/loader/<nn>-<slug>-<width>.(avif|webp), widths 420, 840, 1260. Inline the order and names; do not fetch this JSON at runtime.",
+  "widths": [
+    420,
+    840,
+    1260
+  ],
+  "pictures": [
+    {
+      "order": 1,
+      "slug": "lake-mist",
+      "source": "01-lake-mist.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 78,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 85,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 10131,
+          "webpBytes": 9876
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 37351,
+          "webpBytes": 36502
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 73535,
+          "webpBytes": 75768
+        }
+      }
+    },
+    {
+      "order": 2,
+      "slug": "pine-fog",
+      "source": "02-pine-fog.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 83,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 89,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9592,
+          "webpBytes": 10146
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 35977,
+          "webpBytes": 35450
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 67067,
+          "webpBytes": 68888
+        }
+      }
+    },
+    {
+      "order": 3,
+      "slug": "cloud-sea",
+      "source": "03-cloud-sea.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 88,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 90,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 11366,
+          "webpBytes": 11736
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 36016,
+          "webpBytes": 37262
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 65975,
+          "webpBytes": 72242
+        }
+      }
+    },
+    {
+      "order": 4,
+      "slug": "river-meadow",
+      "source": "04-river-meadow.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 78,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 86,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9005,
+          "webpBytes": 9262
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 37139,
+          "webpBytes": 36258
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 75653,
+          "webpBytes": 78804
+        }
+      }
+    },
+    {
+      "order": 5,
+      "slug": "terraced-slopes",
+      "source": "05-terraced-slopes.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 76,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 86,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9031,
+          "webpBytes": 9738
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 35792,
+          "webpBytes": 36296
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 70092,
+          "webpBytes": 77004
+        }
+      }
+    },
+    {
+      "order": 6,
+      "slug": "far-mountain",
+      "source": "06-far-mountain.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 92,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 93,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 9246,
+          "webpBytes": 9500
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 31920,
+          "webpBytes": 36648
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 63887,
+          "webpBytes": 74896
+        }
+      }
+    },
+    {
+      "order": 7,
+      "slug": "stone-stream",
+      "source": "07-stone-stream.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 70,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 82,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 10231,
+          "webpBytes": 10524
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 35996,
+          "webpBytes": 35652
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 65759,
+          "webpBytes": 69624
+        }
+      }
+    },
+    {
+      "order": 8,
+      "slug": "reed-pond",
+      "source": "08-reed-pond.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "generatorNativeSize": {
+        "width": 1672,
+        "height": 941
+      },
+      "avif": {
+        "quality": 84,
+        "bitdepth": 8
+      },
+      "webp": {
+        "quality": 88,
+        "budget840Bytes": 37500
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 11120,
+          "webpBytes": 10838
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 37346,
+          "webpBytes": 37350
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 69456,
+          "webpBytes": 71106
+        }
+      }
+    }
+  ]
+}
