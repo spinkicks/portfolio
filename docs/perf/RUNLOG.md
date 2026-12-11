@@ -16,9 +16,9 @@ Where the run stands. The orchestrator keeps this current; proofs for each task 
 | P0-05 follow-up 2 | Committed on `perf/lane-0-hooks`, not merged. Two size budgets missed (worker files 4,318 B over, first download +156 B); ruling waits for the verifier's per-visitor figures | `5be422f` | In progress |
 | P0-04 diagnostics overlay | Done, pushed | `d996929` (merge `1df1db2`) | Pass with follow-ups |
 | P0-03 follow-up 2 and P0-04 follow-ups (items 1 to 3 and 9 below) | Committed on `perf/lane-0-registry-2`, not merged | `6297495`, `ba6d913` | In progress |
-| P0-06 benchmark harness | Partly done on `perf/lane-0-harness`, not merged. The harness exists and its power-restore check passes, but no timing run was accepted: the machine was never quiet (13 to 44% background CPU against a 10% limit). Calibration, the noise floor and four self-test checks are held in `held/P0-06.md`. A crash-proof power restore is being added | `565447c` | Code review in progress |
+| P0-06 benchmark harness | Partly done on `perf/lane-0-harness`, not merged. The harness exists and its power-restore check passes, but no timing run was accepted: the machine was never quiet (13 to 44% background CPU against a 10% limit). Calibration, the noise floor and four self-test checks are held in `held/P0-06.md`. A crash-proof power restore is being added | `565447c` | Code review: NOT YET TRUSTWORTHY for frame metrics and comparisons (power handling mostly sound). Required fixes sent back |
 | P0-09 static guards | Done, pushed | `39d45d4` (merge `f35ce0d`) | Pass with follow-ups |
-| P0-09 follow-up (ruling O11) | In progress on `perf/lane-0-guards` | | |
+| P0-09 follow-up (ruling O11) | Committed on `perf/lane-0-guards`, not merged. A second commit scoping Tailwind to application sources is in progress | `6b0c628` | In progress |
 | P0-07 visual baselines | Waits for P0-06 | | |
 | P0-08 structural tests | Waits for P0-06 | | |
 | P0-10 baseline report | Waits for all of the above | | |
@@ -36,6 +36,14 @@ Measurement needs the machine to itself, so the rest of Phase 0 runs mostly one 
 
 After every agent report the orchestrator reads the processor cap with `powercfg` and confirms it is 100% on AC and on battery.
 
+## Findings so far
+
+- **Cold start-up gap.** 2.1 to 2.4 s with no particle frames on a cold load (item 4 below).
+- **The monolith shows about 90 presented frames per second on the 120 Hz display.** Most likely not jank: the koi pond and the terrarium each draw at about 60 Hz by a deliberate cap, and two such streams out of phase give that figure. To be settled by per-producer measurement (P0-06 ruling M1).
+- **Tailwind scans `tests/`, `docs/` and `eslint-rules/`.** Class-like text there can change the shipped CSS or break the build. Being fixed in the P0-09 lane.
+- **The bundler publishes the raw worker sources** as `static/media` files (9 files, about 287 KB). No speed cost; listed for the owner in P6-03.
+- **Two hot-path layout reads had no owning task**; assigned to P1-16 and P1-18.
+
 ## Open follow-ups
 
 These must close before Phase 0 ends.
@@ -48,6 +56,7 @@ These must close before Phase 0 ends.
 6. **After the hardened lock merges.** Remove landed scripts from `tests/perf/pending-scripts.json` (`test:unit`, `perf:budget`, the `perf:*` scripts), and regenerate the lint and CSS baselines after each lane merge with `node eslint-rules/collect-baseline.mjs`.
 7. **Lock.** Every checkout still runs the first lock (`4c9c6cf`): it never stops any process, has a rare takeover race between two holders, does not serve waiters in arrival order, and leaves processes behind after a hard kill. Round 3 replaces it. Until then, benchmarks that need a quiet machine run alone.
 9. **Overlay.** From its verification: a synchronous clipboard failure is uncaught; a 150 ms stall is nearly invisible in the panel; loops that run only during input read as jank; the "over" zone wording is sometimes inverted; the first updates after load cost 14 to 19 ms; phone landscape gets small buttons; the listener count varies between loads (a registry counting issue). In progress with item 1.
+10. **Benchmark harness (P0-06).** Review rulings M1 to M7, to be written into `MEASUREMENT.md` by the harness lane: smoothness per producer, never one page-wide frame count; frame cost per thread and per frame plus GPU time; comparisons refused when conditions differ; commits compared interleaved in one session; a sentinel workload as the quiet-machine gate; browsers launched without Playwright's rendering-related defaults; browser version recorded and cross-version comparisons refused.
 8. **`CONVENTIONS.md`.** Add the names from P0-09 and the hardened lock when they merge.
 
 ## Checkouts
@@ -61,7 +70,7 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | `wt-b` | `perf/lane-0-harness` | P0-06 |
 | `wt-c` | `perf/lane-0-guards` | P0-09 |
 | `lane-0-lock` | `perf/lane-0-lock` | Lock hardening |
-| `verify-2` | `perf/lane-0-hooks` | P0-05 follow-up 2 |
+| `verify-2` | detached (branch `perf/lane-0-hooks` holds P0-05 follow-up 2) | Verification (P0-09 follow-up) |
 | `verify` | detached | Verification (P0-05 follow-up 2) |
 | `verify-3` | detached | Verification (registry and overlay follow-ups) |
-| `verify-4` | detached | Review (P0-06 harness) |
+| `verify-4` | detached | Free |
