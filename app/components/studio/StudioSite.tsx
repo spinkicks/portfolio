@@ -3,14 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ConwestEditorialSection from "./ConwestEditorialSection";
 import CustomWindCursor from "./CustomWindCursor";
-import DavidBackdrop from "./DavidBackdrop";
 import FaceParticleStage from "./FaceParticleStage";
-import HeroBgD02AlpineHills from "./heroThemes/HeroBgD02AlpineHills";
+import {
+  DavidBinding,
+  HeroBgBinding,
+  MonolithBinding,
+} from "./heroBindings";
+import { createHeroSignals } from "./heroSignals";
 import HeroCopyEmail from "./HeroCopyEmail";
 import MonumentRidgelineFooter, {
   MONUMENT_FOOTER_RUNWAY_DVH,
 } from "./MonumentRidgelineFooter";
-import ScrollMonolithSection from "./ScrollMonolithSection";
 import SmoothScrollDamper from "./SmoothScrollDamper";
 import StudioLoader from "./loader/StudioLoader";
 import { reportHeroParticlesReady } from "./loader/items";
@@ -35,18 +38,20 @@ export default function StudioSite({
   onToTerminal: () => void;
   onToV0: () => void;
 }) {
+  // Hero pause and settle live in a per-mount store (not state): a flip re-renders only the
+  // bindings that read it, never this component or the sections below.
+  const [hero] = useState(createHeroSignals);
   // Loader: "active" until its expansion ends, then "released" while the withheld Hero parts
   // fade in, then "settled" (no loader state left on the page).
   const [loaderState, setLoaderState] = useState<"active" | "released" | "settled">("active");
-  const [settled, setSettled] = useState(false);
-  const [heroPaused, setHeroPaused] = useState(false);
   const handleHeroReady = useCallback(() => reportHeroParticlesReady(), []);
   const handleLoaderRelease = useCallback(() => setLoaderState("released"), []);
   const handleSettled = useCallback(() => {
-    setSettled(true);
+    hero.set("settled", true);
     if (PERF) markReady();
-  }, []);
+  }, [hero]);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
+  const heroZoneRef = useRef<HTMLDivElement>(null);
   // The koi pond and the terrarium start under the loader (not when it is skipped).
   const loaderUp = loaderState === "active" && !currentLoaderParams().skip;
 
@@ -63,7 +68,7 @@ export default function StudioSite({
     let heroVisible = true;
 
     const syncPaused = () => {
-      setHeroPaused(document.hidden || !heroVisible);
+      hero.set("paused", document.hidden || !heroVisible);
     };
 
     let observer: IntersectionObserver | null = null;
@@ -80,11 +85,32 @@ export default function StudioSite({
 
     document.addEventListener("visibilitychange", syncPaused);
 
+    // Covered: once the sentinel is 22% of a viewport past the top edge (the
+    // loops above paused at 98lvh), the Hero layers (`[data-hero-layer]`, see
+    // globals.css) leave compositing. They come back 22% of a viewport before
+    // the wave can uncover any pixel of them (about 96lvh), so a fast scroll up
+    // has the margin to repaint them first.
+    const zone = heroZoneRef.current;
+    let coverObserver: IntersectionObserver | null = null;
+    if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
+      coverObserver = new IntersectionObserver(
+        (entries) => {
+          const covered = !entries[entries.length - 1]?.isIntersecting;
+          if (covered) zone.setAttribute("data-hero-covered", "true");
+          else zone.removeAttribute("data-hero-covered");
+        },
+        { threshold: 0, rootMargin: "22% 0px 0px 0px" }
+      );
+      coverObserver.observe(sentinel);
+    }
+
     return () => {
       observer?.disconnect();
+      coverObserver?.disconnect();
+      zone?.removeAttribute("data-hero-covered");
       document.removeEventListener("visibilitychange", syncPaused);
     };
-  }, []);
+  }, [hero]);
 
   return (
     <div
@@ -101,7 +127,7 @@ export default function StudioSite({
       <SmoothScrollDamper />
       <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
-      <div data-zone="hero" className="relative z-0 h-[200lvh] w-full bg-[#041315]">
+      <div ref={heroZoneRef} data-zone="hero" className="relative z-0 h-[200lvh] w-full bg-[#041315]">
         {/* 98lvh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}
         <div
           ref={heroSentinelRef}
@@ -156,8 +182,8 @@ export default function StudioSite({
             />
           </div>
 
-          <HeroBgD02AlpineHills paused={heroPaused} settled={settled} />
-          <DavidBackdrop revealed={settled && loaderState !== "active"} />
+          <HeroBgBinding hero={hero} />
+          <DavidBinding hero={hero} loaderReleased={loaderState !== "active"} />
           <FaceParticleStage
             onReady={handleHeroReady}
             onSettled={handleSettled}
@@ -168,7 +194,7 @@ export default function StudioSite({
 
       {/* Novapharm liquid wave Koi Pond -> +15deg slanted crisp white paper Projects -> Recognition -> Conwest Editorial */}
       <div className="pointer-events-none relative z-10 -mt-[200lvh] w-full">
-        <ScrollMonolithSection heroSettled={settled} loaderUp={loaderUp} />
+        <MonolithBinding hero={hero} loaderUp={loaderUp} />
         <div className="pointer-events-none relative z-20 -mt-[200lvh]">
           <StudioSections />
           <div className="pointer-events-auto relative z-10 bg-white">

@@ -246,6 +246,12 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     start: () => void;
     stop: () => void;
   } | null>(null);
+  // Set by the parallax effect below. A pause flip calls these instead of
+  // tearing the effect down, so the listeners are registered once per mount.
+  const parallaxControlRef = useRef<{
+    pause: () => void;
+    resume: () => void;
+  } | null>(null);
   const parallaxStateRef = useRef({
     curY: 0,
     targetY: 0,
@@ -257,8 +263,10 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     pausedRef.current = paused;
     if (paused) {
       fogControlRef.current?.stop();
+      parallaxControlRef.current?.pause();
     } else {
       fogControlRef.current?.start();
+      parallaxControlRef.current?.resume();
     }
   }, [paused]);
 
@@ -304,30 +312,54 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       }
     };
 
-    if (!reduceMotion) {
-      const initialScroll = readScrollProgress();
-      parallaxStateRef.current.curScrollY = initialScroll;
-      parallaxStateRef.current.targetScrollY = initialScroll;
-    }
+    // Snap the scroll state to the live scroll position and apply the rest
+    // overscan transforms. Runs at mount and on every pause or resume flip: the
+    // effect used to be rebuilt on `[paused]` and did exactly this each time, on
+    // every path (including `?without=hero-plates` and the software tier).
+    const resnap = () => {
+      lastVw = window.innerWidth || 0;
+      vh = window.innerHeight || 900;
+      reduceMotion = motionQuery.matches;
+      if (!reduceMotion) {
+        const initialScroll = readScrollProgress();
+        parallaxStateRef.current.curScrollY = initialScroll;
+        parallaxStateRef.current.targetScrollY = initialScroll;
+      }
+      applyTransforms(
+        reduceMotion ? 0 : parallaxStateRef.current.curY,
+        reduceMotion ? 0 : parallaxStateRef.current.curScrollY
+      );
+    };
+    resnap();
 
-    // Initialize rest overscan transforms immediately
-    applyTransforms(
-      reduceMotion ? 0 : parallaxStateRef.current.curY,
-      reduceMotion ? 0 : parallaxStateRef.current.curScrollY
-    );
+    // Set by the full path below; stays null on the early-return paths.
+    let wakeNow: (() => void) | null = null;
+    let pauseNow: (() => void) | null = null;
+    parallaxControlRef.current = {
+      pause: () => {
+        pauseNow?.();
+        resnap();
+      },
+      resume: () => {
+        resnap();
+        wakeNow?.();
+      },
+    };
 
     // `?without=hero-plates`: rest transforms only, no parallax effect (P0-05).
-    if (!layerEnabled("hero-plates")) return;
+    if (!layerEnabled("hero-plates")) {
+      return () => {
+        parallaxControlRef.current = null;
+      };
+    }
 
     if (getClientGpuTier() === "software") {
       for (const el of getLayerEls()) {
         if (el) el.style.willChange = "auto";
       }
-      return;
-    }
-
-    if (paused) {
-      return;
+      return () => {
+        parallaxControlRef.current = null;
+      };
     }
 
     const tickProbe = loopProbe({ id: "hero-plates:parallax", layer: "hero-plates" });
@@ -386,6 +418,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     };
 
     const onPointerLeave = () => {
+      if (pausedRef.current) return;
       parallaxStateRef.current.targetY = 0;
       wake();
     };
@@ -435,16 +468,26 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
     window.addEventListener("resize", onResize, { passive: true });
     motionQuery.addEventListener("change", onMotionChange);
 
-    // Resume smoothly if parallax was mid-flight when unpaused
     const st = parallaxStateRef.current;
-    if (
+    const isMidFlight = () =>
       Math.abs(st.targetY - st.curY) > 0.0005 ||
-      Math.abs(st.targetScrollY - st.curScrollY) > 0.0005
-    ) {
-      wake();
-    }
+      Math.abs(st.targetScrollY - st.curScrollY) > 0.0005;
+
+    pauseNow = () => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      tickProbe.setActive(false);
+    };
+    // Resume smoothly if the parallax was mid-flight when unpaused
+    wakeNow = () => {
+      if (isMidFlight()) wake();
+    };
+    if (isMidFlight()) wake();
 
     return () => {
+      parallaxControlRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
       tickProbe.setActive(false);
       window.removeEventListener("pointermove", onPointerMove);
@@ -453,7 +496,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       window.removeEventListener("resize", onResize);
       motionQuery.removeEventListener("change", onMotionChange);
     };
-  }, [paused]);
+  }, []);
 
   // Lightweight procedural WebGL2 (with 2D fallback) drifting valley fog canvas
   // Deferred 1 RAF after hero mount so hero imagery paints instantaneously first;
@@ -900,6 +943,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       {/* Rear atmospheric landscape (z-0): sits behind DAVID (z-[2]) and David's particle bust (z-10) */}
       <div
         aria-hidden="true"
+        data-hero-layer=""
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
       >
         {/* Layer 1: Pale periwinkle dawn sky + live volumetric drifting clouds behind far alpine ridge (0.25x parallax) */}
@@ -998,6 +1042,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       {/* Foreground depth plane (z-20): rises cleanly IN FRONT OF David's lower blazer + drifting valley fog */}
       <div
         aria-hidden="true"
+        data-hero-layer=""
         className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none"
       >
         {/* Layer 4: Closer foreground sunlit emerald hill ridge framing David's lower chest (2.5x parallax) */}

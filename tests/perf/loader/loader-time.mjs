@@ -5,7 +5,7 @@
 // A healthy reveal: "end" about 1.55 s after "sixty", and no frame gap after "sixty".
 // Usage (the site must already be served; headless Chrome with the real GPU):
 //   REPO=<repo root> PERF_BASE_URL=http://127.0.0.1:<port> node tests/perf/loader/loader-time.mjs
-// Env: ONLY_FIRST=1 (first visit only), EXTRA="&without=koi,terrarium" (appended to the URL).
+// Env: CDP_PORT=<n> (Chrome debugging port, default 9377). ONLY_FIRST=1 (first visit only), EXTRA="&without=koi,terrarium" (appended to the URL).
 // Env: PHONE=1 (412x915 at DPR 2.625). Each visit also prints one SUMMARY line: ready, sixty, end, end-sixty, the item that finished last, gaps after sixty.
 // Env: CDP_PORT (default 9377): the browser's debugging port. Two runs at once need different ports, or both attach to the same browser.
 // Pass "headed" as the last argument for a visible window. Closes only the Chrome it started.
