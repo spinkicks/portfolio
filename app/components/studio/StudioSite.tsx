@@ -3,16 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ConwestEditorialSection from "./ConwestEditorialSection";
 import CustomWindCursor from "./CustomWindCursor";
-import DavidBackdrop from "./DavidBackdrop";
 import FaceParticleStage from "./FaceParticleStage";
-import HeroBgD02AlpineHills from "./heroThemes/HeroBgD02AlpineHills";
+import {
+  CurtainBinding,
+  DavidBinding,
+  HeroBgBinding,
+  MonolithBinding,
+} from "./heroBindings";
+import { createHeroSignals } from "./heroSignals";
 import HeroCopyEmail from "./HeroCopyEmail";
 import MonumentRidgelineFooter, {
   MONUMENT_FOOTER_RUNWAY_DVH,
 } from "./MonumentRidgelineFooter";
-import ScrollMonolithSection from "./ScrollMonolithSection";
 import SmoothScrollDamper from "./SmoothScrollDamper";
-import StudioEntryCurtain from "./StudioEntryCurtain";
 import StudioSections from "./StudioSections";
 import { identity } from "./studioData";
 import VersionSwitcher, { type PortfolioVersion } from "../VersionSwitcher";
@@ -41,15 +44,14 @@ export default function StudioSite({
   onToTerminal: () => void;
   onToV0: () => void;
 }) {
-  const [heroParticlesReady, setHeroParticlesReady] = useState(false);
-  const [heroVisualsReady, setHeroVisualsReady] = useState(false);
-  const [settled, setSettled] = useState(false);
-  const [heroPaused, setHeroPaused] = useState(false);
-  const handleHeroReady = useCallback(() => setHeroParticlesReady(true), []);
+  // Hero flags live in a per-mount store (not state): a flip re-renders only the
+  // bindings that read it, never this component or the sections below.
+  const [hero] = useState(createHeroSignals);
+  const handleHeroReady = useCallback(() => hero.set("particlesReady", true), [hero]);
   const handleSettled = useCallback(() => {
-    setSettled(true);
+    hero.set("settled", true);
     if (PERF) markReady();
-  }, []);
+  }, [hero]);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
 
   // Decode fonts & Hero alpine imagery cleanly before lifting entry curtain
@@ -74,17 +76,17 @@ export default function StudioSite({
     const plates = layerEnabled("hero-plates") ? HERO_D02_URLS.map(decodeImg) : [];
     Promise.all([fontsP, ...plates]).then(
       () => {
-        if (!cancelled) setHeroVisualsReady(true);
+        if (!cancelled) hero.set("visualsReady", true);
       },
       () => {
-        if (!cancelled) setHeroVisualsReady(true);
+        if (!cancelled) hero.set("visualsReady", true);
       }
     );
 
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [hero]);
 
   // Pause Hero parallax & valley fog GPU loops at 0% the instant the liquid wave covers the Hero or tab hides
   useEffect(() => {
@@ -92,7 +94,7 @@ export default function StudioSite({
     let heroVisible = true;
 
     const syncPaused = () => {
-      setHeroPaused(document.hidden || !heroVisible);
+      hero.set("paused", document.hidden || !heroVisible);
     };
 
     let observer: IntersectionObserver | null = null;
@@ -113,14 +115,14 @@ export default function StudioSite({
       observer?.disconnect();
       document.removeEventListener("visibilitychange", syncPaused);
     };
-  }, []);
+  }, [hero]);
 
   return (
     <div
       data-no-nested-scroll="true"
       className="relative min-h-screen w-full overflow-x-clip bg-[#F7F4EC] text-[#0A0B0F]"
     >
-      <StudioEntryCurtain ready={heroParticlesReady && heroVisualsReady} />
+      <CurtainBinding hero={hero} />
       <SmoothScrollDamper />
       <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
@@ -170,8 +172,8 @@ export default function StudioSite({
             />
           </div>
 
-          <HeroBgD02AlpineHills paused={heroPaused} settled={settled} />
-          <DavidBackdrop revealed={settled} />
+          <HeroBgBinding hero={hero} />
+          <DavidBinding hero={hero} />
           <FaceParticleStage
             onReady={handleHeroReady}
             onSettled={handleSettled}
@@ -182,7 +184,7 @@ export default function StudioSite({
 
       {/* Novapharm liquid wave Koi Pond -> +15deg slanted crisp white paper Projects -> Recognition -> Conwest Editorial */}
       <div className="pointer-events-none relative z-10 -mt-[200lvh] w-full">
-        <ScrollMonolithSection heroSettled={settled} />
+        <MonolithBinding hero={hero} />
         <div className="pointer-events-none relative z-20 -mt-[200lvh]">
           <StudioSections />
           <div className="pointer-events-auto relative z-10 bg-white">
