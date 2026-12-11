@@ -234,7 +234,7 @@ const RDF_CSS = `
   outline: 1px solid var(--rdf-accent); outline-offset: 4px; border-radius: 3px;
 }
 
-.rdf-scene { position: relative; z-index: 1; width: 100%; margin-top: -14px; overflow: hidden; }
+.rdf-scene { position: relative; z-index: 1; width: 100%; margin-top: -14px; overflow: hidden; touch-action: pan-y; }
 .rdf-scene canvas {
   position: absolute; left: 0; bottom: 0; display: block; max-width: none;
   image-rendering: pixelated; image-rendering: crisp-edges;
@@ -975,21 +975,13 @@ export default function RidgelineDitherFooter({
     stopRef.current = stop;
     refreshRectsRef.current = updateCachedRects;
 
-    const onEnter = () => {
-      updateCachedRects();
-    };
-
-    const onMove = (e: PointerEvent) => {
-      if (e.pointerType === "touch") return;
-      if (revealActiveRef.current === false) return;
-      const o = opts.current;
-      if (!o.interactive && !o.altimeter) return;
+    const applyPointerCoords = (clientX: number, clientY: number) => {
       pt =
         rootRect.width > 0
-          ? ((e.clientX - rootRect.left) / rootRect.width) * 2 - 1
+          ? ((clientX - rootRect.left) / rootRect.width) * 2 - 1
           : 0;
-      const lx = (e.clientX - sceneRect.left) / p;
-      const ly = (e.clientY - sceneRect.top) / p;
+      const lx = (clientX - sceneRect.left) / p;
+      const ly = (clientY - sceneRect.top) / p;
       const was = inside;
       inside = lx >= 0 && ly >= 0 && lx < cols && ly < rows;
       tx = lx;
@@ -1002,6 +994,18 @@ export default function RidgelineDitherFooter({
         revealAt.current === null ? -1 : performance.now() - revealAt.current;
       updateAltimeter(age);
       wake();
+    };
+
+    const onEnter = () => {
+      updateCachedRects();
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      if (revealActiveRef.current === false) return;
+      const o = opts.current;
+      if (!o.interactive && !o.altimeter) return;
+      applyPointerCoords(e.clientX, e.clientY);
     };
 
     const onLeave = () => {
@@ -1018,6 +1022,116 @@ export default function RidgelineDitherFooter({
       if ((e.target as HTMLElement).closest("a,button")) return;
       // A gust blows the mist away from whichever side was clicked.
       windV += tx < cols / 2 ? 1.4 : -1.4;
+      wake();
+    };
+
+    let touchActive = false;
+    let touchId = -1;
+    let touchStartX = 0;
+    let touchStartY = 0;
+    let touchIntent: "none" | "interact" | "scroll" = "none";
+    let touchDragged = false;
+    let touchDownInScene = false;
+    let touchHoldTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTouchHoldTimer = () => {
+      if (touchHoldTimer !== null) {
+        clearTimeout(touchHoldTimer);
+        touchHoldTimer = null;
+      }
+    };
+
+    const findTrackedTouch = (touches: TouchList): Touch | null => {
+      for (let i = 0; i < touches.length; i++) {
+        if (touches[i].identifier === touchId) return touches[i];
+      }
+      return null;
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (revealActiveRef.current === false || e.touches.length !== 1) return;
+      const o = opts.current;
+      if (!o.interactive && !o.altimeter) return;
+      if ((e.target as HTMLElement | null)?.closest("a, button")) return;
+
+      updateCachedRects();
+      clearTouchHoldTimer();
+
+      const t = e.touches[0];
+      touchActive = true;
+      touchId = t.identifier;
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+      touchIntent = "none";
+      touchDragged = false;
+
+      applyPointerCoords(t.clientX, t.clientY);
+      touchDownInScene = inside;
+
+      if (inside) {
+        touchHoldTimer = setTimeout(() => {
+          touchHoldTimer = null;
+          if (touchActive && touchIntent === "none") {
+            touchIntent = "interact";
+          }
+        }, 140);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!touchActive || touchIntent === "scroll") return;
+      const t = findTrackedTouch(e.touches);
+      if (!t) return;
+
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+
+      if (touchIntent === "none" && Math.hypot(dx, dy) >= 7) {
+        clearTouchHoldTimer();
+        if (Math.abs(dy) > Math.abs(dx) * 1.15) {
+          touchIntent = "scroll";
+          pt = 0;
+          inside = false;
+          hideAltimeter();
+          wake();
+          return;
+        }
+        touchIntent = "interact";
+        touchDragged = true;
+        if (e.cancelable) e.preventDefault();
+      }
+
+      if (touchIntent === "interact") {
+        if (e.cancelable) e.preventDefault();
+        touchDragged = true;
+        applyPointerCoords(t.clientX, t.clientY);
+      }
+    };
+
+    const onTouchEndOrCancel = (e: TouchEvent) => {
+      if (!touchActive) return;
+      const t = findTrackedTouch(e.changedTouches);
+      if (!t) return;
+
+      clearTouchHoldTimer();
+      touchActive = false;
+      touchId = -1;
+
+      if (
+        e.type === "touchend" &&
+        !touchDragged &&
+        touchIntent !== "scroll" &&
+        touchDownInScene &&
+        opts.current.interactive &&
+        !reduced
+      ) {
+        windV += tx < cols / 2 ? 1.4 : -1.4;
+      }
+
+      touchIntent = "none";
+      pt = 0;
+      inside = false;
+      hideAltimeter();
       wake();
     };
 
@@ -1068,6 +1182,10 @@ export default function RidgelineDitherFooter({
     root.addEventListener("pointermove", onMove);
     root.addEventListener("pointerleave", onLeave);
     root.addEventListener("pointerdown", onDown);
+    root.addEventListener("touchstart", onTouchStart, { passive: true });
+    root.addEventListener("touchmove", onTouchMove, { passive: false });
+    root.addEventListener("touchend", onTouchEndOrCancel, { passive: true });
+    root.addEventListener("touchcancel", onTouchEndOrCancel, { passive: true });
     window.addEventListener("resize", onResize, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
     canvas.addEventListener("webglcontextlost", onContextLost);
@@ -1099,6 +1217,7 @@ export default function RidgelineDitherFooter({
     io.observe(root);
 
     return () => {
+      clearTouchHoldTimer();
       stop();
       wakeRef.current = null;
       stopRef.current = null;
@@ -1109,6 +1228,10 @@ export default function RidgelineDitherFooter({
       root.removeEventListener("pointermove", onMove);
       root.removeEventListener("pointerleave", onLeave);
       root.removeEventListener("pointerdown", onDown);
+      root.removeEventListener("touchstart", onTouchStart);
+      root.removeEventListener("touchmove", onTouchMove);
+      root.removeEventListener("touchend", onTouchEndOrCancel);
+      root.removeEventListener("touchcancel", onTouchEndOrCancel);
       window.removeEventListener("resize", onResize);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       canvas.removeEventListener("webglcontextlost", onContextLost);

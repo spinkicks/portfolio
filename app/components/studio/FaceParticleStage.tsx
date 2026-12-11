@@ -107,6 +107,123 @@ function getOrCreateWorkerBridge(
   }
 }
 
+type HeroBounds = { left: number; top: number; w: number; h: number };
+
+function attachHeroTouchControls(
+  canvas: HTMLCanvasElement,
+  getBounds: () => HeroBounds,
+  isHeroActive: () => boolean,
+  onPointer: (ndcX: number, ndcY: number, active: boolean) => void,
+  onHeld: (held: boolean) => void
+): () => void {
+  let active = false;
+  let touchId = -1;
+  let startX = 0;
+  let startY = 0;
+  let intent: "none" | "interact" | "scroll" = "none";
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearHoldTimer = () => {
+    if (holdTimer !== null) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  };
+
+  const findTrackedTouch = (touches: TouchList): Touch | null => {
+    for (let i = 0; i < touches.length; i++) {
+      if (touches[i].identifier === touchId) return touches[i];
+    }
+    return null;
+  };
+
+  const sendTouchNdc = (clientX: number, clientY: number) => {
+    const { left, top, w, h } = getBounds();
+    if (w <= 0 || h <= 0) return;
+    const u = (clientX - left) / w;
+    const v = (clientY - top) / h;
+    const inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
+    onPointer(u * 2 - 1, 1 - v * 2, inside);
+  };
+
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 1 || !isHeroActive()) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("a, button")) return;
+
+    const t = e.touches[0];
+    clearHoldTimer();
+    active = true;
+    touchId = t.identifier;
+    startX = t.clientX;
+    startY = t.clientY;
+    intent = "none";
+    sendTouchNdc(t.clientX, t.clientY);
+
+    if (window.scrollY < Math.max(48, getBounds().h * 0.15)) {
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        if (active && intent === "none" && isHeroActive()) {
+          intent = "interact";
+          onHeld(true);
+        }
+      }, 150);
+    }
+  };
+
+  const onTouchMove = (e: TouchEvent) => {
+    if (!active) return;
+    const t = findTrackedTouch(e.touches);
+    if (!t) return;
+
+    const dx = t.clientX - startX;
+    const dy = t.clientY - startY;
+
+    if (intent === "none" && Math.hypot(dx, dy) >= 7) {
+      clearHoldTimer();
+      if (
+        Math.abs(dy) > Math.abs(dx) * 1.15 ||
+        window.scrollY >= Math.max(48, getBounds().h * 0.15)
+      ) {
+        intent = "scroll";
+      } else {
+        intent = "interact";
+        if (e.cancelable) e.preventDefault();
+      }
+    } else if (intent === "interact") {
+      if (e.cancelable) e.preventDefault();
+    }
+
+    sendTouchNdc(t.clientX, t.clientY);
+  };
+
+  const onTouchEndOrCancel = (e: TouchEvent) => {
+    if (!active) return;
+    const t = findTrackedTouch(e.changedTouches);
+    if (!t) return;
+
+    clearHoldTimer();
+    active = false;
+    touchId = -1;
+    intent = "none";
+    onHeld(false);
+    onPointer(0, 0, false);
+  };
+
+  canvas.addEventListener("touchstart", onTouchStart, { passive: true });
+  canvas.addEventListener("touchmove", onTouchMove, { passive: false });
+  canvas.addEventListener("touchend", onTouchEndOrCancel, { passive: true });
+  canvas.addEventListener("touchcancel", onTouchEndOrCancel, { passive: true });
+
+  return () => {
+    clearHoldTimer();
+    canvas.removeEventListener("touchstart", onTouchStart);
+    canvas.removeEventListener("touchmove", onTouchMove);
+    canvas.removeEventListener("touchend", onTouchEndOrCancel);
+    canvas.removeEventListener("touchcancel", onTouchEndOrCancel);
+  };
+}
+
 export default function FaceParticleStage({
   onReady,
   onSettled,
@@ -197,6 +314,7 @@ export default function FaceParticleStage({
         post({ type: "visibility", hidden: document.hidden || !heroVisible });
 
       const sendPointer = (e: PointerEvent) => {
+        if (e.pointerType === "touch") return;
         if (!heroVisible || cachedW <= 0 || cachedH <= 0) return;
         const u = (e.clientX - cachedLeft) / cachedW;
         const v = (e.clientY - cachedTop) / cachedH;
@@ -205,6 +323,7 @@ export default function FaceParticleStage({
       };
 
       const onPointerDown = (e: PointerEvent) => {
+        if (e.pointerType === "touch") return;
         if (!heroVisible || e.button !== 0) return;
         const target = e.target as HTMLElement | null;
         if (target?.closest("a, button")) return;
@@ -220,7 +339,11 @@ export default function FaceParticleStage({
         post({ type: "held", held: true });
       };
 
-      const onPointerUp = () => post({ type: "held", held: false });
+      const onPointerUp = (e: PointerEvent) => {
+        if (e.pointerType === "touch") return;
+        post({ type: "held", held: false });
+      };
+      const onWindowBlur = () => post({ type: "held", held: false });
       const onPointerLeave = () =>
         post({ type: "pointer", ndcX: 0, ndcY: 0, active: false });
       const onVisibility = () => syncVisibility();
@@ -228,6 +351,14 @@ export default function FaceParticleStage({
         post({ type: "reduceMotion", reduceMotion: e.matches });
 
       sendResize();
+
+      const detachTouch = attachHeroTouchControls(
+        canvas,
+        () => ({ left: cachedLeft, top: cachedTop, w: cachedW, h: cachedH }),
+        () => heroVisible && !document.hidden,
+        (ndcX, ndcY, active) => post({ type: "pointer", ndcX, ndcY, active }),
+        (held) => post({ type: "held", held })
+      );
 
       const observer = new ResizeObserver(sendResize);
       observer.observe(canvas);
@@ -247,7 +378,7 @@ export default function FaceParticleStage({
       window.addEventListener("pointerdown", onPointerDown, { passive: true });
       window.addEventListener("pointerup", onPointerUp, { passive: true });
       window.addEventListener("pointercancel", onPointerUp, { passive: true });
-      window.addEventListener("blur", onPointerUp);
+      window.addEventListener("blur", onWindowBlur);
       document.addEventListener("pointerleave", onPointerLeave);
       document.addEventListener("visibilitychange", onVisibility);
       motionQuery.addEventListener("change", onMotionChange);
@@ -255,13 +386,14 @@ export default function FaceParticleStage({
       return () => {
         fontsCancelled = true;
         bridge.onMessage = null;
+        detachTouch();
         observer.disconnect();
         visibilityObserver.disconnect();
         window.removeEventListener("pointermove", sendPointer);
         window.removeEventListener("pointerdown", onPointerDown);
         window.removeEventListener("pointerup", onPointerUp);
         window.removeEventListener("pointercancel", onPointerUp);
-        window.removeEventListener("blur", onPointerUp);
+        window.removeEventListener("blur", onWindowBlur);
         document.removeEventListener("pointerleave", onPointerLeave);
         document.removeEventListener("visibilitychange", onVisibility);
         motionQuery.removeEventListener("change", onMotionChange);
@@ -283,7 +415,17 @@ export default function FaceParticleStage({
     let lastTime = 0;
     let cloudData: PointCloudData | null = null;
 
+    let cachedLeft = 0;
+    let cachedTop = 0;
+    let cachedW = canvas.clientWidth || window.innerWidth;
+    let cachedH = canvas.clientHeight || window.innerHeight;
+
     const applyResize = () => {
+      const rect = canvas.getBoundingClientRect();
+      cachedLeft = rect.left;
+      cachedTop = rect.top;
+      cachedW = rect.width || window.innerWidth;
+      cachedH = rect.height || window.innerHeight;
       if (!engine) return;
       engine.resize(canvas.clientWidth, canvas.clientHeight, window.devicePixelRatio || 1);
       if (reduceMotion) engine.step(0.016);
@@ -350,16 +492,16 @@ export default function FaceParticleStage({
       .catch(() => {});
 
     const updatePointer = (e: PointerEvent) => {
-      if (!engine) return;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const u = (e.clientX - rect.left) / rect.width;
-      const v = (e.clientY - rect.top) / rect.height;
+      if (e.pointerType === "touch") return;
+      if (!engine || cachedW <= 0 || cachedH <= 0) return;
+      const u = (e.clientX - cachedLeft) / cachedW;
+      const v = (e.clientY - cachedTop) / cachedH;
       const inside = u >= 0 && u <= 1 && v >= 0 && v <= 1;
       engine.setPointerNdc(u * 2 - 1, 1 - v * 2, inside);
     };
 
     const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       if (!engine || e.button !== 0) return;
       const target = e.target as HTMLElement | null;
       if (target?.closest("a, button")) return;
@@ -367,7 +509,11 @@ export default function FaceParticleStage({
       engine.setPointerHeld(true);
     };
 
-    const onPointerUp = () => engine?.setPointerHeld(false);
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
+      engine?.setPointerHeld(false);
+    };
+    const onWindowBlur = () => engine?.setPointerHeld(false);
     const onPointerLeave = () => engine?.setPointerNdc(0, 0, false);
     const onVisibility = () => {
       if (document.hidden) {
@@ -397,13 +543,21 @@ export default function FaceParticleStage({
       if (cloudData && !disposed) initEngine(cloudData);
     };
 
+    const detachTouch = attachHeroTouchControls(
+      canvas,
+      () => ({ left: cachedLeft, top: cachedTop, w: cachedW, h: cachedH }),
+      () => Boolean(engine) && !document.hidden,
+      (ndcX, ndcY, active) => engine?.setPointerNdc(ndcX, ndcY, active),
+      (held) => engine?.setPointerHeld(held)
+    );
+
     const observer = new ResizeObserver(applyResize);
     observer.observe(canvas);
     window.addEventListener("pointermove", updatePointer, { passive: true });
     window.addEventListener("pointerdown", onPointerDown, { passive: true });
     window.addEventListener("pointerup", onPointerUp, { passive: true });
     window.addEventListener("pointercancel", onPointerUp, { passive: true });
-    window.addEventListener("blur", onPointerUp);
+    window.addEventListener("blur", onWindowBlur);
     document.addEventListener("pointerleave", onPointerLeave);
     document.addEventListener("visibilitychange", onVisibility);
     motionQuery.addEventListener("change", onMotionChange);
@@ -412,13 +566,14 @@ export default function FaceParticleStage({
 
     return () => {
       disposed = true;
+      detachTouch();
       stopLoop();
       observer.disconnect();
       window.removeEventListener("pointermove", updatePointer);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", onPointerUp);
-      window.removeEventListener("blur", onPointerUp);
+      window.removeEventListener("blur", onWindowBlur);
       document.removeEventListener("pointerleave", onPointerLeave);
       document.removeEventListener("visibilitychange", onVisibility);
       motionQuery.removeEventListener("change", onMotionChange);
@@ -432,7 +587,7 @@ export default function FaceParticleStage({
     <canvas
       ref={canvasRef}
       aria-label="Interactive 90,000-particle portrait"
-      className="absolute inset-0 z-10 block h-full w-full select-none bg-transparent"
+      className="absolute inset-0 z-10 block h-full w-full touch-pan-y select-none bg-transparent"
     />
   );
 }
