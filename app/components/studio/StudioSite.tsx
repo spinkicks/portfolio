@@ -53,6 +53,7 @@ export default function StudioSite({
     if (PERF) markReady();
   }, [hero]);
   const heroSentinelRef = useRef<HTMLDivElement>(null);
+  const heroZoneRef = useRef<HTMLDivElement>(null);
 
   // Decode fonts & Hero alpine imagery cleanly before lifting entry curtain
   useEffect(() => {
@@ -111,8 +112,29 @@ export default function StudioSite({
 
     document.addEventListener("visibilitychange", syncPaused);
 
+    // Covered: once the sentinel is 22% of a viewport past the top edge (the
+    // loops above paused at 98lvh), the Hero layers (`[data-hero-layer]`, see
+    // globals.css) leave compositing. They come back 22% of a viewport before
+    // the wave can uncover any pixel of them (about 96lvh), so a fast scroll up
+    // has the margin to repaint them first.
+    const zone = heroZoneRef.current;
+    let coverObserver: IntersectionObserver | null = null;
+    if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
+      coverObserver = new IntersectionObserver(
+        (entries) => {
+          const covered = !entries[entries.length - 1]?.isIntersecting;
+          if (covered) zone.setAttribute("data-hero-covered", "true");
+          else zone.removeAttribute("data-hero-covered");
+        },
+        { threshold: 0, rootMargin: "22% 0px 0px 0px" }
+      );
+      coverObserver.observe(sentinel);
+    }
+
     return () => {
       observer?.disconnect();
+      coverObserver?.disconnect();
+      zone?.removeAttribute("data-hero-covered");
       document.removeEventListener("visibilitychange", syncPaused);
     };
   }, [hero]);
@@ -126,7 +148,7 @@ export default function StudioSite({
       <SmoothScrollDamper />
       <CustomWindCursor />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
-      <div data-zone="hero" className="relative z-0 h-[200lvh] w-full bg-[#041315]">
+      <div ref={heroZoneRef} data-zone="hero" className="relative z-0 h-[200lvh] w-full bg-[#041315]">
         {/* 98lvh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}
         <div
           ref={heroSentinelRef}

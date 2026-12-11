@@ -943,6 +943,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       {/* Rear atmospheric landscape (z-0): sits behind DAVID (z-[2]) and David's particle bust (z-10) */}
       <div
         aria-hidden="true"
+        data-hero-layer=""
         className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
       >
         {/* Layer 1: Pale periwinkle dawn sky + live volumetric drifting clouds behind far alpine ridge (0.25x parallax) */}
@@ -1041,6 +1042,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       {/* Foreground depth plane (z-20): rises cleanly IN FRONT OF David's lower blazer + drifting valley fog */}
       <div
         aria-hidden="true"
+        data-hero-layer=""
         className="pointer-events-none absolute inset-0 z-20 overflow-hidden select-none"
       >
         {/* Layer 4: Closer foreground sunlit emerald hill ridge framing David's lower chest (2.5x parallax) */}
