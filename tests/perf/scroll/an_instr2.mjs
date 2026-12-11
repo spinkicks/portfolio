@@ -10,7 +10,7 @@ const ZR = [["hero",0,1700],["monolith",1700,3200],["featured",3200,6600],["gall
 const zoneOf = (y) => ZR.find((z) => y >= z[1] && y < z[2])[0];
 export function analyse(f) {
   const r = JSON.parse(fs.readFileSync(f, "utf8"));
-  const o = r.rec.origin; const sc = r.maxY ? r.maxY / 12466 : 1; // zone ranges are defined for a 1440x844 viewport (max scroll 12466); other viewports are normalised
+  const o = r.rec.origin; const sc = process.env.NOSCALE ? 1 : r.maxY ? r.maxY / 12466 : 1; // zone ranges are defined for a 1440x844 viewport (max scroll 12466); other viewports are normalised
   const fr = r.rec.frames.map(([t, y]) => [o + t, y / sc]); const ev = r.rec.wheels; const sent = r.sentLog; const recv = ev.map((e) => [e[0], e[1]]);
   const res = { tag: r.tag, style: r.style, frames: fr.length, wheelSent: sent.length, wheelRecv: ev.length };
   // delivery lag: sent i -> event i (same order)

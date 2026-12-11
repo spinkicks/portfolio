@@ -10,7 +10,7 @@ import { orig } from "./sm.mjs";
 const [runFile, traceFile, minArg] = process.argv.slice(2);
 const MIN = Number(minArg || 50);
 const run = JSON.parse(fs.readFileSync(runFile, "utf8"));
-const sc = run.maxY ? run.maxY / 12466 : 1;
+const sc = process.env.NOSCALE ? 1 : run.maxY ? run.maxY / 12466 : 1;
 const ZR = [["hero",0,1700],["monolith",1700,3200],["featured",3200,6600],["gallery",6600,8600],["editorial",8600,11000],["footer",11000,1e9]];
 const zoneOf = (y) => (ZR.find((z) => y >= z[1] && y < z[2]) || ZR[0])[0];
 const meta = { proc: new Map(), thr: new Map() }; const byThread = new Map(); const pipe = new Map(); let RS = null;
