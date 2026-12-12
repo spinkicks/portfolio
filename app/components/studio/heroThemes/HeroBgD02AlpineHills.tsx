@@ -320,7 +320,10 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
       lastVw = window.innerWidth || 0;
       vh = window.innerHeight || 900;
       reduceMotion = motionQuery.matches;
-      if (!reduceMotion) {
+      // The software tier has no parallax (no scroll listener below): its layers stay at rest. Snapping the scroll
+      // position here would leave them offset after any visit to a paused Hero (the prewarm tour, or a visitor who scrolls
+      // down and back up).
+      if (!reduceMotion && getClientGpuTier() !== "software") {
         const initialScroll = readScrollProgress();
         parallaxStateRef.current.curScrollY = initialScroll;
         parallaxStateRef.current.targetScrollY = initialScroll;

@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { archiveWorks, type ProtoProject } from "./studioData";
 import { loopProbe } from "./core/perfProbe";
+import { trackImageLoad } from "./core/pendingImages";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
 
@@ -250,6 +251,7 @@ export default function StudioArchiveM3() {
           }
         };
         img.src = optimizedSrc;
+        trackImageLoad(img);
         if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
           dimsMap.set(rawSrc, { w: img.naturalWidth, h: img.naturalHeight });
         }

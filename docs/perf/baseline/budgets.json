@@ -44,8 +44,8 @@
       "budget": 808960
     },
     "initial": {
-      "measured": 273489,
-      "budget": 287744
+      "measured": 287812,
+      "budget": 289792
     },
     "on-demand:perf-api": {
       "measured": 3604,

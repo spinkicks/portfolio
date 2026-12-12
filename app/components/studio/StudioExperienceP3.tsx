@@ -468,7 +468,10 @@ export default function StudioExperienceP3() {
     }
   }, [snapAllToRest]);
 
-  useEffect(() => {
+  // A layout effect, declared before the one that wakes the loop: the tick must be installed before the first frame can run
+  // it. As a passive effect it could land after that frame; the empty placeholder then ran, the frame id stayed set, and the
+  // loop was never rescheduled (the probe read "active" for good and card moves did not animate).
+  useLayoutEffect(() => {
     const probe = loopProbe(physicsProbeKey);
     physicsTickRef.current = (now: number) => {
       const t0 = probe.begin();

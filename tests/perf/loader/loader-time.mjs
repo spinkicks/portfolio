@@ -56,7 +56,7 @@ try {
     await page.waitForFunction(() => window.__lt && window.__lt.goneAt !== undefined, null, { timeout: 90000 });
     const res = await page.evaluate(() => ({
       form: document.documentElement.outerHTML.length > 0 ? window.__loader?.form : null,
-      marks: performance.getEntriesByType("mark").filter((m) => m.name.startsWith("loader:")).map((m) => m.name.slice(7) + "@" + Math.round(m.startTime)),
+      marks: performance.getEntriesByType("mark").filter((m) => m.name.startsWith("loader:") || m.name.startsWith("prewarm:")).map((m) => (m.name.startsWith("loader:") ? m.name.slice(7) : m.name) + "@" + Math.round(m.startTime)),
       items: window.__lt.items,
       readyAt: window.__lt.readyAt,
       counter: window.__lt.counter,
@@ -71,7 +71,9 @@ try {
       const m = Object.fromEntries(res.marks.map((x) => x.split("@")).map(([k, v]) => [k, Number(v)]));
       const last = Object.entries(res.items).map(([k, v]) => [k, parseInt(v)]).sort((a, b) => b[1] - a[1])[0];
       const after = res.gaps.filter((g) => Number(g.split("+")[0]) >= m.sixty - 1);
-      console.error(`SUMMARY ${label}: ready@${res.readyAt} sixty@${m.sixty} end@${m.end} end-sixty=${Math.round(m.end - m.sixty)} cut-sixty=${Math.round(m.cut - m.sixty)} end-cut=${Math.round(m.end - m.cut)} last=${last?.[0]}@${last?.[1]} gapsAfterSixty=[${after.join(" ")}]`);
+      const inTour = m["prewarm:start"] === undefined ? [] : res.gaps.filter((g) => { const a = Number(g.split("+")[0]); return a >= m["prewarm:start"] && a <= m["prewarm:end"]; });
+      const tour = m["prewarm:start"] === undefined ? "" : ` tour=${Math.round(m["prewarm:end"] - m["prewarm:start"])}ms@${Math.round(m["prewarm:start"])} gapsInTour=[${inTour.join(" ")}]`;
+      console.error(`SUMMARY ${label}: ready@${res.readyAt} sixty@${m.sixty} end@${m.end} end-sixty=${Math.round(m.end - m.sixty)} cut-sixty=${Math.round(m.cut - m.sixty)} end-cut=${Math.round(m.end - m.cut)} last=${last?.[0]}@${last?.[1]} gapsAfterSixty=[${after.join(" ")}]${tour}`);
     }
     await sleep(1500);
   }
