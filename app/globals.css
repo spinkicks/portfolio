@@ -664,7 +664,8 @@ html.studio-custom-cursor * {
   cursor: none !important;
 }
 
-/* Studio Hero: layers fully covered by the rising wave leave compositing.
+/* Studio Hero, software tier only (with a GPU the attribute is never set and the layers stay
+   composited): layers fully covered by the rising wave leave compositing.
    `StudioSite` sets data-hero-covered on the Hero zone from IntersectionObservers
    on the 98lvh sentinel: going down at a 22% margin (about y 1000), and removes it
    going up at a 150% margin (about y 2100), well before the Hero shows, so its
