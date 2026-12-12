@@ -231,9 +231,16 @@ export default function StudioFeaturedH2() {
       }
     };
 
+    // Refreshed by a scroll listener (start of the frame) and by `measure()`, so the
+    // scroll rAF reads the cache instead of forcing a style/layout update mid-frame.
+    let scrollYCache = window.scrollY;
+    const onScrollCache = () => {
+      scrollYCache = window.scrollY;
+    };
+
     const getScrollKinematics = () => {
       // Zero getBoundingClientRect() on scroll: uses cached sectionTop & maxStickyScroll
-      const scrolledPastTop = window.scrollY - metrics.sectionTop;
+      const scrolledPastTop = scrollYCache - metrics.sectionTop;
       const enterSpan = metrics.vh / 1.12;
       const pIn = clamp(scrolledPastTop / enterSpan, 0, 1);
       const horizStart = enterSpan * 0.92;
@@ -932,6 +939,7 @@ export default function StudioFeaturedH2() {
 
       // Initialize proximity gate accurately on mount/resize without waiting for first IO callback
       const scrollY = window.scrollY;
+      scrollYCache = scrollY;
       isNearViewport =
         scrollY + metrics.vh + 280 >= metrics.sectionTop &&
         scrollY - 280 <= metrics.sectionTop + metrics.sectionHeight;
@@ -1067,6 +1075,7 @@ export default function StudioFeaturedH2() {
     );
     viewObserver.observe(sectionEl);
 
+    window.addEventListener("scroll", onScrollCache, { passive: true });
     window.addEventListener("scroll", wakeScrollLoop, { passive: true });
     window.addEventListener("resize", measure, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -1082,6 +1091,7 @@ export default function StudioFeaturedH2() {
       preloadObserver.disconnect();
       nearObserver.disconnect();
       viewObserver.disconnect();
+      window.removeEventListener("scroll", onScrollCache);
       window.removeEventListener("scroll", wakeScrollLoop);
       window.removeEventListener("resize", measure);
       document.removeEventListener("visibilitychange", onVisibilityChange);
