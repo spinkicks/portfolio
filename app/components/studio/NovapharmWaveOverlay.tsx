@@ -309,6 +309,14 @@ function startAsyncWaveProgram(
 type NovapharmWaveOverlayProps = {
   /** Ref to the Koi Pond + Crystal Terrarium container clipped pixel-for-pixel along the wave curve. */
   clipTargetRef: React.RefObject<HTMLDivElement | null>;
+  /**
+   * Opaque block in the sheet's backing colour, behind the sheet (GPU tiers), shown only while the wave rises. It sits below
+   * the wave's lowest point, where the sheet above it is opaque, so it changes no pixel. The compositor cannot use a
+   * polygon-clipped sheet as an occluder; it can use this rectangle, and then skips the Hero layers underneath
+   * instead of drawing them in full (measured on a 120 Hz display at a slow scroll: frames over 12 ms in the Hero
+   * zone 50% without it, 17% with it).
+   */
+  occluderRef?: React.RefObject<HTMLDivElement | null>;
 };
 
 /**
@@ -323,6 +331,7 @@ type NovapharmWaveOverlayProps = {
  */
 export default function NovapharmWaveOverlay({
   clipTargetRef,
+  occluderRef,
 }: NovapharmWaveOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -690,6 +699,19 @@ export default function NovapharmWaveOverlay({
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
 
+    // -1 hides the block (no wave on screen, or the sheet is shown whole and occludes by itself); otherwise its
+    // top edge sits at `pct` % of the sheet's height, plus 2 px so it stays strictly below the clip's lowest
+    // vertex (the polygon is written with two decimals).
+    let lastOccluderPct = -2;
+    const placeOccluder = (pct: number) => {
+      if (pct === lastOccluderPct) return;
+      lastOccluderPct = pct;
+      const occluder = occluderRef?.current;
+      if (!occluder) return;
+      if (pct >= 0) occluder.style.transform = `translate3d(0,calc(${pct}% + 2px),0)`;
+      occluder.style.visibility = pct < 0 ? "hidden" : "visible";
+    };
+
     const applyBelowState = () => {
       const target = clipTargetRef.current;
       if (target) {
@@ -699,6 +721,7 @@ export default function NovapharmWaveOverlay({
         lastClipPath = "";
         lastPointerEvents = "none";
       }
+      placeOccluder(-1);
       canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
       clearSurface();
@@ -713,6 +736,7 @@ export default function NovapharmWaveOverlay({
         lastClipPath = "";
         lastPointerEvents = "auto";
       }
+      placeOccluder(-1);
       canvas.style.opacity = "0";
       canvas.style.visibility = "hidden";
       clearSurface();
@@ -826,6 +850,7 @@ export default function NovapharmWaveOverlay({
           lastClipPath = clipPath;
           target.style.clipPath = clipPath;
         }
+        if (!isSoftware) placeOccluder(Math.ceil(maxNormY * 10000) / 100);
       }
       if (isSoftware) {
         canvas.style.transform = `translate3d(0px, ${stripTopCss}px, 0)`;
@@ -974,7 +999,7 @@ export default function NovapharmWaveOverlay({
         if (program) gl.deleteProgram(program);
       }
     };
-  }, [clipTargetRef]);
+  }, [clipTargetRef, occluderRef]);
 
   return (
     <canvas

@@ -374,6 +374,7 @@ export default function ScrollMonolithSection({
   const runwayRef = useRef<HTMLElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const sheetRef = useRef<HTMLDivElement>(null);
+  const occluderRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   const isSoftware = useSyncExternalStore(
@@ -916,6 +917,16 @@ export default function ScrollMonolithSection({
         ref={stageRef}
         className="pointer-events-none sticky top-0 h-lvh w-full overflow-hidden"
       >
+        {/* Opaque block in the backing colour, always behind an opaque part of the sheet (NovapharmWaveOverlay places it):
+            no pixel changes, and the compositor skips the Hero layers under it. */}
+        {!isSoftware && (
+          <div
+            ref={occluderRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-[#041315]"
+            style={{ visibility: "hidden", transform: "translate3d(0,100%,0)" }}
+          />
+        )}
         {/* Flush Koi Pond + 3D Crystal Terrarium stage clipped dynamically along the rising Novapharm liquid wave */}
         <div
           ref={sheetRef}
@@ -959,7 +970,7 @@ export default function ScrollMonolithSection({
         </div>
 
         {/* 1:1 Novapharm luminous cyan-white liquid meniscus crest locked pixel-for-pixel to the clipped pond wave */}
-        <NovapharmWaveOverlay clipTargetRef={sheetRef} />
+        <NovapharmWaveOverlay clipTargetRef={sheetRef} occluderRef={occluderRef} />
       </div>
     </section>
   );
