@@ -1,5 +1,7 @@
 /**
- * Is this a cached repeat visit? (D36: the loader gets a short form.)
+ * Is this a cached repeat visit? (D36 gave it a short form with one picture; since decision O17 it
+ * plays the same picture sequence as a first visit, and the answer only labels the visit:
+ * `window.__loader.form`, `data-loader-form`.)
  *
  * Decision: read the browser's own Resource Timing record, store nothing. The
  * site's JavaScript chunks live under `/_next/static/` and are served as

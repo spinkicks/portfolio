@@ -6,9 +6,9 @@ The loading screen for Studio `v3`. It replaces `StudioEntryCurtain`. Owner deci
 
 1. A flat paper screen (`#F7F4EC`). In the center, one small landscape picture. Above its top-left corner, the label **David Ordonez**. Above its top-right corner, a counter.
 2. The counter climbs from `00 / 60 fps` to `60 / 60 fps` as the site actually loads. It shows every whole number on the way. There is no progress bar.
-3. The picture changes to a new landscape every 1.5 seconds: a hard cut, no fade, as in the reference.
-4. When the counter reaches `60`, the picture cuts at once to the Hero background: sky, clouds, far mountains, hills, foreground ridge and fog. No particle face, no "DAVID", no buttons.
-5. After a short beat the picture's rectangle grows from the center until it fills the screen. The label and counter fade out as it starts to grow.
+3. The picture changes to a new landscape every half second: a hard cut, no fade, as in the reference.
+4. When the counter reaches `60`, the picture on screen finishes its half second, then the window cuts to the Hero background as the next picture of the sequence: sky, clouds, far mountains, hills, foreground ridge and fog. No particle face, no "DAVID", no buttons.
+5. The Hero background holds for half a second like any other picture, then the picture's rectangle grows from the center until it fills the screen. The label and counter fade out as it starts to grow.
 6. The picture is now the Hero. The particle intro, "DAVID" and the buttons arrive as they do today.
 
 ## Layout
@@ -34,7 +34,7 @@ The loading screen for Studio `v3`. It replaces `StudioEntryCurtain`. Owner deci
 ## Pictures
 
 - Eight generated landscape photographs (P3-03), shown in a fixed order and looped if loading outlasts them.
-- Each stays for 1.5 seconds. Picture 1 is visible on the first paint.
+- Each stays for half a second (owner decision O17; it was 1.5 seconds). Picture 1 is visible on the first paint.
 - Style: photographic, the same soft dawn light and haze as the Hero plates in `public/hero/d02/`, muted greens and blue-greys, low contrast, no people, animals in the foreground, buildings, roads, text or borders.
 - Subjects are new, not the Hero's rolling hills, and echo the rest of the site:
 
@@ -60,8 +60,9 @@ The loading screen for Studio `v3`. It replaces `StudioEntryCurtain`. Owner deci
 
 | Step | Duration |
 | --- | --- |
-| Hard cut to the Hero background, without waiting for the current picture's 1.5 seconds | Immediate |
-| Hold | 450 ms |
+| The picture on screen finishes its half second (decision O17: no picture is cut short). With a single still picture (reduced motion) there is nothing to wait for | 0 to 500 ms |
+| Hard cut to the Hero background | On the next picture beat |
+| Hold: one picture slot | 500 ms |
 | Window grows to the full screen; label and counter fade in the first 200 ms | 1100 ms, ease `cubic-bezier(0.76, 0, 0.24, 1)` |
 | Loader unmounts; Hero intro starts; buttons and switcher fade in over 500 ms | Next frame |
 
@@ -74,9 +75,9 @@ The loading screen for Studio `v3`. It replaces `StudioEntryCurtain`. Owner deci
 
 | Case | What happens |
 | --- | --- |
-| Cached repeat visit | Picture 1, the counter runs `00` to `60` in a second or less, cut to the Hero background, hold, expand. About 2.5 seconds in total. |
+| Cached repeat visit | The same sequence as a first visit (decision O17; it used to be picture 1 only): pictures every half second, taken from the browser cache, then the Hero background on the beat, hold, expand. |
 | Typical first visit | Two to four pictures, then the Hero background. |
-| Slow connection | Pictures keep looping at 1.5 seconds each until loading completes. No cap. |
+| Slow connection | Pictures keep looping at half a second each until loading completes. No cap. |
 
 ## Notices
 

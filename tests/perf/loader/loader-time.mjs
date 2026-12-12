@@ -2,7 +2,8 @@
 // Prints, per visit: the loader's marks (start, sixty, cut, expand-start, end), when each readiness item
 // finished, when readiness was complete, counter milestones, the number of frames, every gap between
 // frames longer than 100 ms (start+length, in ms since navigation), and long animation frames.
-// A healthy reveal: "end" about 1.55 s after "sixty", and no frame gap after "sixty".
+// A healthy reveal: "end" 1.6 s after "cut" (0.5 s hold, 1.1 s expansion), "cut" at most 0.5 s after "sixty" (the Hero background
+// waits for the picture on screen to finish its half second; a single still picture has no wait), and no frame gap after "sixty".
 // Usage (the site must already be served; headless Chrome with the real GPU):
 //   REPO=<repo root> PERF_BASE_URL=http://127.0.0.1:<port> node tests/perf/loader/loader-time.mjs
 // Env: CDP_PORT=<n> (Chrome debugging port, default 9377). ONLY_FIRST=1 (first visit only), EXTRA="&without=koi,terrarium" (appended to the URL).
@@ -72,7 +73,7 @@ try {
       const after = res.gaps.filter((g) => Number(g.split("+")[0]) >= m.sixty - 1);
       const inTour = m["prewarm:start"] === undefined ? [] : res.gaps.filter((g) => { const a = Number(g.split("+")[0]); return a >= m["prewarm:start"] && a <= m["prewarm:end"]; });
       const tour = m["prewarm:start"] === undefined ? "" : ` tour=${Math.round(m["prewarm:end"] - m["prewarm:start"])}ms@${Math.round(m["prewarm:start"])} gapsInTour=[${inTour.join(" ")}]`;
-      console.error(`SUMMARY ${label}: ready@${res.readyAt} sixty@${m.sixty} end@${m.end} end-sixty=${Math.round(m.end - m.sixty)} last=${last?.[0]}@${last?.[1]} gapsAfterSixty=[${after.join(" ")}]${tour}`);
+      console.error(`SUMMARY ${label}: ready@${res.readyAt} sixty@${m.sixty} end@${m.end} end-sixty=${Math.round(m.end - m.sixty)} cut-sixty=${Math.round(m.cut - m.sixty)} end-cut=${Math.round(m.end - m.cut)} last=${last?.[0]}@${last?.[1]} gapsAfterSixty=[${after.join(" ")}]${tour}`);
     }
     await sleep(1500);
   }

@@ -125,6 +125,8 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
   let sixtyHandled = false;
   let stopFrames: (() => void) | null = null;
   let pictureTimer = 0;
+  /** True while the picture loop is running: the cut to the Hero background then waits for its next tick. */
+  let cutOnBeat = false;
   let expansion: ReturnType<typeof startExpansion> | null = null;
   let fade: ReturnType<typeof startCrossFade> | null = null;
   let hero: HTMLElement | null = null;
@@ -166,8 +168,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     }
   }
 
-  // --- Pictures (hard cuts). Short form, reduced motion and pinned shots
-  // --- show picture 1 only.
+  // --- Pictures (hard cuts). Reduced motion and pinned shots show one picture.
   const pictures: HTMLElement[] = [];
   const first = root.querySelector<HTMLElement>('[data-pic="0"]');
   if (first) pictures.push(first);
@@ -178,7 +179,8 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     pictures[i].dataset.on = "true";
     shownIndex = i;
   };
-  const flipping = !repeat && !reduced && params.pin === null && LOADER_PICTURES.length > 1;
+  // The sequence plays on every visit, a cached repeat visit included (decision O17).
+  const flipping = !reduced && params.pin === null && LOADER_PICTURES.length > 1;
 
   if (flipping && pictureLayer) {
     // Fetched one after another at low priority; one that fails is skipped.
@@ -199,10 +201,18 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     // Each picture stays PICTURE_DWELL_MS; the clock is wall time, so a late
     // timer makes one cut, never two.
     const tick = () => {
-      if (disposed || sixtyHandled) return;
+      if (disposed) return;
+      if (sixtyHandled) {
+        // The counter reached 60 during this picture's slot. The picture has now had its full
+        // slot, so the Hero background takes the next one, on the beat like any other picture.
+        cutOnBeat = false;
+        cut();
+        return;
+      }
       if (pictures.length > 1) showPicture((shownIndex + 1) % pictures.length);
       pictureTimer = window.setTimeout(tick, PICTURE_DWELL_MS);
     };
+    cutOnBeat = true;
     pictureTimer = window.setTimeout(tick, PICTURE_DWELL_MS);
   } else if (params.pin !== null && pictureLayer) {
     // Pinned shots: the picture index follows `?freeze` when present.
@@ -250,24 +260,14 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     expansion?.finish();
   };
 
-  const onSixty = () => {
-    if (sixtyHandled || disposed) return;
-    sixtyHandled = true;
+  // The cut: the window stops showing a picture and shows the real Hero background, which then
+  // holds for one picture slot (HOLD_MS) before the expansion.
+  const cut = () => {
+    if (disposed || phase !== "loading") return;
     window.clearTimeout(pictureTimer);
-    mark("loader:sixty");
-    if (reduced) {
-      setPhase("expanding");
-      const f = startCrossFade(root);
-      fade = f;
-      void f.finished.then(() => {
-        if (!disposed) finishRelease();
-      });
-      return;
-    }
     hero = document.querySelector<HTMLElement>("[data-hero-stage]");
     if (hero) {
-      // The cut: in one task, scale the live Hero to fit the opening and hide
-      // the picture, so the window shows the real Hero background.
+      // In one task, scale the live Hero to fit the opening and hide the picture.
       const g = loaderGeometry(window.innerWidth, window.innerHeight);
       hero.style.transformOrigin = `${g.vw / 2}px ${g.vh / 2}px`;
       hero.style.transform = `scale(${g.s0})`;
@@ -277,6 +277,27 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     mark("loader:cut");
     window.addEventListener("resize", onResizeDuringReveal, { passive: true });
     void startReveal();
+  };
+
+  const onSixty = () => {
+    if (sixtyHandled || disposed) return;
+    sixtyHandled = true;
+    mark("loader:sixty");
+    if (reduced) {
+      window.clearTimeout(pictureTimer);
+      setPhase("expanding");
+      const f = startCrossFade(root);
+      fade = f;
+      void f.finished.then(() => {
+        if (!disposed) finishRelease();
+      });
+      return;
+    }
+    // While pictures are flipping, the one on screen keeps its full slot: the picture timer's next
+    // tick makes the cut (at most PICTURE_DWELL_MS from now). A single still picture has no beat
+    // to wait for.
+    if (cutOnBeat) return;
+    cut();
   };
 
   // --- Counter.
