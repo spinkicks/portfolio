@@ -73,7 +73,13 @@ export type KoiPondWorkerIn =
     };
 
 const ATLAS_COUNT = 32;
-/** Length of `STRANDS` in the scene shader; sent as `u_willowStrands` (see the comment there). */
+/**
+ * Length of `STRANDS` in the scene shader, sent once after the link as `u_willowStrands`.
+ * It is a uniform on purpose: with a literal loop bound the D3D shader compiler behind ANGLE
+ * (Windows) fully unrolls the willow strand loop, in both of its calls, and that unrolling was
+ * most of this program's first-time compile (D3DCompile about 2.3 s on a cold shader cache,
+ * about 0.8 s with a bound it cannot see). The output is the same.
+ */
 const WILLOW_STRANDS = 15;
 const GLYPH_TILE_PX = 32;
 const MAX_DPR = 1.25;
@@ -119,11 +125,6 @@ uniform float u_time;
 uniform vec2 u_mouse;
 uniform float u_mouseEnergy;
 
-// Number of willow strands (the length of STRANDS below). A uniform on purpose: with a
-// literal bound the D3D shader compiler (behind ANGLE on Windows) fully unrolls the strand
-// loop, twice (once per call), and that unrolling is most of this program's first-time
-// compile (about 2 s on a cold shader cache). With a bound it cannot see, the loop stays a loop.
-// Set to WILLOW_STRANDS once after the link.
 uniform int u_willowStrands;
 
 // Painterly textures (unit 0..5)
