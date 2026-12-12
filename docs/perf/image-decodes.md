@@ -23,11 +23,24 @@ Not the cause: `key` remounts, `srcset` switches (the plates are `unoptimized`, 
 
 ## Fix
 
-`StudioSite.tsx`: the cover observer's root margin goes from 22% to 150% (`HERO_COVER_MARGIN_PCT`), so the Hero layers return to compositing at scrollY about 2.5 viewports instead of 1.2. The decode now runs while the visitor still has about a screen and a half to scroll. The layers are hidden below that, so drawing layers with the Hero covered (y 3000: 57, y 6500: 78) and the re-renders on the pause flip (15 components, one commit) are unchanged.
+`StudioSite.tsx`: the cover observer stays at 22% (layers hidden from y about 1000 on the way down, back at y about 1000 on the way up). A second observer on the same sentinel with a 150% margin calls `decode()` on the four plate `<img>` elements when the page crosses scrollY about 2.5 viewports going up (not going down). The request reaches the image cache that raster reads: with it the plates are decoded at y 1830 to 2100 on a worker and there is no decode at y about 1000 when the layers return.
 
-Tried and dropped: keeping the plates' cache entries alive with a hidden 1 px (and then full-viewport) copy of the same images repainted every 15 s. The page's own raster never ran for it (no raster task in 70 s of rest; why was not established), the plates were still decoded on return, so it was removed.
+Earlier variant (commit 175b89c, called A in the table): cover margin 150%, layers composited again from y about 2100. Same effect on the stall, but 68 drawing layers at y 1500 instead of 57.
 
-## Before and after
+Tried and dropped: (1) a hidden copy of the plates repainted every 15 s to keep the cache entries fresh: the page's own raster never ran for it. (2) The same `decode()` ahead of the four project images (observer with 250% margin on each): worse, four decodes on the way up instead of two, earlier, with more late frames (21 frames over 16.7 ms on the way up in two of three passes against 1 to 3 without it). Not kept.
+
+## Early decode against early layers (3 alternating passes each, full page, 45 s rest at the bottom)
+
+| | 150% layers (A) | 22% layers + decode() (X) |
+|---|---|---|
+| Hero decodes at y about 1000 | none | none |
+| Hero decodes | y 1711 to 2044, 3 of 12 followed by a late frame | y 1832 to 2105, 0 of 12 |
+| stalls of 50 ms or more, up | 2 (worst 108 ms) | 1 (50 ms) |
+| frames over 16.7 ms, up | 9 | 6 |
+| drawing layers at y 1500 | 68 | 57 |
+| drawing layers at y 3000, re-renders on the pause flip | 57, 15 | 57, 15 |
+
+## Before and after the 150% change (commit 175b89c)
 
 Three alternating pairs, each a fresh-profile pass and then a warm-profile pass on the same profile (6 passes per build, `decode-trace.mjs` with the timeline and cc categories). Frame counts come from the traced runs, so they are inflated by the tracing in both builds.
 

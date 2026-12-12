@@ -25,8 +25,10 @@ import { installPerf, markReady, PERF } from "./core/perfProbe";
 
 if (PERF) installPerf();
 
-/** Root margin (percent of the viewport height) of the Hero cover observer: the Hero layers return to compositing when scrollY drops below (0.98 + this / 100) viewports. */
-const HERO_COVER_MARGIN_PCT = 150;
+/** Root margin (percent of the viewport height) of the Hero cover observer: the Hero layers leave compositing when the Hero sentinel is this far past the top edge, and return when scrollY drops back. */
+const HERO_COVER_MARGIN_PCT = 22;
+/** Root margin of the observer that starts the Hero plates' decode on the way up: scrollY about 2.5 viewports. */
+const HERO_DECODE_MARGIN_PCT = 150;
 
 const GITHUB_HREF =
   identity.links.find((l) => l.label === "GitHub")?.href ??
@@ -89,14 +91,10 @@ export default function StudioSite({
     document.addEventListener("visibilitychange", syncPaused);
 
     // Covered: once the sentinel is HERO_COVER_MARGIN_PCT% of a viewport past the top edge, the Hero
-    // layers (`[data-hero-layer]`, see globals.css) leave compositing. They come back that
-    // far ahead of the Hero on the way up (at scrollY about 2.5 viewports), not
-    // 22% ahead as before: Chrome drops the decoded Hero plates after 30 s without
-    // a raster, so the way back up has to decode all four (about 100 to 500 ms of worker
-    // time), and the compositor only starts rastering tiles about a viewport away. Returning
-    // at 22% made that decode land in the commit that showed the Hero (a 60 to 80 ms
-    // stall at scroll y about 1000); returning early lets the raster threads do it while
-    // the visitor is still scrolling.
+    // layers (`[data-hero-layer]`, see globals.css) leave compositing, and come back that far ahead
+    // of the wave on the way up. Chrome drops a decoded image 30 s after its last raster, so after a
+    // long visit below the Hero the four plates would be decoded inside the commit that shows
+    // the Hero (60 to 250 ms). The second observer below asks for that decode early.
     const zone = heroZoneRef.current;
     let coverObserver: IntersectionObserver | null = null;
     if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
@@ -111,9 +109,32 @@ export default function StudioSite({
       coverObserver.observe(sentinel);
     }
 
+    // Way up, at scrollY about 2.5 viewports (layers still hidden): decode() the four plate <img> elements already
+    // in the document. The request goes through the compositor into the image cache that raster reads, so when the
+    // layers return at 22% the plates are cached (measured: no decode at y about 1000) and the layers stay out of
+    // compositing between y 1000 and 2100. Not called on the way down (`away` is set only after leaving the margin).
+    let decodeObserver: IntersectionObserver | null = null;
+    if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
+      let away = false;
+      decodeObserver = new IntersectionObserver(
+        (entries) => {
+          const near = Boolean(entries[entries.length - 1]?.isIntersecting);
+          if (!near) { away = true; return; }
+          if (!away) return;
+          away = false;
+          zone.querySelectorAll<HTMLImageElement>('img[data-perf-layer="hero-plates"]').forEach((img) => {
+            img.decode().catch(() => {});
+          });
+        },
+        { threshold: 0, rootMargin: `${HERO_DECODE_MARGIN_PCT}% 0px 0px 0px` }
+      );
+      decodeObserver.observe(sentinel);
+    }
+
     return () => {
       observer?.disconnect();
       coverObserver?.disconnect();
+      decodeObserver?.disconnect();
       zone?.removeAttribute("data-hero-covered");
       document.removeEventListener("visibilitychange", syncPaused);
     };
