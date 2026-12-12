@@ -66,10 +66,10 @@ async function swipe(cdp, dy, ms, { x = W / 2 } = {}) {
 const CPUPROF = arg("cpuprof", "1") === "1";
 const CATS = [
   "devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.frame",
-  "disabled-by-default-devtools.timeline.stack", "blink.user_timing", "toplevel", ...(CPUPROF ? ["disabled-by-default-v8.cpu_profiler"] : []), "cc",
+  "disabled-by-default-devtools.timeline.stack", "blink.user_timing", "toplevel", ...(CPUPROF ? ["disabled-by-default-v8.cpu_profiler"] : []),
 ];
 async function startTrace(bcdp) {
-  await bcdp.send("Tracing.start", { traceConfig: { recordMode: "recordAsMuchAsPossible", traceBufferSizeInKb: 1200000, includedCategories: CATS }, transferMode: "ReturnAsStream", streamFormat: "json", bufferUsageReportingInterval: 0 });
+  await bcdp.send("Tracing.start", { traceConfig: { recordMode: "recordAsMuchAsPossible", traceBufferSizeInKb: 2000000, includedCategories: CATS }, transferMode: "ReturnAsStream", streamFormat: "json", bufferUsageReportingInterval: 0 });
 }
 async function stopTrace(bcdp, file) {
   const done = new Promise((res) => bcdp.once("Tracing.tracingComplete", res));
