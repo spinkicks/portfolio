@@ -465,7 +465,7 @@ test.describe("loader", () => {
     }
   });
 
-  test("a repeat visit takes about two to three seconds from loader start to the end of the expansion", async ({
+  test("a repeat visit runs the whole reveal in order: 60, the cut on the picture beat, hold and expansion", async ({
     browser,
   }) => {
     test.setTimeout(120_000);
@@ -493,8 +493,10 @@ test.describe("loader", () => {
       // 500 ms hold (one picture slot) plus 1100 ms expansion after the cut.
       expect(m["loader:end"] - m["loader:cut"]).toBeGreaterThanOrEqual(1_500);
       expect(m["loader:end"] - m["loader:cut"]).toBeLessThan(2_200);
-      // Counter run included: about two to three seconds on a fast machine; the bound only guards against padding.
-      expect(m["loader:end"] - m["loader:start"]).toBeLessThan(6_000);
+      // The cut waits for the picture on screen to finish its half second, never longer.
+      expect(m["loader:cut"] - m["loader:sixty"]).toBeLessThan(1_500);
+      // The loader's length is not a goal (decision O15): this bound only catches a loader that hangs.
+      expect(m["loader:end"] - m["loader:start"]).toBeLessThan(20_000);
     } finally {
       await context.close();
     }
