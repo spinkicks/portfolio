@@ -25,6 +25,9 @@ import { installPerf, markReady, PERF } from "./core/perfProbe";
 
 if (PERF) installPerf();
 
+/** Root margin (percent of the viewport height) of the Hero cover observer: the Hero layers return to compositing when scrollY drops below (0.98 + this / 100) viewports. */
+const HERO_COVER_MARGIN_PCT = 150;
+
 const GITHUB_HREF =
   identity.links.find((l) => l.label === "GitHub")?.href ??
   "https://github.com/spinkicks";
@@ -85,11 +88,15 @@ export default function StudioSite({
 
     document.addEventListener("visibilitychange", syncPaused);
 
-    // Covered: once the sentinel is 22% of a viewport past the top edge (the
-    // loops above paused at 98lvh), the Hero layers (`[data-hero-layer]`, see
-    // globals.css) leave compositing. They come back 22% of a viewport before
-    // the wave can uncover any pixel of them (about 96lvh), so a fast scroll up
-    // has the margin to repaint them first.
+    // Covered: once the sentinel is HERO_COVER_MARGIN_PCT% of a viewport past the top edge, the Hero
+    // layers (`[data-hero-layer]`, see globals.css) leave compositing. They come back that
+    // far ahead of the Hero on the way up (at scrollY about 2.5 viewports), not
+    // 22% ahead as before: Chrome drops the decoded Hero plates after 30 s without
+    // a raster, so the way back up has to decode all four (about 100 to 500 ms of worker
+    // time), and the compositor only starts rastering tiles about a viewport away. Returning
+    // at 22% made that decode land in the commit that showed the Hero (a 60 to 80 ms
+    // stall at scroll y about 1000); returning early lets the raster threads do it while
+    // the visitor is still scrolling.
     const zone = heroZoneRef.current;
     let coverObserver: IntersectionObserver | null = null;
     if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
@@ -99,7 +106,7 @@ export default function StudioSite({
           if (covered) zone.setAttribute("data-hero-covered", "true");
           else zone.removeAttribute("data-hero-covered");
         },
-        { threshold: 0, rootMargin: "22% 0px 0px 0px" }
+        { threshold: 0, rootMargin: `${HERO_COVER_MARGIN_PCT}% 0px 0px 0px` }
       );
       coverObserver.observe(sentinel);
     }

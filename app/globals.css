@@ -666,7 +666,7 @@ html.studio-custom-cursor * {
 
 /* Studio Hero: layers fully covered by the rising wave leave compositing.
    `StudioSite` sets data-hero-covered on the Hero zone from an IntersectionObserver
-   on the 98lvh sentinel (22% margin). visibility keeps every canvas context and
+   on the 98lvh sentinel (150% margin, so they return early on the way up). visibility keeps every canvas context and
    OffscreenCanvas transfer alive; only painting and compositing stop. */
 [data-hero-covered="true"] [data-hero-layer] {
   visibility: hidden;
