@@ -101,6 +101,9 @@ export default function MonumentRidgelineFooter() {
     let rafId = 0;
     let forceNextFrame = false;
     let lastScrollY = Number.NaN;
+    // Scroll offset for the wipe frame: refreshed by the scroll listener, by forced schedules and
+    // by `measureMetrics()` (all outside the rAF), so the frame never reads `window.scrollY`.
+    let latestScrollY = window.scrollY;
     let lastM = -1;
     let activeFlag = false;
 
@@ -113,6 +116,7 @@ export default function MonumentRidgelineFooter() {
 
     const measureMetrics = (spacerRect?: DOMRectReadOnly) => {
       const sy = window.scrollY;
+      latestScrollY = sy;
       const rawVw = window.innerWidth || 0;
       const rawVh = Math.max(window.innerHeight, 1);
       const vh =
@@ -147,7 +151,7 @@ export default function MonumentRidgelineFooter() {
     const syncReveal = (force = false) => {
       rafId = 0;
 
-      const sy = window.scrollY;
+      const sy = latestScrollY;
       if (!force && sy === lastScrollY) return;
       lastScrollY = sy;
 
@@ -223,6 +227,7 @@ export default function MonumentRidgelineFooter() {
       if (force) {
         forceNextFrame = true;
         lastScrollY = Number.NaN;
+        latestScrollY = window.scrollY;
       }
       if (rafId) return;
       rafId = window.requestAnimationFrame(() => {
@@ -240,6 +245,7 @@ export default function MonumentRidgelineFooter() {
 
     const onScroll = () => {
       const sy = window.scrollY;
+      latestScrollY = sy;
       // Fast offscreen gate: 0 RAFs & 0 DOM reads across Zones A-F when hidden
       if (
         !isNearViewport &&
