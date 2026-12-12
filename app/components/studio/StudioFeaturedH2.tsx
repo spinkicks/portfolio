@@ -234,8 +234,9 @@ export default function StudioFeaturedH2() {
     // Refreshed by a scroll listener (start of the frame) and by `measure()`, so the
     // scroll rAF reads the cache instead of forcing a style/layout update mid-frame.
     let scrollYCache = window.scrollY;
-    const onScrollCache = () => {
+    const onScroll = () => {
       scrollYCache = window.scrollY;
+      wakeScrollLoop();
     };
 
     const getScrollKinematics = () => {
@@ -1075,8 +1076,7 @@ export default function StudioFeaturedH2() {
     );
     viewObserver.observe(sectionEl);
 
-    window.addEventListener("scroll", onScrollCache, { passive: true });
-    window.addEventListener("scroll", wakeScrollLoop, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", measure, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
     reducedMotionQuery.addEventListener("change", onReducedMotionChange);
@@ -1091,8 +1091,7 @@ export default function StudioFeaturedH2() {
       preloadObserver.disconnect();
       nearObserver.disconnect();
       viewObserver.disconnect();
-      window.removeEventListener("scroll", onScrollCache);
-      window.removeEventListener("scroll", wakeScrollLoop);
+      window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", measure);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       reducedMotionQuery.removeEventListener("change", onReducedMotionChange);
