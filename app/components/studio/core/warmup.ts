@@ -20,6 +20,13 @@
  *                                    or timed out). The loader waits on this before
  *                                    revealing the page. Components that register
  *                                    after it resolved make the next call wait again.
+ *   setWarmupFullSpeed(on)           Loader mode. On, the scheduler runs slices back to back
+ *                                    (one task of FULL_SPEED_SLICE_MS right after another, a
+ *                                    frame boundary between them when the page has gone
+ *                                    without a frame for FRAME_GUARD_MS) instead of waiting
+ *                                    for idle time, so everything is warm before the loading
+ *                                    screen lets go. Off (the default, and after the loader),
+ *                                    slices are idle-only and at most SLICE_MS.
  *   startWarmups()                   Begin now. Without it the scheduler starts by
  *                                    itself once the Hero intro has finished (the
  *                                    DAVID backdrop has faded in), on the first
@@ -55,6 +62,10 @@
 
 /** Longest main-thread slice handed to a warm-up. */
 export const SLICE_MS = 4;
+/** Longest main-thread slice in full-speed mode (the loading screen is up). */
+export const FULL_SPEED_SLICE_MS = 5;
+/** In full-speed mode, a slice waits for the next frame when none has run for this long. */
+export const FRAME_GUARD_MS = 10;
 /** A scroll is "in motion" for this long after its last scroll, wheel or touchmove event. */
 export const SCROLL_QUIET_MS = 150;
 /** A warm-up that has not settled by then stops holding `whenAllWarm()`. */
@@ -113,6 +124,12 @@ export interface WarmupEnv {
   now(): number;
   /** Calls `cb(budgetMs)` at the next moment the main thread has spare time. Returns a cancel function. */
   requestSlice(cb: (budgetMs: number) => void): () => void;
+  /**
+   * Full-speed mode: calls `cb(budgetMs)` as soon as possible (the next task, after a frame boundary
+   * if the page has gone without a frame for too long), not in idle time. Without it full-speed mode
+   * uses `requestSlice`.
+   */
+  requestFullSpeedSlice?(cb: (budgetMs: number) => void): () => void;
   /** One-shot timer. Returns a cancel function. */
   setTimer(cb: () => void, ms: number): () => void;
   /** `cb` is called on every scroll, wheel or touchmove event. Returns an unsubscribe function. */
@@ -122,6 +139,7 @@ export interface WarmupEnv {
 
 export interface WarmupOptions {
   sliceMs?: number;
+  fullSpeedSliceMs?: number;
   scrollQuietMs?: number;
   timeoutMs?: number;
   declareExpiryMs?: number;
@@ -153,6 +171,8 @@ export interface WarmupScheduler {
   registerWarmup(name: string, fn: WarmupFn, order: number): () => void;
   declareWarmup(name: string): void;
   startWarmups(): void;
+  setFullSpeed(on: boolean): void;
+  isFullSpeed(): boolean;
   whenAllWarm(): Promise<void>;
   subscribeWarmup(cb: (state: WarmupState) => void): () => void;
   getWarmupState(): WarmupState;
@@ -167,6 +187,7 @@ export function createWarmupScheduler(
   options: WarmupOptions = {}
 ): WarmupScheduler {
   const sliceMs = options.sliceMs ?? SLICE_MS;
+  const fullSliceMs = options.fullSpeedSliceMs ?? FULL_SPEED_SLICE_MS;
   const quietMs = options.scrollQuietMs ?? SCROLL_QUIET_MS;
   const timeoutMs = options.timeoutMs ?? WARMUP_TIMEOUT_MS;
   const declareExpiryMs = options.declareExpiryMs ?? DECLARE_EXPIRY_MS;
@@ -179,6 +200,7 @@ export function createWarmupScheduler(
   let disposed = false;
   let lastScrollAt = -Infinity;
   let runnerActive = false;
+  let fullSpeed = false;
   let allWarmAt: number | null = null;
   let allWarmWaiters: Array<() => void> = [];
 
@@ -283,7 +305,7 @@ export function createWarmupScheduler(
       return;
     }
 
-    cancelSliceRequest = env.requestSlice((budgetMs) => {
+    const onSlice = (budgetMs: number) => {
       cancelSliceRequest = null;
       if (disposed) return;
       if (isScrolling()) {
@@ -296,14 +318,18 @@ export function createWarmupScheduler(
         return;
       }
       sliceStart = env.now();
-      sliceBudget = Math.min(sliceMs, budgetMs);
+      sliceBudget = Math.min(fullSpeed ? fullSliceMs : sliceMs, budgetMs);
       sliceCloser?.();
       sliceCloser = env.setTimer(closeSlice, 0);
       const w = nextWaiter();
       if (w) w.resolve();
       // More waiters (other warm-ups) are served by later slices.
       if (waiters.length > 0) pump();
-    });
+    };
+    cancelSliceRequest =
+      fullSpeed && env.requestFullSpeedSlice
+        ? env.requestFullSpeedSlice(onSlice)
+        : env.requestSlice(onSlice);
   };
 
   const checkpoint = (entry: Entry | null): Promise<void> => {
@@ -447,6 +473,17 @@ export function createWarmupScheduler(
     emit();
   };
 
+  const setFullSpeed = (on: boolean) => {
+    if (disposed || fullSpeed === on) return;
+    fullSpeed = on;
+    // A slice already requested in the other mode is replaced by one in the new mode.
+    if (cancelSliceRequest) {
+      cancelSliceRequest();
+      cancelSliceRequest = null;
+      pump();
+    }
+  };
+
   const declareWarmup = (name: string) => {
     if (disposed || entries.has(name)) return;
     const entry: Entry = {
@@ -538,6 +575,8 @@ export function createWarmupScheduler(
     registerWarmup,
     declareWarmup,
     startWarmups,
+    setFullSpeed,
+    isFullSpeed: () => fullSpeed,
     whenAllWarm,
     subscribeWarmup,
     getWarmupState: snapshot,
@@ -555,6 +594,49 @@ export function createWarmupScheduler(
 
 // --- browser singleton -------------------------------------------------------
 
+/** `?warmdebug` / `?perf`: every slice leaves a `warmup-slice` time stamp in a trace (measurement scripts). */
+function stampSlice(): void {
+  if (/[?&](perf|warmdebug)\b/.test(window.location.search)) console.timeStamp("warmup-slice");
+}
+
+/** Full-speed slices travel by message: one shared channel, no timer clamp. */
+let sliceChannel: { port: MessagePort; callbacks: Array<() => void> } | null = null;
+function getSliceChannel() {
+  if (!sliceChannel) {
+    const mc = new MessageChannel();
+    const callbacks: Array<() => void> = [];
+    // addEventListener, not `onmessage`: the budget guard counts a chunk that has both `onmessage` and
+    // `WorkerGlobalScope` as a worker entry, and this module shares a page chunk with worker code.
+    mc.port1.addEventListener("message", () => {
+      const next = callbacks.shift();
+      next?.();
+    });
+    mc.port1.start();
+    sliceChannel = { port: mc.port2, callbacks };
+  }
+  return sliceChannel;
+}
+
+/** When the last frame ran (while full-speed slices are being requested). */
+let lastFrameAt = 0;
+let frameTickerId = 0;
+let frameTickerIdleSince = 0;
+function noteFrameTicker(): void {
+  frameTickerIdleSince = performance.now();
+  if (frameTickerId) return;
+  const tick = (now: number) => {
+    lastFrameAt = now;
+    // Stops by itself when no slice has been requested for a while (full-speed mode ended).
+    if (performance.now() - frameTickerIdleSince > 500) {
+      frameTickerId = 0;
+      return;
+    }
+    frameTickerId = window.requestAnimationFrame(tick);
+  };
+  lastFrameAt = performance.now();
+  frameTickerId = window.requestAnimationFrame(tick);
+}
+
 function createBrowserEnv(): WarmupEnv {
   const w = window as Window &
     typeof globalThis & {
@@ -566,11 +648,42 @@ function createBrowserEnv(): WarmupEnv {
     };
   return {
     now: () => performance.now(),
+    requestFullSpeedSlice(cb) {
+      // Back to back: the next task, through a message (no timer clamp). A frame boundary comes
+      // first when no frame has run lately, so the loader's counter and pictures keep moving.
+      let cancelled = false;
+      const run = () => {
+        if (cancelled) return;
+        stampSlice();
+        cb(FULL_SPEED_SLICE_MS);
+      };
+      const post = () => {
+        if (cancelled) return;
+        const channel = getSliceChannel();
+        channel.callbacks.push(run);
+        channel.port.postMessage(0);
+      };
+      noteFrameTicker();
+      if (performance.now() - lastFrameAt > FRAME_GUARD_MS) {
+        const id = window.requestAnimationFrame(post);
+        return () => {
+          cancelled = true;
+          window.cancelAnimationFrame(id);
+        };
+      }
+      post();
+      return () => {
+        cancelled = true;
+      };
+    },
     requestSlice(cb) {
       if (typeof w.requestIdleCallback === "function") {
         // `timeout` keeps a starved page from never warming; a timed-out slice is short.
         const id = w.requestIdleCallback(
-          (d) => cb(d.didTimeout ? 1.5 : Math.max(0, d.timeRemaining() - 0.5)),
+          (d) => {
+            stampSlice();
+            cb(d.didTimeout ? 1.5 : Math.max(0, d.timeRemaining() - 0.5));
+          },
           { timeout: 1000 }
         );
         return () => w.cancelIdleCallback?.(id);
@@ -704,6 +817,21 @@ export function declareWarmup(name: string): void {
 export function startWarmups(): void {
   if (typeof window === "undefined") return;
   scheduler().startWarmups();
+}
+
+/**
+ * Loader mode (see the file comment). The loading screen turns it on when it starts and off when
+ * it is done; nothing else should.
+ */
+export function setWarmupFullSpeed(on: boolean): void {
+  if (typeof window === "undefined") return;
+  scheduler().setFullSpeed(on);
+}
+
+/** True while the loading screen has the scheduler at full speed. */
+export function isWarmupFullSpeed(): boolean {
+  if (typeof window === "undefined") return false;
+  return scheduler().isFullSpeed();
 }
 
 export function whenAllWarm(): Promise<void> {

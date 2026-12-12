@@ -715,6 +715,8 @@ test.describe("test hooks: seeds and worker messages", () => {
     "canvas,gpuTier,height,type,width",
     "canvas,dpr,gpuTier,height,palettes,reducedMotion,type,useExternalMineralWorker,visible,width",
     "grainSize,rearSize,specs,stoneHeight,stoneWidth,type",
+    // The second mineral worker (stones 3 and 4) is told not to make the grain.
+    "grainSize,rearSize,skipGrain,specs,stoneHeight,stoneWidth,type",
   ];
 
   const recordInitKeys = async (browser: Browser, query: string) => {

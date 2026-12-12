@@ -17,6 +17,7 @@ import {
   type StoneMineralPayload,
 } from "./awardsMineralWorker";
 import { NOOP_PROBE, type LoopProbeFactory } from "./core/perfCore";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import type {
   ArenaSurfaceSource,
@@ -1433,8 +1434,31 @@ export async function createAwardsArenaEngine(
     frontInlaysCount >= stones.length &&
     rearOverlaysCount >= stones.length;
 
+  const warmPixel = new Uint8Array(4);
+  /**
+   * The last step of the hidden warm-up. Draws every face of every stone once (the view-facing cull
+   * hides one face of each stone, and a hidden mesh uploads nothing), with the real scene and
+   * materials, then reads one pixel so the GPU has finished: every program, texture and render
+   * target the first visible frame uses already exists. The frame is then drawn again the normal
+   * way, so the canvas holds exactly what showing the arena would draw.
+   */
+  const forceFullSceneRender = () => {
+    if (disposed || contextLost) return;
+    updateFrame(0, clockNow(), prefersReducedMotion || frozen);
+    for (let i = 0; i < stones.length; i++) {
+      stones[i].frontFaceMesh.visible = true;
+      stones[i].rearFaceMesh.visible = true;
+    }
+    present();
+    const gl = renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, warmPixel);
+    renderOnce();
+  };
+
   const notifyWarmIfReady = () => {
     if (warmNotified || !isFullyApplied()) return;
+    // Visible: the frames being drawn already did all of it. Hidden: do it now.
+    if (!isVisible) forceFullSceneRender();
     warmNotified = true;
     options.onWarm?.();
   };
@@ -2297,6 +2321,7 @@ if (isDedicatedWorker) {
         // Replayed through `onmessage` once the switches are installed.
         if (msg.hooks && holdForHooks(msg.hooks, { data: msg } as MessageEvent)) return;
         initializing = true;
+        if (msg.noParallelCompile) hideParallelCompileOn(msg.canvas);
         if (msg.perf && !perf) {
           perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
           perf.setDescribe(() => ({

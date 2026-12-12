@@ -22,6 +22,8 @@ import { NOOP_PROBE, type LoopProbe } from "./core/perfCore";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import { frameDt, layerNull, NULL_RGB, type TestHooks } from "./core/testHooksCore";
 import { holdForHooks } from "./core/testHooksWorker";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
+import { warmMessage, type WarmResult } from "./core/warmMessage";
 
 export const WIND_IDLE_SLEEP_MS = 1800;
 export const WIND_MIN_STEP_INTERVAL_MS = 13.5;
@@ -55,6 +57,8 @@ export type WindWorkerInMessage =
       perf?: boolean;
       /** Present only when a P0-05 test parameter is set. */
       hooks?: TestHooks;
+      /** Present (true) only under `?noParallelCompile=1`: behave as without KHR_parallel_shader_compile. */
+      noParallelCompile?: boolean;
     }
   | {
       type: "resize";
@@ -93,7 +97,9 @@ export type WindWorkerInMessage =
 export type WindWorkerOutMessage =
   | { type: "ready" }
   | { type: "active"; active: boolean }
-  | { type: "error" };
+  | { type: "error" }
+  /** The loader's report: programs linked, textures allocated, one real step drawn and finished. */
+  | ReturnType<typeof warmMessage>;
 
 /* ============================================================================
    GLSL ES 3.00 Navier-Stokes Shaders
@@ -465,6 +471,12 @@ export interface WindFluidEngine {
     viewportHeight: number
   ) => void;
   stepAndRender: (dt: number) => void;
+  /**
+   * One-time GPU work, done ahead of the first pointer move: every program is run once (a zero
+   * splat, one solver step, the display pass) and a one-pixel read forces the GPU to finish. Leaves
+   * the canvas and every field cleared, as before the call.
+   */
+  warm: () => void;
   clearScreen: () => void;
   dispose: () => void;
 }
@@ -549,48 +561,131 @@ function compileShader(
   if (!shader) return null;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    gl.deleteShader(shader);
-    return null;
-  }
   return shader;
 }
 
-function createProgram(
-  gl: WebGL2RenderingContext,
-  vertexShader: WebGLShader,
-  fragmentSource: string
-): CompiledProgram | null {
-  const fragShader = compileShader(gl, gl.FRAGMENT_SHADER, fragmentSource);
-  if (!fragShader) return null;
+/** `KHR_parallel_shader_compile`: compile and link on driver threads; completion is polled, never waited for. */
+interface ParallelCompileExt {
+  readonly COMPLETION_STATUS_KHR: number;
+}
 
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(fragShader);
-    return null;
-  }
+/** The nine programs, handed to the driver; no status has been read yet. */
+export interface StartedWindPrograms {
+  /** True once every program has finished linking (always true without the extension). */
+  isComplete(): boolean;
+  /** Deletes whatever has not been handed to an engine. */
+  discard(): void;
+}
 
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragShader);
-  gl.bindAttribLocation(program, 0, "aPosition");
-  gl.linkProgram(program);
-  gl.deleteShader(fragShader);
+interface StartedInternal extends StartedWindPrograms {
+  gl: WebGL2RenderingContext;
+  vs: WebGLShader;
+  entries: { program: WebGLProgram; fs: WebGLShader }[];
+}
 
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
-  }
+const WIND_FRAGMENT_SOURCES = [
+  CLEAR_FRAGMENT_SHADER,
+  SPLAT_FRAGMENT_SHADER,
+  CURL_FRAGMENT_SHADER,
+  VORTICITY_FRAGMENT_SHADER,
+  DIVERGENCE_FRAGMENT_SHADER,
+  PRESSURE_FRAGMENT_SHADER,
+  GRADIENT_SUBTRACT_FRAGMENT_SHADER,
+  ADVECTION_FRAGMENT_SHADER,
+  DISPLAY_FRAGMENT_SHADER,
+];
 
-  const uniforms: Record<string, WebGLUniformLocation | null> = {};
-  const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
-  for (let i = 0; i < count; i++) {
-    const info = gl.getActiveUniform(program, i);
-    if (info) {
-      uniforms[info.name] = gl.getUniformLocation(program, info.name);
+const WIND_CONTEXT_ATTRIBUTES: WebGLContextAttributes = {
+  alpha: true,
+  depth: false,
+  stencil: false,
+  antialias: false,
+  preserveDrawingBuffer: false,
+  powerPreference: "high-performance",
+  premultipliedAlpha: true,
+};
+
+/**
+ * Starts compiling and linking all nine programs. Nothing is read back here (a status query makes
+ * the call wait for the driver): poll `isComplete()`, then hand the result to
+ * `createWindFluidEngine`. Null when there is no WebGL2 context or the tier is software.
+ */
+export function startWindPrograms(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  gpuTier?: GpuTier
+): StartedWindPrograms | null {
+  if (gpuTier === "software") return null;
+  const gl = (canvas as HTMLCanvasElement).getContext(
+    "webgl2",
+    WIND_CONTEXT_ATTRIBUTES
+  ) as WebGL2RenderingContext | null;
+  if (!gl) return null;
+  const vs = compileShader(gl, gl.VERTEX_SHADER, BASE_VERTEX_SHADER);
+  if (!vs) return null;
+  const ext = gl.getExtension(
+    "KHR_parallel_shader_compile"
+  ) as ParallelCompileExt | null;
+  const entries: StartedInternal["entries"] = [];
+  for (const source of WIND_FRAGMENT_SOURCES) {
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, source);
+    const program = gl.createProgram();
+    if (!fs || !program) {
+      // Whatever was created is released with the context (the caller reports the failure).
+      return null;
     }
+    gl.attachShader(program, vs);
+    gl.attachShader(program, fs);
+    gl.bindAttribLocation(program, 0, "aPosition");
+    gl.linkProgram(program);
+    entries.push({ program, fs });
   }
+  const started: StartedInternal = {
+    gl,
+    vs,
+    entries,
+    isComplete: () =>
+      !ext ||
+      entries.every(
+        (e) => gl.getProgramParameter(e.program, ext.COMPLETION_STATUS_KHR) === true
+      ),
+    discard: () => {
+      if (gl.isContextLost()) return;
+      for (const e of entries) {
+        gl.deleteProgram(e.program);
+        gl.deleteShader(e.fs);
+      }
+      gl.deleteShader(vs);
+    },
+  };
+  return started;
+}
 
-  return { program, uniforms };
+/** Reads the link results (instant once `isComplete()`; waits otherwise). Null if any program failed. */
+function finishWindPrograms(started: StartedWindPrograms): CompiledProgram[] | null {
+  const { gl, vs, entries } = started as StartedInternal;
+  const out: CompiledProgram[] = [];
+  let ok = true;
+  for (const { program, fs } of entries) {
+    if (ok && gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      const uniforms: Record<string, WebGLUniformLocation | null> = {};
+      const count = gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS) as number;
+      for (let i = 0; i < count; i++) {
+        const info = gl.getActiveUniform(program, i);
+        if (info) uniforms[info.name] = gl.getUniformLocation(program, info.name);
+      }
+      out.push({ program, uniforms });
+    } else {
+      ok = false;
+      gl.deleteProgram(program);
+    }
+    gl.deleteShader(fs);
+  }
+  gl.deleteShader(vs);
+  if (!ok) {
+    for (const p of out) gl.deleteProgram(p.program);
+    return null;
+  }
+  return out;
 }
 
 function createFBO(
@@ -710,25 +805,41 @@ function destroyDoubleFBO(
    Self-Contained WebGL2 Fluid Engine (OffscreenCanvas or HTMLCanvasElement)
    ============================================================================ */
 
+/**
+ * `started` (optional) is what `startWindPrograms` returned for this canvas: the programs are then
+ * taken from it (already linked, so no wait) instead of being compiled here. Without it they are
+ * started and finished here, which waits for the driver (the main-thread fallback does this).
+ */
 export function createWindFluidEngine(
   canvas: HTMLCanvasElement | OffscreenCanvas,
   initialWidth: number,
   initialHeight: number,
-  gpuTier?: GpuTier
+  gpuTier?: GpuTier,
+  started?: StartedWindPrograms | null
+): WindFluidEngine | null {
+  const pending = started ?? startWindPrograms(canvas, gpuTier);
+  if (!pending) return null;
+  const engine = buildWindFluidEngine(
+    canvas,
+    initialWidth,
+    initialHeight,
+    gpuTier,
+    pending
+  );
+  if (!engine) pending.discard();
+  return engine;
+}
+
+function buildWindFluidEngine(
+  canvas: HTMLCanvasElement | OffscreenCanvas,
+  initialWidth: number,
+  initialHeight: number,
+  gpuTier: GpuTier | undefined,
+  startedPrograms: StartedWindPrograms
 ): WindFluidEngine | null {
   if (gpuTier === "software") return null;
 
-  const gl = (canvas as HTMLCanvasElement).getContext("webgl2", {
-    alpha: true,
-    depth: false,
-    stencil: false,
-    antialias: false,
-    preserveDrawingBuffer: false,
-    powerPreference: "high-performance",
-    premultipliedAlpha: true,
-  }) as WebGL2RenderingContext | null;
-
-  if (!gl) return null;
+  const gl = (startedPrograms as StartedInternal).gl;
 
   const detectedTier = detectGpuTierFromContext(gl);
   const resolvedTier: GpuTier =
@@ -794,58 +905,20 @@ export function createWindFluidEngine(
         ? DYE_RES_HIGH
         : DYE_RES_FALLBACK;
 
-  // Compile all shader programs
-  const baseVS = compileShader(gl, gl.VERTEX_SHADER, BASE_VERTEX_SHADER);
-  if (!baseVS) return null;
+  // The nine programs were started before this (linking on driver threads); read the results now.
+  const linked = finishWindPrograms(startedPrograms);
+  if (!linked) return null;
+  const allPrograms: (CompiledProgram | null)[] = linked;
 
-  const clearProgram = createProgram(gl, baseVS, CLEAR_FRAGMENT_SHADER);
-  const splatProgram = createProgram(gl, baseVS, SPLAT_FRAGMENT_SHADER);
-  const curlProgram = createProgram(gl, baseVS, CURL_FRAGMENT_SHADER);
-  const vorticityProgram = createProgram(gl, baseVS, VORTICITY_FRAGMENT_SHADER);
-  const divergenceProgram = createProgram(
-    gl,
-    baseVS,
-    DIVERGENCE_FRAGMENT_SHADER
-  );
-  const pressureProgram = createProgram(gl, baseVS, PRESSURE_FRAGMENT_SHADER);
-  const gradientSubtractProgram = createProgram(
-    gl,
-    baseVS,
-    GRADIENT_SUBTRACT_FRAGMENT_SHADER
-  );
-  const advectionProgram = createProgram(gl, baseVS, ADVECTION_FRAGMENT_SHADER);
-  const displayProgram = createProgram(gl, baseVS, DISPLAY_FRAGMENT_SHADER);
-
-  gl.deleteShader(baseVS);
-
-  const allPrograms = [
-    clearProgram,
-    splatProgram,
-    curlProgram,
-    vorticityProgram,
-    divergenceProgram,
-    pressureProgram,
-    gradientSubtractProgram,
-    advectionProgram,
-    displayProgram,
-  ];
-
-  if (allPrograms.some((p) => p === null)) {
-    for (const p of allPrograms) {
-      if (p) gl.deleteProgram(p.program);
-    }
-    return null;
-  }
-
-  const pClear = clearProgram as CompiledProgram;
-  const pSplat = splatProgram as CompiledProgram;
-  const pCurl = curlProgram as CompiledProgram;
-  const pVorticity = vorticityProgram as CompiledProgram;
-  const pDivergence = divergenceProgram as CompiledProgram;
-  const pPressure = pressureProgram as CompiledProgram;
-  const pGradSub = gradientSubtractProgram as CompiledProgram;
-  const pAdvect = advectionProgram as CompiledProgram;
-  const pDisplay = displayProgram as CompiledProgram;
+  const pClear = linked[0];
+  const pSplat = linked[1];
+  const pCurl = linked[2];
+  const pVorticity = linked[3];
+  const pDivergence = linked[4];
+  const pPressure = linked[5];
+  const pGradSub = linked[6];
+  const pAdvect = linked[7];
+  const pDisplay = linked[8];
 
   // Fullscreen quad VAO + VBO + IBO
   const vao = gl.createVertexArray();
@@ -1280,6 +1353,18 @@ export function createWindFluidEngine(
     gl.clear(gl.COLOR_BUFFER_BIT);
   };
 
+  const warmPixel = new Uint8Array(4);
+  const warm = () => {
+    if (disposed || gl.isContextLost() || !velocity || !dye) return;
+    // A zero splat runs the splat program, one step runs the other seven solver programs and the
+    // display pass; all fields are zero, so nothing is drawn. The read forces the GPU to finish.
+    splatVelocityAndDye(0.5, 0.5, 0, 0, 0, 0, 0, SPLAT_RADIUS / 100, 1);
+    stepAndRender(1 / 60);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, warmPixel);
+    clearScreen();
+  };
+
   const dispose = () => {
     if (disposed) return;
     disposed = true;
@@ -1301,6 +1386,7 @@ export function createWindFluidEngine(
     splatSegment,
     splatClickBurst,
     stepAndRender,
+    warm,
     clearScreen,
     dispose,
   };
@@ -1477,15 +1563,66 @@ if (isDedicatedWorker) {
     }
   };
 
-  const buildEngine = () => {
-    if (!canvasRef || disposed) return;
-    engine?.dispose();
-    engine = createWindFluidEngine(canvasRef, width, height, gpuTier);
+  // The loader's report (once): programs linked, textures allocated, one real step drawn and finished.
+  let warmReported = false;
+  const reportWarm = (result: WarmResult) => {
+    if (warmReported) return;
+    warmReported = true;
+    post(warmMessage("wind", result));
+  };
+
+  let programPoll: ReturnType<typeof setTimeout> | null = null;
+  const clearProgramPoll = () => {
+    if (programPoll !== null) {
+      clearTimeout(programPoll);
+      programPoll = null;
+    }
+  };
+
+  const completeEngine = (started: StartedWindPrograms | null) => {
+    if (!canvasRef || disposed) {
+      started?.discard();
+      return;
+    }
+    engine = started
+      ? createWindFluidEngine(canvasRef, width, height, gpuTier, started)
+      : null;
     if (!engine) {
       post({ type: "error" });
+      reportWarm({ ok: false, reason: "wind engine unavailable" });
       return;
     }
     post({ type: "ready" });
+    if (warmReported) return;
+    try {
+      engine.warm();
+      reportWarm({ ok: true });
+    } catch {
+      reportWarm({ ok: false, reason: "warm-up draw failed" });
+    }
+  };
+
+  const buildEngine = () => {
+    if (!canvasRef || disposed) return;
+    clearProgramPoll();
+    engine?.dispose();
+    engine = null;
+    // All nine programs are handed to the driver at once and polled for completion (never waited
+    // for, so the worker stays responsive); without the extension the first status read waits.
+    const started = startWindPrograms(canvasRef, gpuTier);
+    const poll = () => {
+      programPoll = null;
+      if (disposed) {
+        started?.discard();
+        return;
+      }
+      if (started && !started.isComplete()) {
+        programPoll = setTimeout(poll, 2);
+        return;
+      }
+      completeEngine(started);
+    };
+    poll();
   };
 
   workerSelf.onmessage = (event: MessageEvent<WindWorkerInMessage>) => {
@@ -1515,14 +1652,19 @@ if (isDedicatedWorker) {
       width = msg.width;
       height = msg.height;
       gpuTier = msg.gpuTier ?? "high";
+      // `?noParallelCompile=1` (test switch): behave as in a browser without the extension.
+      if (msg.noParallelCompile) hideParallelCompileOn(canvasRef);
       disposed = false;
       hidden = false;
 
       canvasRef.addEventListener("webglcontextlost", (e) => {
         e.preventDefault();
+        clearProgramPoll();
         stopLoop(false);
         engine?.dispose();
         engine = null;
+        // Before the warm-up finished nothing ever will: let the loader go on and log it.
+        reportWarm({ ok: false, reason: "WebGL context lost" });
       });
       canvasRef.addEventListener("webglcontextrestored", () => {
         if (!disposed) buildEngine();
@@ -1566,6 +1708,7 @@ if (isDedicatedWorker) {
       stopLoop(true);
     } else if (msg.type === "dispose") {
       disposed = true;
+      clearProgramPoll();
       stopLoop(false);
       engine?.dispose();
       engine = null;
