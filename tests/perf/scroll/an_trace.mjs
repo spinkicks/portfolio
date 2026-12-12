@@ -10,10 +10,10 @@ import { fmt, orig } from "./sm.mjs";
 
 const file = process.argv[2];
 const outFile = process.argv[3];
-const ZR = [["hero",0,1700],["monolith",1700,3200],["featured",3200,6600],["gallery",6600,8600],["editorial",8600,11000],["footer",11000,1e9]];
+const ZR = process.env.ZONES ? JSON.parse(process.env.ZONES) : [["hero",0,1700],["monolith",1700,3200],["featured",3200,6600],["gallery",6600,8600],["editorial",8600,11000],["footer",11000,1e9]]; // ZONES=[["hero",0,1830],...] overrides (phone viewport: tests/perf/phone)
 const ZN = ZR.map((z) => z[0]);
 const zoneOf = (y) => (ZR.find((z) => y >= z[1] && y < z[2]) || ZR[0])[0];
-const KEEPARGS = new Set(["Layout","UpdateLayoutTree","RecalculateStyles","Decode Image","ImageDecodeTask","Decode LazyPixelRef","ProfileChunk","Profile","BeginMainThreadFrame","FunctionCall","EventDispatch","TimerFire","EvaluateScript","v8.compile","RasterTask","DrawLazyPixelRef","UpdateLayer","ThreadControllerImpl::RunTask","GPUTask","Display::DrawAndSwap","ResourceFinish","ResourceSendRequest","MinorGC","MajorGC","V8.GC_SCAVENGER","V8.GC_MARK_COMPACTOR"]);
+const KEEPARGS = new Set(["Paint","Layout","UpdateLayoutTree","RecalculateStyles","Decode Image","ImageDecodeTask","Decode LazyPixelRef","ProfileChunk","Profile","BeginMainThreadFrame","FunctionCall","EventDispatch","TimerFire","EvaluateScript","v8.compile","RasterTask","DrawLazyPixelRef","UpdateLayer","ThreadControllerImpl::RunTask","GPUTask","Display::DrawAndSwap","ResourceFinish","ResourceSendRequest","MinorGC","MajorGC","V8.GC_SCAVENGER","V8.GC_MARK_COMPACTOR"]);
 
 const meta = { proc: new Map(), thr: new Map() };
 const byThread = new Map(); // key pid:tid -> events
@@ -201,12 +201,17 @@ for (const z of ZN) { const f = forced.filter((x) => x.zone === z); out.forcedLa
 { const cats = {}; for (const n of mainX) { if (!inWin(n)) continue; const c = CATMAP(n.name); if (c === "other") continue; const z = zAt(n.ts); (cats[z] ||= {}); cats[z][c] = (cats[z][c] || 0) + Math.max(0, n.self) / 1000; }
   for (const z in cats) for (const c in cats[z]) cats[z][c] = r2(cats[z][c] / (zoneTime[z] || 1)); out.mainCatMsPerSec = cats; }
 
+// self time by trace event name on the main thread, ms per zone (what the native part of a frame is made of)
+{ const agg = Object.fromEntries(ZN.map((z) => [z, new Map()])); for (const n of mainX) { if (!inWin(n) || !(n.self > 0)) continue; const m = agg[zAt(n.ts)]; m.set(n.name, (m.get(n.name) || 0) + n.self); } out.eventSelf = Object.fromEntries(ZN.map((z) => [z, topN(agg[z], 14)])); }
+
 // CPU profile top functions per zone (main)
 out.topFns = {};
 if (mainProf) {
   const win = [RS, RE];
   const all = profileSelf(mainProf, ...win, null); out.mainProfileTotalMs = r2(all.total / 1000);
   for (const z of ZN) { const r = profileSelf(mainProf, ...win, (s) => zAt(s.ts) === z); out.topFns[z] = { totalMs: r2(r.total / 1000), top: topN(r.agg, 12) }; }
+  // nearest app frame (inclusive of callees) per zone, ms: where the main thread time goes by app function
+  out.topApp = {}; for (const z of ZN) { const agg = new Map(); const memo = new Map(); for (let i = 0; i < mainProf.samples.length - 1; i++) { const sm = mainProf.samples[i]; if (sm.ts < RS || sm.ts >= RE || zAt(sm.ts) !== z) continue; const dt = Math.min(mainProf.samples[i + 1].ts - sm.ts, 5000); let l = memo.get(sm.node); if (l === undefined) { l = null; let idle = false; for (const id of parentChain(mainProf, sm.node)) { const lb = nodeLabel(mainProf, id); if (lb.label.startsWith('(idle)')) { idle = true; break; } if (lb.src && /^app\//.test(lb.src)) { l = lb.label; break; } } l = idle ? '(idle)' : l; memo.set(sm.node, l); } const k = l || '(no app frame)'; agg.set(k, (agg.get(k) || 0) + dt); } out.topApp[z] = topN(agg, 14); }
   // idle/program split
   out.mainProfileOverall = topN(all.agg, 25);
   // React frames per zone
@@ -265,6 +270,11 @@ out.threads = thrInfo.sort((a, b) => b.totalBusyMs - a.totalBusyMs);
 
 // ---- GC
 { const gc = Object.fromEntries(ZN.map((z) => [z, { n: 0, ms: 0, max: 0 }])); for (const n of mainX) { if (!inWin(n)) continue; if (/^(MinorGC|MajorGC|V8\.GC_SCAVENGER|V8\.GC_MARK_COMPACTOR)$/.test(n.name)) { const z = zAt(n.ts); gc[z].n++; gc[z].ms += n.dur / 1000; gc[z].max = Math.max(gc[z].max, n.dur / 1000); } } out.gc = Object.fromEntries(ZN.map((z) => [z, { n: gc[z].n, ms: r2(gc[z].ms), max: r2(gc[z].max) }])); }
+
+// ---- paint area (Paint events carry the painted clip rect), per zone per main frame; PAINT_VP = viewport area in CSS px (default 1440x844)
+{ const VP = Number(process.env.PAINT_VP || 1440*844); const pa = Object.fromEntries(ZN.map((z) => [z, { n: 0, area: 0, byLayer: new Map() }]));
+  for (const n of mainX) { if (!inWin(n) || n.name !== "Paint") continue; const c = n.args?.data?.clip; if (!c || c.length < 8) continue; const area = Math.abs((c[0]*c[3]-c[2]*c[1]) + (c[2]*c[5]-c[4]*c[3]) + (c[4]*c[7]-c[6]*c[5]) + (c[6]*c[1]-c[0]*c[7])) / 2; const z = zAt(n.ts); if (area / VP > 40) { pa[z].big = (pa[z].big || 0) + 1; continue; } pa[z].n++; pa[z].area += area; const lk = String(n.args.data.layerId); const o = pa[z].byLayer.get(lk) || { n: 0, area: 0 }; o.n++; o.area += area; pa[z].byLayer.set(lk, o); }
+  out.paintArea = Object.fromEntries(ZN.map((z) => [z, { paints: pa[z].n, bigPaintsOver40Viewports: pa[z].big || 0, viewportsTotal: r2(pa[z].area / VP), viewportsPerFrame: out.mainPerFrame[z] ? r2(pa[z].area / VP / out.mainPerFrame[z].frames) : null, topLayers: [...pa[z].byLayer.entries()].sort((a, b) => b[1].area - a[1].area).slice(0, 4).map(([l, v]) => ({ layer: l, paints: v.n, viewports: r2(v.area / VP) })) }])); }
 
 // ---- scroll position / zone sample counts of marks
 out.markCount = wmw.length;
