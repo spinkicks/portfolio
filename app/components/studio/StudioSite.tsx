@@ -9,6 +9,7 @@ import {
   HeroBgBinding,
   MonolithBinding,
 } from "./heroBindings";
+import { getClientGpuTier } from "./gpuTier";
 import { createHeroSignals } from "./heroSignals";
 import HeroCopyEmail from "./HeroCopyEmail";
 import MonumentRidgelineFooter, {
@@ -95,14 +96,17 @@ export default function StudioSite({
 
     document.addEventListener("visibilitychange", syncPaused);
 
-    // Covered: once the sentinel is HERO_COVER_MARGIN_PCT% of a viewport past the top edge going down, the Hero
-    // layers (`[data-hero-layer]`, see globals.css) leave compositing. On the way up the second observer below
-    // brings them back much earlier (HERO_RETURN_MARGIN_PCT). Chrome drops a decoded image 30 s after its last
-    // raster, so after a long visit below the Hero the four plates would be decoded inside the commit that shows
-    // the Hero (60 to 250 ms); that observer asks for the decode early too.
+    // Covered, software tier only: once the sentinel is HERO_COVER_MARGIN_PCT% of a viewport past the top edge going
+    // down, the Hero layers (`[data-hero-layer]`, see globals.css) leave compositing, and the second observer below
+    // brings them back early on the way up (HERO_RETURN_MARGIN_PCT). With a GPU the layers stay composited: hiding
+    // them made Chrome free their textures in one burst 5.1 s later (one frame of 32 to 92 ms on a 120 Hz display,
+    // measured; none when they stay), and keeping them costs no frame rate there (docs/perf/hero-return.md).
+    // Chrome drops a decoded image 30 s after its last raster, so after a long visit below the Hero the four plates
+    // could be decoded inside the commit that shows the Hero; the second observer asks for that decode early.
     const zone = heroZoneRef.current;
+    const hideCovered = getClientGpuTier() === "software";
     let coverObserver: IntersectionObserver | null = null;
-    if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
+    if (hideCovered && zone && sentinel && typeof IntersectionObserver !== "undefined") {
       coverObserver = new IntersectionObserver(
         (entries) => {
           const covered = !entries[entries.length - 1]?.isIntersecting;
@@ -114,8 +118,8 @@ export default function StudioSite({
       coverObserver.observe(sentinel);
     }
 
-    // Way up, at scrollY about 2.5 viewports: bring the Hero layers back (the Hero zone is still above the viewport,
-    // so nothing is visible yet) and decode() the four plate <img> elements already in the document. The request goes
+    // Way up, at scrollY about 2.5 viewports: decode() the four plate <img> elements already in the document and, on
+    // the software tier, bring the Hero layers back (the Hero zone is still above the viewport). The request goes
     // through the compositor into the image cache that raster reads. Returning the layers only at 22% put the raster
     // and upload of four 1920x1080 plates plus the Hero canvases into the one frame that shows the Hero (compositor
     // frames of 25 to 33 ms at y about 1010, 16 ms of GPU raster in 74 tiles, 0 with this early return). Going down
@@ -129,7 +133,7 @@ export default function StudioSite({
           const near = Boolean(entries[entries.length - 1]?.isIntersecting);
           if (!near) {
             away = true;
-            zone.setAttribute("data-hero-covered", "true");
+            if (hideCovered) zone.setAttribute("data-hero-covered", "true");
             return;
           }
           if (!away) return;

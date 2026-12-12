@@ -5,6 +5,7 @@
 // --instr 1: in-page rAF logger + wheel timing + long-animation-frame entries (analyse with an_instr2.mjs).
 // --trace 1: Chrome trace with a CPU profile, ~400 MB per 55 s (analyse with an_trace.mjs). --cpuprof 0 drops the profile.
 // --mode zones with --query "?perf=headless": registry loops per zone while moving and at rest. --mode layers: compositor layers per anchor.
+// --css "<rules>" / --js "<script>" / --jsfile PATH: injected once the loader is gone, before the settle wait.
 // --settle MS: wait after the page is ready (default 2500; the loader must be gone). --scale N skips the headed wheel calibration.
 // --headed 1: a visible window, no emulation and no GPU flags; the wheel scale is calibrated from the first event.
 // Prints the Chrome PID, the zone table and a done line. Writes OUT/NAME.json (and NAME.trace.json). OUT defaults to the OS temp folder.
@@ -23,6 +24,8 @@ const CPUPROF = arg("cpuprof", "1") === "1";
 const REACT = arg("react", "0") === "1";
 const INSTR = arg("instr", "0") === "1";
 const QUERY = arg("query", "");
+const CSS = arg("css", ""); // rules injected once the loader is gone (variant comparison without a rebuild)
+const JS = arg("js", "") || (arg("jsfile", "") ? fs.readFileSync(arg("jsfile", ""), "utf8") : ""); // script evaluated once the loader is gone
 const PROFILE = arg("profile", os.tmpdir() + "/scroll-diag/profile");
 const RANGE = arg("range", "full"); // full | y0-y1 (down then optional up)
 const UP = arg("up", "1") === "1";
@@ -160,6 +163,8 @@ try {
   await page.waitForLoadState("domcontentloaded");
   await page.waitForFunction(() => document.querySelector("[data-zone]") && !document.querySelector("[data-entry-curtain]") && !document.querySelector("[data-loader]"), null, { timeout: 60000, polling: 100 });
   const loadMs = Date.now() - t0;
+  if (CSS) await page.addStyleTag({ content: CSS });
+  if (JS) await page.evaluate(JS);
   await sleep(SETTLE);
   const zones = await page.evaluate(() => [...document.querySelectorAll("[data-zone]")].map((e) => ({ id: e.dataset.zone, top: Math.round(e.getBoundingClientRect().top + scrollY), h: Math.round(e.getBoundingClientRect().height) })));
   const meta = await page.evaluate(() => {
