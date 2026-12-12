@@ -340,6 +340,113 @@ First-use GPU work other than links, after the loader (44 allocations of 512x512
 
 Before the loader ended there were 14 such allocations (koi worker `asciiKoiPondWorker.ts:1916` images, 1280x720, 768x768 and three 512x680; terrarium worker 640x1140 render targets). The Awards arena allocations spread over 2 s of scrolling in the gallery, which is the same place where section 10.4 found the 189 ms GPU task on a first visit.
 
+## 10d. Browser-owned program links during the first scroll
+
+Measured on 2026-12-11 with Chrome 158.0.8127.108, headless with the real GPU (ANGLE D3D11, Intel Arc integrated GPU), 1440x844 CSS px at device pixel ratio 2, production build of `perf/studio-v3` plus the prototype below. Headless only: no visible window was opened, so none of this was measured on a real display.
+
+Scripts (usage header in each, all under `tests/perf/scroll/`): `gpu-trace.mjs` (one browser-wide Chrome trace of load, loader and one full touchpad-style scroll, GPU process included), `gpu-links-sum.mjs` (every program link in the GPU process, with context, scroll position, owner, late frame), `gpu-links-agg.mjs` (table of runs), `gpu-programs.mjs` (distinct programs, and which run a switch removes), `gpu-batch.mjs` (fresh and warm runs of several URL variants), `first-frame.mjs` (renderer main thread between loader end and the first scroll frame), `prewarm-stills.mjs` (frozen stills and pixel differences). `sm.mjs` gained `NEXT_DIST_DIR`.
+
+### 10d.1 What carries the program events
+
+The browser-wide trace categories `gpu.angle`, `gpu` and `viz` are enough (the 450 MB of `cc`, timeline and Skia categories add nothing for this). In the GPU process:
+
+- `Program::MainLinkLoadEvent::wait` (category `gpu.angle`, GPU main thread) is the wait. It covers a link and also a load from the GPU disk cache (a load has no `LinkTaskD3D::link` task and takes about 0.1 ms).
+- `ShaderTranslateTaskD3D::run`, `GetPixelExecutableTask::run`, `GetVertexExecutableTask::run` and `D3DCompile` (pool threads) carry the shader source in `args.source`. Skia's programs are recognisable by `sk_FragColor`, `sk_RTAdjust` and uniform names such as `uinnerRect_S1` (rounded-rect clip), `ublurRadius_S1` (rounded-rect shadow), `uthresholds_S1` and `uscale_S1` (gradient), `uedgeArray_S1` (anti-aliased polygon edge), `uoffsetsAndKernel_S1` (Gaussian blur), `uclamp_S1` (clamped texture); the page's own programs have its own names. Sources exist only on a fresh profile (a warm profile loads the binary).
+- The command-buffer context that was running is the innermost enclosing `gpu` event on the GPU main thread: `WebGL` (page and worker WebGL contexts), `RendererMainThread` (canvas 2D on the main thread), `RendererBlinkWorker` (canvas 2D in workers), `RendererRasterWorker` (tile raster of the DOM), `BrowserRasterWorker` (browser UI), or `SkiaOutputSurfaceImplOnGpu::*` (the display compositor's draw, called `viz-draw` below).
+- Scroll position comes from `sy:<y>` user-timing marks of a passive scroll listener; frames from an in-page requestAnimationFrame logger. A wait is "late" when a rAF gap over 16.7 ms overlaps it.
+
+The earlier guess in 10c is confirmed: after the loader the GPU waits are Skia programs of Chrome, in four contexts, plus the page's own WebGL links that 10c already listed (wind worker, Awards arena worker).
+
+### 10d.2 Links after the loader's end (three fresh runs, three warm runs on the same profiles)
+
+| profile | before `loader:end` (waits / ms) | after `loader:end` (waits / ms) | during the scroll (waits / ms) | waits with a late frame (n / ms) | frames over 16.7 ms | stalls of 50 ms or more |
+|---|---|---|---|---|---|---|
+| fresh, median (range of ms after) | 61 / 971 | 103 / 918 (621-953) | 80 / 674 | 30 / 356 | 22 (13-24) | 5 (2-5) |
+| warm, median | 70 / 136 | 94 / 38 | 66 / 28 | 0 / 0 | 4 (4-21) | 2 (1-6) |
+
+(Second batch, no switch, run next to the prototype. The first batch, same build without the prototype code, gave fresh after 101 / 893, 30 frames over 16.7 ms, 5 stalls; warm after 95 / 44, 8 frames, 1 stall.) The warm profile loads its programs from the GPU disk cache: the after-loader waits are about 0.1 ms each and sum to 30-80 ms, so the 366 ms of 10.4 is a fresh-GPU-cache effect in this measurement. Why the headed passes of 10.4 saw 30-40 ms waits on a profile that had been used before is not established (their profile folders may not have kept the GPU cache). The warm profile's frames over 16.7 ms (4, and 21 in one run) and its 1-6 stalls are not link waits (the late-frame column is 0): something else costs frames there.
+
+Fresh profile, after `loader:end`, by context and owner (count / ms, three runs; owner by source, Skia unless noted):
+
+| context | count | ms |
+|---|---|---|
+| `RendererMainThread` (canvas 2D) | 32 | 321-338 |
+| `viz-draw` (display compositor) | 15-19 | 100-353 |
+| `RendererRasterWorker` | 20-22 | 156-179 |
+| `RendererBlinkWorker` (worker canvas 2D) | 6 | 47-52 |
+| `WebGL`, the page's own programs (wind worker, Awards arena worker) | 14-16 | 209-223 |
+
+### 10d.3 What triggers them (fresh profile)
+
+Method: one fresh-profile run per `?without=<layer>` (19 layers) and per injected style removing one effect everywhere (`mix-blend-mode`, `filter` and `backdrop-filter`, `mask-image`, `clip-path`, `box-shadow`, `will-change`, `border-radius`, `background-image`). A program counts as removed by a switch when it was linked in all three base runs and is absent in the switch run. One run per switch: shared programs (the same program linked by two drawers) are not attributed, and several rows are not removed by any single switch. Scroll positions are headless ones; the headed ones of 10.4 (3210, 6250-6290, 6540, 6680) line up with the 3217, 6208-6214, 6543-6555 and 6627-6724 rows.
+
+| scroll y | context | programs (ms, mean of 3 runs) | what is drawn for the first time (effect) | trigger | removed by |
+|---|---|---|---|---|---|
+| none, 0.86-1.2 s after `loader:end` | main-thread canvas 2D, worker canvas 2D | about 21 + 2 (230-280 ms; the three late frames of 140, 100 and 33 ms) | gradients (linear, radial, many stops), Gaussian blur, hairlines, clamped texture draws | the gallery backdrop bakes started by the warm-up scheduler after the Hero intro: `galleryBackdrop/kozoAndSkySprites.ts`, `galleryBackdrop/watercolorMountains.ts`, `featuredH2/kozoTileWorker.ts` | `gallery-mountains` (7), `gallery-sky` (3), `gallery-fog` (1, 32 ms), rest shared |
+| none, +1.4 s | page WebGL | 9 (85-90 ms) | wind fluid solver | `CustomWindCursor.tsx` timer (10c) | `wind` |
+| 1181-1218 | main-thread canvas 2D | 5 (26 ms) | clamped and bordered texture draws | Projects sky atmosphere, `StudioFeaturedH2.tsx` with `featuredH2/skyAtmosphere.ts` | `projects-sky` |
+| 3217-3253 | raster | 7 (45-70 ms; 4-7 late frames) | rounded-rect clip with coverage, circle edge, two-stop gradients under a clip, clamped image | the Projects sheet entering: cards with `rounded-[3px]`, ring, `shadow-[0_14px_30px_-18px]`, gradient surface, `StudioFeaturedH2.tsx` lines 1121-1192 | `projects-sheet`, `border-radius`, `box-shadow`, `background-image` |
+| 3306-4955 | `viz-draw` | 15-17 (80-330 ms; late frames at 3874-3958 of 42-133 ms) | the tilted sheet drawn as 3D-transformed anti-aliased quads (`uedgeArray`, `vcoverage`), render surfaces with a rounded-corner mask (`uinnerRect`, 4953-4955) | the sheet's tilt (`will-change: transform` during `0 < pIn < 1`, `StudioFeaturedH2.tsx:737`), reacting to scroll events | `projects-sheet`, `border-radius`, `will-change` |
+| 4790-4842, 6208-6214 | raster | 1-3 (8-13 ms each) | multi-stop gradients with clamp | sheet and gallery section gradients | `projects-sheet` (4790), `background-image` (6214) |
+| 6543-6555 | raster | 4-5 (30 ms; 5 late frames) | rounded-rect blur (`ublurRadius`, `uproxyRect`): `box-shadow` on a rounded element; circle edges | gallery entry cards and rings | `box-shadow`, `border-radius` |
+| 6693-6851 | main-thread canvas 2D | 9-13 (90-120 ms; late frames of 58-75 ms) | radial and linear gradients, round-cap lines, text atlas draws, Gaussian blur | Awards medallion texture bakes, `awards/medallionTextures.ts` (`bCtx.filter = "blur(2.5px)"`) from `AwardsThrowableMedallions.tsx` | `awards-arena` |
+| 6777-6800 | page WebGL | 7 (130-190 ms; two of 40 ms) | three.js PMREM and materials | Awards arena worker (10c) | `awards-arena` |
+| 6945, 6991-7066 | raster, worker canvas 2D | 5 (40 ms) | rounded-rect blur, gradients, clamped textures | Awards arena worker 2D and cards | `awards-arena`, `box-shadow` |
+| 12158, 12258 | raster, `viz-draw` | 2-3 (10-20 ms) | polygon edge (`clip-path`), blur kernel, blend | footer ridgeline, `MonumentRidgelineFooter.tsx:374` | `footer-ridgeline`, `clip-path` |
+
+Not triggers: `?without=wave` removes no program (the wave overlay does not cause the y 3210 wait; the Projects sheet does), `koi` none, `terrarium` one, the blend-mode and CSS-filter styles none or three small ones.
+
+### 10d.4 The first scroll frame at y 0
+
+Tracing only (no in-page probe, no scroll listener; categories `devtools.timeline`, `cc` and the CPU profiler added), two fresh and two warm runs, scroll stopped at y 1300. No main-thread task of 12 ms or more lies within 300 ms of the first wheel event; the longest is 5.7-8.4 ms. The only task of 12 ms or more between `loader:end` and the first wheel (the wheel comes 1.3 s later) is a 17-22 ms frame 10-11 ms after `loader:end` (`FunctionCall` `CloudShader.tsx:912`, the cloud shader's frame, with 12-16 ms of style update), once per run. The 175 ms of 10.4 does not reproduce here: it was either specific to the headed window or an artefact of the measuring probe (the headed probe was not run again). The V8 CPU profiler produced no samples in a browser-wide trace, so no function name comes from samples; the name above comes from the timeline's `FunctionCall` event with source maps.
+
+### 10d.5 Prototype: `?prewarm=scroll`
+
+Code: `app/components/studio/loader/prewarm.ts` (new), a parse of `prewarm` in `loader/params.ts`, one call and one cleanup line in `loader/controller.ts` (before `readiness.seal()` and in `dispose`), and `core/scrollGate.ts` (a capture listener used only by `scroll-quiet`). Off unless the switch is present. `startPrewarm` registers a readiness item `prewarm` (weight 150), waits until every other item has settled (by `readiness.subscribe` and `snapshot()`; `loader/items.ts` and `readiness.ts` are untouched), then scrolls the document in steps of 0.8 viewport heights with 4 frames per stop (`window.scrollTo`, jump), back to 0, and reports done 3 frames later. The software tier is skipped. Variants: `?prewarm=scroll-quiet` (scroll events hidden from the page), `&prewarmOpacity=0.99` (loader at 99 % opacity during the tour so the display compositor cannot cull the page behind it), `&prewarmDwell=N`, `&prewarmStep=F`.
+
+Three runs each (medians; fresh = new profile, warm = same profile again):
+
+| variant | profile | after `loader:end`: waits / ms | during the scroll: waits / ms | frames over 16.7 ms | stalls of 50 ms or more | `loader:end` (s) | tour (s) |
+|---|---|---|---|---|---|---|---|
+| none | fresh | 103 / 918 | 80 / 674 | 22 | 5 | 4.9 | - |
+| `scroll` | fresh | 14 / 115 (6 / 34 in the best run) | 6 / 34 | 0 | 0 | 5.8 | 1.4-1.9 |
+| `scroll` + opacity 0.99 + dwell 10 + step 0.5 | fresh | 4 / 23 | 4 / 23 | 2 | 0 | 9.4 | 3.5-4.4 |
+| `scroll-quiet` + the same | fresh | 26 / 191 | 26 / 191 | 4 | 0 | 8.3 | 3.4-3.6 |
+| none | warm | 94 / 38 | 66 / 28 | 4 | 2 | 4.7 | - |
+| `scroll` | warm | 12 / 11 | 3 / 7 | 2 | 2 | 5.0 | 0.9-2.3 |
+| `scroll` + opacity + dwell | warm | 0-2 / 0-11 | 0-2 / 0-11 | 3 | 0 | 8.7 | 2.9-4.9 |
+
+The links did not vanish, they moved under the loader: before `loader:end` the fresh runs grow from 61 waits / 971 ms to 147 / 1667 ms (about 86 more links, 700 ms of GPU time, done while the loader is up). What remains after the loader with plain `scroll` is the wind worker's 9 programs (2 of 3 runs; owned by `CustomWindCursor.tsx`, not touched), 2-6 display-compositor programs at y 3800-4900 (10-30 ms: intermediate tilt states of the sheet that a stepped tour does not reproduce; the translucent loader and finer steps do not remove them: 2-5 programs, 12-23 ms) and 2 raster programs at 6400-6600. Late frames fall from 30 to 0.
+
+Loader frame gaps (`tests/perf/loader/loader-time.mjs`, first visit, gaps over 100 ms between rAF callbacks): without the switch three gaps of 208-342 ms during start-up (before 1.6 s) and none after the counter reads 60. With `scroll`: the same start-up gaps, plus four gaps of 108-142 ms while the tour runs (3.5-4.4 s) in the run that was listed in full, and after `sixty` one gap of 150-167 ms at about 0.6 s later in 5 of 6 first-visit runs (also 150 ms in the one repeat visit; the sixth run had none). The opacity variant had no gap after `sixty` in its two visits. Cause of the after-`sixty` gap (marks): the tour's scroll events trip `armAutoStart` in `core/warmup.ts` at tour start (`warmup:start` at 2851 ms instead of 6043 ms), and the `gallery-backdrop` warm-up task then runs during the reveal (`warmup:running:gallery-backdrop` at 5236 ms, between `loader:expand-start` 4452 ms and `loader:end` 6017 ms). `scroll-quiet` does not trip it, but it also does not exercise what the page does on scroll events (the Projects sheet tilt, the warm-up bakes), so 25 links remain. When the other work puts the warm-up tasks under the loader as readiness items before this tour, the early start becomes moot. The picture and the counter keep running during the tour, but the tour makes the loader's own frames stutter (the 108-142 ms gaps), which the brief's rule does not forbid before `sixty` and which should be looked at again once the other loader work has landed.
+
+Stills (`?freeze=5000&seed=1`, after the loader, 2880x1688): three no-switch stills are pixel-identical to each other, and so are `scroll` (twice), `scroll-quiet` and the opacity variant against them (maximum channel difference 0); page at y 0 and DAVID backdrop opacity 1 in all.
+
+### 10d.6 What the prewarm tour trips, and what it changes (by reading the code and the marks)
+
+| place | trips? | effect |
+|---|---|---|
+| `ScrollMonolithSection.tsx` `onEarlyScroll` (`earlyScrolled`) | yes (visible tour) | none on hardware tiers (`startedUnderLoader` already starts koi and terrarium); on the software tier the tour is skipped, so nothing |
+| `SmoothScrollDamper.tsx` `onScroll`, patched `scrollTo` | yes | re-anchors its idle state on each tour position and again at 0; no latch |
+| `core/warmup.ts` `armAutoStart` (`begin` on first scroll or wheel), `isScrolling` | yes | starts the warm-up scheduler at tour start, 3 s earlier than without; its tasks pause during the tour, then run during the reveal (the 150 ms gap above) |
+| hero `IntersectionObserver` (`StudioSite.tsx`, `heroSentinelRef`), `FaceParticleStage` | yes | hero particles, clouds, fog pause while the Hero is out of view and resume at y 0; stills identical |
+| Awards arena pre-warm observer (`AwardsThrowableMedallions.tsx`) | yes | the arena worker starts under the loader (its links, 7 WebGL programs and the worker 2D ones, move before `loader:end`) |
+| koi and terrarium start/stop by scroll position (`ScrollMonolithSection.tsx` 570-580) | yes | loops pause and resume once; no new compile |
+| wave, sky, gallery and footer scroll listeners | yes | position-driven state, back to default at y 0 |
+| `CustomWindCursor.tsx` | yes | its scroll listener runs; its 5.5 s timer still fires after the loader |
+| wheel | no | the loader blocks wheel events; the tour uses `scrollTo` |
+| pointer, keyboard | no | none |
+
+### 10d.7 `?prewarm=effects`
+
+Not built. Part A shows 85-100 distinct Skia programs per fresh run in four contexts, defined by the exact paint structure (clip, shadow, gradient stops, transform state, render-surface mask); a hand-made element would have to reproduce each one, and the display-compositor ones depend on the sheet's tilt state. A generic replay of the real content (the tour) is simpler and removes about 90 percent.
+
+### 10d.8 Recommendation and what is not established
+
+The loader should run the stepped scroll tour as its last item (after every other item, including the warm-up tasks, has settled), on every visit: the cost is 1.4-1.9 s on a fresh GPU cache and about 0.9 s on a warm one, and it removes the late frames and stalls of the first scroll on a fresh GPU cache (22 frames over 16.7 ms and 5 stalls to 0 and 0 in three runs). Keep the scroll events visible to the page, order it after the warm-up items, and handle the 2-6 compositor programs and the wind worker separately. Do not use the opacity variant (2.5 times the cost, about 90 ms less to link) or `scroll-quiet`.
+
+Not established: any of this on a real display (the 150 ms reveal gap and the compositor-culling behaviour were seen only headless); why a warm headed profile showed 30-40 ms waits; whether a repeat visit with a cleared GPU cache but warm HTTP cache is common (the loader's repeat-visit test looks only at scripts); which single element causes each shared program (one run per switch); the CPU function behind the 175 ms headed first frame (not reproduced); results with a faster or slower dwell than the three tried.
+
 ## 11. Limits of the evidence
 
 - **Costs** (busy ms, task lengths, thread busy, forced style, layers, listeners, long tasks, decodes, attribution deltas) are measured and valid on this machine and GPU; they come from a headless Chrome with the real GPU and the same code paths as a visitor on this laptop. Numbers are from a loaded machine and vary pass to pass; ranges are given where there were several passes.

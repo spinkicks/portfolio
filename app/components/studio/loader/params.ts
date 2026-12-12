@@ -20,6 +20,7 @@
  */
 
 export type NoticeKind = "accel-off" | "accel-unavailable";
+export type PrewarmMode = "scroll" | "scroll-quiet" | "effects";
 
 export interface LoaderParams {
   skip: boolean;
@@ -29,6 +30,8 @@ export interface LoaderParams {
   form: "auto" | "full" | "short";
   extraItems: string[];
   notice: NoticeKind | "none" | null;
+  /** `?prewarm=...` prototype switch, or null. */
+  prewarm: PrewarmMode | null;
   /** Any loader parameter at all: `window.__loader` is installed. */
   active: boolean;
 }
@@ -40,16 +43,18 @@ const NO_PARAMS: LoaderParams = {
   form: "auto",
   extraItems: [],
   notice: null,
+  prewarm: null,
   active: false,
 };
 
 export function parseLoaderParams(search: string): LoaderParams {
-  if (!/[?&](loader|loaderHold|notice)=/.test(search)) return NO_PARAMS;
+  if (!/[?&](loader|loaderHold|notice|prewarm)=/.test(search)) return NO_PARAMS;
   const p = new URLSearchParams(search);
   const loader = p.get("loader");
   const pinNum = loader !== null && loader.trim() !== "" ? Number(loader) : NaN;
   const pin = Number.isFinite(pinNum) && pinNum >= 0 && pinNum <= 1 ? pinNum : null;
   const notice = p.get("notice");
+  const pre = p.get("prewarm");
   return {
     skip: loader === "skip",
     hold: loader === "hold" || pin === 1,
@@ -58,6 +63,7 @@ export function parseLoaderParams(search: string): LoaderParams {
     extraItems: (p.get("loaderHold") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     notice:
       notice === "accel-off" || notice === "accel-unavailable" || notice === "none" ? notice : null,
+    prewarm: pre === "scroll" || pre === "scroll-quiet" || pre === "effects" ? pre : null,
     active: true,
   };
 }
