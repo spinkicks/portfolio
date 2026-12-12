@@ -6,6 +6,7 @@ import {
   getClientGpuTier,
   type GpuTier,
 } from "./gpuTier";
+import { lazySoftwareBitmap } from "./softwareCanvasBitmapLazy";
 import { loopProbe } from "./core/perfProbe";
 import { refreshScrollOffset, scrollOffsetAt } from "./core/scrollOffset";
 import { layerEnabled, nullDraw } from "./core/testHooks";
@@ -743,6 +744,9 @@ export const CloudShader = ({
       canvas.style.maskImage = "none";
       canvas.style.webkitMaskImage = "none";
       const ctx2d = canvas.getContext("2d", { alpha: true });
+      // The clouds are painted once; the compositor would redraw this canvas as a scaled,
+      // alpha-blended layer every frame, so the finished bitmap is shown from the plate's tiles.
+      const bitmap = lazySoftwareBitmap(canvas);
       const paintSoftwareClouds = () => {
         if (disposed || !ctx2d) return;
         const cssW = Math.max(1, Math.round(canvas.clientWidth || root.clientWidth));
@@ -759,6 +763,7 @@ export const CloudShader = ({
           drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
         }
         canvas.style.opacity = "1";
+        bitmap?.update();
       };
 
       const stopCloudSprites = ensureSoftwareCloudSprites(paintSoftwareClouds);
@@ -775,6 +780,7 @@ export const CloudShader = ({
         controllerRef.current = null;
         stopCloudSprites();
         swResizeObserver.disconnect();
+        bitmap?.dispose();
       };
     }
 

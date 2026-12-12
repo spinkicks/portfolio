@@ -1,7 +1,7 @@
 // Scroll driver. Real wheel input through CDP (Input.dispatchMouseEvent mouseWheel), top to bottom and back.
 // Usage (from the repo root, with the site served on http://127.0.0.1:8433):
 //   node tests/perf/scroll/run.mjs --style touchpad|wheel --tag NAME [--trace 1] [--instr 1] [--react 1] [--headed 1]
-//        [--range 0-1700 --up 0] [--query "?without=damper"] [--mode scroll|zones|layers|listeners] [--out DIR] [--profile DIR]
+//        [--chrome "--disable-gpu ..." (extra Chrome flags; --gpu 0 alone still uses the GPU in headless Chrome)] [--dsf 1|2 (device pixel ratio, default 2)] [--range 0-1700 --up 0] [--query "?without=damper"] [--mode scroll|zones|layers|listeners] [--out DIR] [--profile DIR]
 // --instr 1: in-page rAF logger + wheel timing + long-animation-frame entries (analyse with an_instr2.mjs).
 // --trace 1: Chrome trace with a CPU profile, ~400 MB per 55 s (analyse with an_trace.mjs). --cpuprof 0 drops the profile.
 // --mode zones with --query "?perf=headless": registry loops per zone while moving and at rest. --mode layers: compositor layers per anchor.
@@ -31,7 +31,8 @@ const GPU = arg("gpu", "1") === "1";
 const MARKS = arg("marks", "scroll");
 const SETTLE = Number(arg("settle", "2500"));
 const HEADED = arg("headed", "0") === "1";
-let SCALE = 2;
+const DSF = Number(arg("dsf", "2"));
+let SCALE = DSF;
 const PORT = Number(arg("port", "9333"));
 fs.mkdirSync(OUT, { recursive: true });
 
@@ -105,7 +106,7 @@ async function scrollTo(page, cdp, target, log, tol = 40) {
   return await page.evaluate(() => scrollY);
 }
 
-const L = await launch({ profile: PROFILE, port: PORT, gpu: GPU, headed: HEADED });
+const L = await launch({ profile: PROFILE, port: PORT, gpu: GPU, headed: HEADED, extra: arg("chrome", "").split(" ").filter(Boolean) });
 console.log("chrome pid", L.pid);
 let page, cdp;
 try {
@@ -115,7 +116,7 @@ try {
     const { windowId } = await bcd.send('Browser.getWindowForTarget', { targetId: (await cdp.send('Target.getTargetInfo')).targetInfo.targetId });
     await page.goto('about:blank');
     for (let i = 0; i < 4; i++) { const d = await page.evaluate(() => [innerWidth, innerHeight, outerWidth, outerHeight]); const w = 1440 + (d[2] - d[0]), h = 844 + (d[3] - d[1]); await bcd.send('Browser.setWindowBounds', { windowId, bounds: { left: 0, top: 0, width: w, height: h, windowState: 'normal' } }); await sleep(400); }
-  } else ({ page, cdp } = await newPage(L.browser));
+  } else ({ page, cdp } = await newPage(L.browser, { dsf: DSF }));
   const bcdp = await L.browser.newBrowserCDPSession();
   const consoleErr = [];
   page.on("pageerror", (e) => consoleErr.push(String(e)));
