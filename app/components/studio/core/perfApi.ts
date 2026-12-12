@@ -211,7 +211,10 @@ function waitFor(
  * Asks every live worker for a fresh batch and waits up to 1 s for each.
  * `syncMissing` then lists the threads that did not answer, including every
  * thread whose registry has not loaded (not flushed: a flush would only be
- * queued there).
+ * queued there). Only live workers are asked: a worker that has ended (the
+ * mineral worker, after its synthesis) is not in `syncMissing`; it stays in
+ * `snapshot().workers` with `terminated: true` and its last batch, so
+ * `syncMissing` is always a subset of the non-terminated threads in `workers`.
  */
 function sync(): Promise<void> {
   return Promise.all(

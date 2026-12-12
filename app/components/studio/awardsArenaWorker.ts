@@ -17,6 +17,7 @@ import {
   type StoneMineralPayload,
 } from "./awardsMineralWorker";
 import { NOOP_PROBE, type LoopProbeFactory } from "./core/perfCore";
+import { hideParallelCompileOn } from "./core/noParallelCompile";
 import { createWorkerPerf, type WorkerPerf } from "./core/perfWorker";
 import type {
   ArenaSurfaceSource,
@@ -757,7 +758,10 @@ export async function createAwardsArenaEngine(
   let synthesisCompleted = false;
   const frontInlaysApplied = new Uint8Array(stones.length);
   let frontInlaysCount = 0;
-  let warmupRendered = false;
+  let hiddenRenderTimer: ReturnType<typeof setTimeout> | null = null;
+  const rearOverlaysApplied = new Uint8Array(stones.length);
+  let rearOverlaysCount = 0;
+  let warmNotified = false;
 
   const scheduleRaf = (cb: (time: number) => void): number => {
     if (mode === "worker") {
@@ -1424,19 +1428,67 @@ export async function createAwardsArenaEngine(
     present();
   };
 
-  const maybeRenderOffscreenWarmup = () => {
-    if (
-      disposed ||
-      contextLost ||
-      isVisible ||
-      warmupRendered ||
-      !synthesisCompleted ||
-      frontInlaysCount < stones.length
-    ) {
-      return;
+  /** Synthesis, every front inlay and every rear overlay have been applied. */
+  const isFullyApplied = () =>
+    synthesisCompleted &&
+    frontInlaysCount >= stones.length &&
+    rearOverlaysCount >= stones.length;
+
+  const warmPixel = new Uint8Array(4);
+  /**
+   * The last step of the hidden warm-up. Draws every face of every stone once (the view-facing cull
+   * hides one face of each stone, and a hidden mesh uploads nothing), with the real scene and
+   * materials, then reads one pixel so the GPU has finished: every program, texture and render
+   * target the first visible frame uses already exists. The frame is then drawn again the normal
+   * way, so the canvas holds exactly what showing the arena would draw.
+   */
+  const forceFullSceneRender = () => {
+    if (disposed || contextLost) return;
+    updateFrame(0, clockNow(), prefersReducedMotion || frozen);
+    for (let i = 0; i < stones.length; i++) {
+      stones[i].frontFaceMesh.visible = true;
+      stones[i].rearFaceMesh.visible = true;
     }
-    warmupRendered = true;
+    present();
+    const gl = renderer.getContext();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, warmPixel);
     renderOnce();
+  };
+
+  const notifyWarmIfReady = () => {
+    if (warmNotified || !isFullyApplied()) return;
+    // Visible: the frames being drawn already did all of it. Hidden: do it now.
+    if (!isVisible) forceFullSceneRender();
+    warmNotified = true;
+    options.onWarm?.();
+  };
+
+  /**
+   * While the arena is hidden (the warm-up builds it long before it scrolls into
+   * view) every piece that arrives is drawn once off screen, coalesced to one
+   * render per task. Each render uploads only the textures that are new, so the
+   * GPU work is spread over the seconds the pieces take to arrive instead of
+   * landing as one burst when the arena is first shown.
+   */
+  const requestHiddenRender = () => {
+    if (disposed || contextLost || isVisible || hiddenRenderTimer !== null) return;
+    hiddenRenderTimer = setTimeout(() => {
+      hiddenRenderTimer = null;
+      if (disposed || contextLost || isVisible) return;
+      renderOnce();
+      notifyWarmIfReady();
+    }, 0);
+  };
+
+  /** After any piece is applied: show it now when visible, else draw it off screen. */
+  const afterPieceApplied = () => {
+    if (disposed) return;
+    if (isVisible) {
+      if (rafId === 0) renderOnce();
+      notifyWarmIfReady();
+    } else {
+      requestHiddenRender();
+    }
   };
 
   const stopLoop = () => {
@@ -1575,9 +1627,7 @@ export async function createAwardsArenaEngine(
     }
     prevGrain.dispose();
 
-    if (isVisible && rafId === 0) {
-      renderOnce();
-    }
+    afterPieceApplied();
   };
 
   const applyStoneMineralPayload = (payload: StoneMineralPayload) => {
@@ -1647,9 +1697,7 @@ export async function createAwardsArenaEngine(
     );
     compositeStoneRearFace(m, rearStagingSurface);
 
-    if (isVisible && rafId === 0) {
-      renderOnce();
-    }
+    afterPieceApplied();
   };
 
   const onContextLost = (event: Event) => {
@@ -1729,11 +1777,7 @@ export async function createAwardsArenaEngine(
       fallbackMineralWorker = null;
     }
     if (disposed) return;
-    if (isVisible && rafId === 0) {
-      renderOnce();
-    } else {
-      maybeRenderOffscreenWarmup();
-    }
+    afterPieceApplied();
   };
 
   const runChunkedLocalSynthesis = () => {
@@ -1835,6 +1879,7 @@ export async function createAwardsArenaEngine(
           if (!settled && !prefersReducedMotion && !frozen) {
             wakeLoop();
           }
+          notifyWarmIfReady();
         }
       } else {
         stopLoop();
@@ -1893,11 +1938,7 @@ export async function createAwardsArenaEngine(
         frontInlaysCount += 1;
       }
 
-      if (isVisible && rafId === 0) {
-        renderOnce();
-      } else {
-        maybeRenderOffscreenWarmup();
-      }
+      afterPieceApplied();
     },
 
     applyRearOverlay(
@@ -1924,9 +1965,11 @@ export async function createAwardsArenaEngine(
 
       compositeStoneRearFace(m, rearStagingSurface);
 
-      if (isVisible && rafId === 0) {
-        renderOnce();
+      if (rearOverlaysApplied[index] === 0) {
+        rearOverlaysApplied[index] = 1;
+        rearOverlaysCount += 1;
       }
+      afterPieceApplied();
     },
 
     applyExternalLimestoneGrain(payload: LimestoneGrainPayload) {
@@ -2199,6 +2242,10 @@ export async function createAwardsArenaEngine(
         clearTimeout(synthTimer);
         synthTimer = null;
       }
+      if (hiddenRenderTimer !== null) {
+        clearTimeout(hiddenRenderTimer);
+        hiddenRenderTimer = null;
+      }
       if (fallbackMineralWorker) {
         fallbackMineralWorker.terminate();
         fallbackMineralWorker = null;
@@ -2274,6 +2321,7 @@ if (isDedicatedWorker) {
         // Replayed through `onmessage` once the switches are installed.
         if (msg.hooks && holdForHooks(msg.hooks, { data: msg } as MessageEvent)) return;
         initializing = true;
+        if (msg.noParallelCompile) hideParallelCompileOn(msg.canvas);
         if (msg.perf && !perf) {
           perf = createWorkerPerf("arena", (m) => workerSelf.postMessage(m));
           perf.setDescribe(() => ({
@@ -2311,6 +2359,10 @@ if (isDedicatedWorker) {
               grabbing,
               pointerId,
             };
+            workerSelf.postMessage(out);
+          },
+          onWarm: () => {
+            const out: AwardsArenaWorkerOut = { type: "warm" };
             workerSelf.postMessage(out);
           },
           isCancelled: () => workerDisposed,

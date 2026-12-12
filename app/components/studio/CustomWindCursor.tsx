@@ -10,6 +10,9 @@ import type {
 import { attachWorker, loopProbe, PERF } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { frameDt, hooksField } from "./core/testHooksCore";
+import { isWarmMessage, type WarmResult } from "./core/warmMessage";
+import { noParallelCompileRequested } from "./core/noParallelCompile";
+import { clearPipelineWarm, reportPipelineWarm } from "./loader/items";
 
 /* ============================================================================
    C01 NineOneLabs OffscreenCanvas WebGL2 Navier-Stokes Wind Fluid Overlay
@@ -47,6 +50,8 @@ interface WindWorkerBridge {
   disposeTimer: ReturnType<typeof setTimeout> | null;
   ready: boolean;
   failed: boolean;
+  /** The worker's warm report (once it has come): see `core/warmMessage.ts`. */
+  warm: WarmResult | null;
   onMessage: ((msg: WindWorkerOutMessage) => void) | null;
   onError: (() => void) | null;
 }
@@ -99,6 +104,7 @@ function getOrCreateWindWorkerBridge(
       disposeTimer: null,
       ready: false,
       failed: false,
+      warm: null,
       onMessage: null,
       onError: null,
     };
@@ -106,6 +112,12 @@ function getOrCreateWindWorkerBridge(
     worker.onmessage = (event: MessageEvent<WindWorkerOutMessage>) => {
       const msg = event.data;
       if (!msg) return;
+      if (isWarmMessage(msg, "wind")) {
+        // The loader's readiness item "wind": programs linked, textures allocated, a first step drawn.
+        bridge.warm = msg.ok ? { ok: true } : { ok: false, reason: msg.reason };
+        reportPipelineWarm("wind", bridge.warm);
+        return;
+      }
       if (msg.type === "ready") {
         bridge.ready = true;
       } else if (msg.type === "error") {
@@ -114,8 +126,12 @@ function getOrCreateWindWorkerBridge(
       bridge.onMessage?.(msg);
     };
 
-    worker.onerror = () => {
+    worker.onerror = (event: ErrorEvent) => {
       bridge.failed = true;
+      if (!bridge.warm) {
+        bridge.warm = { ok: false, reason: `wind worker error: ${event.message || "unknown"}` };
+        reportPipelineWarm("wind", bridge.warm);
+      }
       bridge.onError?.();
     };
 
@@ -125,6 +141,7 @@ function getOrCreateWindWorkerBridge(
       width,
       height,
       gpuTier,
+      ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
       ...(PERF ? { perf: true } : null),
       ...hooksField(),
     };
@@ -235,7 +252,9 @@ function getFinePointerServerSnapshot(): boolean {
   return false;
 }
 
-export default function CustomWindCursor() {
+const OK_WARM: WarmResult = { ok: true };
+
+export default function CustomWindCursor({ loaderUp = false }: { loaderUp?: boolean } = {}) {
   const isEnabled = useSyncExternalStore(
     subscribeFinePointer,
     getFinePointerSnapshot,
@@ -249,6 +268,27 @@ export default function CustomWindCursor() {
   const bracketsPosRef = useRef<HTMLDivElement | null>(null);
   const bracketsPressRef = useRef<HTMLDivElement | null>(null);
   const bracketsScaleRef = useRef<HTMLDivElement | null>(null);
+
+  // Loader readiness item "wind" (loader/items.ts). Where there is no fluid overlay to warm (no
+  // fine pointer, reduced motion, `?without=wind`, the software tier) it is done at once. Read
+  // from the browser, not from `isEnabled`: that is still the server value while hydrating.
+  useEffect(() => {
+    if (
+      !layerEnabled("wind") ||
+      !getFinePointerSnapshot() ||
+      getClientGpuTier() === "software"
+    ) {
+      reportPipelineWarm("wind", OK_WARM);
+    }
+    return () => clearPipelineWarm("wind");
+  }, []);
+
+  // The loading screen is up (and not skipped): the worker starts now, links its programs and does
+  // one real step while the loader counts, instead of on the first pointer move or after 5.5 s.
+  const loaderUpRef = useRef(loaderUp);
+  useEffect(() => {
+    loaderUpRef.current = loaderUp;
+  }, [loaderUp]);
 
   useEffect(() => {
     if (!isEnabled || !layerEnabled("wind")) return;
@@ -486,9 +526,22 @@ export default function CustomWindCursor() {
     const hasActiveFluidBackend = () =>
       (workerBridge !== null && !workerBridge.failed) || fallbackEngine !== null;
 
+    // Under the loader the worker is created now (invisible: the canvas stays `display: none`, nothing
+    // ticks) so its one-time GPU work is done before the page is shown. Its normal activation
+    // (first pointer move, or the timer below) then only attaches to the finished worker.
+    if (
+      loaderUpRef.current &&
+      gpuTier !== "software" &&
+      !windWorkerBridges.has(canvas) &&
+      !getOrCreateWindWorkerBridge(canvas, viewportWidth, viewportHeight, gpuTier)
+    ) {
+      // No Worker or OffscreenCanvas here: the engine is created on the main thread, on first use.
+      reportPipelineWarm("wind", OK_WARM);
+    }
+
     // If canvas already owns a live worker bridge (e.g. StrictMode remount), reconnect immediately;
     // otherwise wait past the Hero morph window (still wakes instantaneously on first pointermove/down).
-    if (windWorkerBridges.has(canvas)) {
+    if (windWorkerBridges.has(canvas) && !loaderUpRef.current) {
       ensureFluidInitialized();
     } else {
       idleHandle = window.setTimeout(() => {

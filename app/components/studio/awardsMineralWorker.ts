@@ -47,6 +47,8 @@ export type AwardsMineralWorkerIn = {
   stoneHeight?: number;
   rearSize?: number;
   grainSize?: number;
+  /** Another worker makes the limestone grain: this one only synthesizes its stones. */
+  skipGrain?: boolean;
   /** Present (true) only under `?perf`. */
   perf?: boolean;
   /** Present only when a P0-05 test parameter is set. */
@@ -537,29 +539,30 @@ if (isDedicatedWorker) {
   const workerSelf = self as unknown as DedicatedWorkerGlobalScope;
   let perf: WorkerPerf | null = null;
 
-  workerSelf.onmessage = (event: MessageEvent<AwardsMineralWorkerIn>) => {
-    const msg = event.data;
-    if (perf && perf.handle(msg)) return;
-    if (!msg || msg.type !== "synthesize") return;
-    if (holdForHooks(msg.hooks, event)) return;
-    if (msg.perf && !perf) {
-      perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
-    }
+  // One stone is a synchronous run of a few hundred ms; the worker yields to its
+  // event loop between the grain and each stone so its message handling (the
+  // perf registry, a terminate) is never held for the whole synthesis. The output
+  // is the same bytes in the same order.
+  const yieldToEventLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+  const synthesize = async (msg: AwardsMineralWorkerIn & { type: "synthesize" }) => {
     let taskT0 = perf ? performance.now() : 0;
-    const grain = synthesizeLimestoneGrain(msg.grainSize ?? 512);
-    if (perf) perf.task("awards-arena:mineral:grain", performance.now() - taskT0);
-    const grainMsg: AwardsMineralWorkerOut = {
-      type: "limestoneGrain",
-      ...grain,
-    };
-    workerSelf.postMessage(grainMsg, [grain.data]);
+    if (!msg.skipGrain) {
+      const grain = synthesizeLimestoneGrain(msg.grainSize ?? 512);
+      if (perf) perf.task("awards-arena:mineral:grain", performance.now() - taskT0);
+      const grainMsg: AwardsMineralWorkerOut = {
+        type: "limestoneGrain",
+        ...grain,
+      };
+      workerSelf.postMessage(grainMsg, [grain.data]);
+    }
 
     const stoneWidth = msg.stoneWidth ?? 1024;
     const stoneHeight = msg.stoneHeight ?? 384;
     const rearSize = msg.rearSize ?? 512;
 
     for (let i = 0; i < msg.specs.length; i++) {
+      await yieldToEventLoop();
       if (perf) taskT0 = performance.now();
       const stone = synthesizeStoneMineralAssets(
         msg.specs[i],
@@ -592,5 +595,16 @@ if (isDedicatedWorker) {
     } else {
       workerSelf.postMessage(doneMsg);
     }
+  };
+
+  workerSelf.onmessage = (event: MessageEvent<AwardsMineralWorkerIn>) => {
+    const msg = event.data;
+    if (perf && perf.handle(msg)) return;
+    if (!msg || msg.type !== "synthesize") return;
+    if (holdForHooks(msg.hooks, event)) return;
+    if (msg.perf && !perf) {
+      perf = createWorkerPerf("mineral", (m) => workerSelf.postMessage(m));
+    }
+    void synthesize(msg);
   };
 }

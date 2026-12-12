@@ -7,6 +7,7 @@
 // heights, default 2.2). The scroll is real wheel input (CDP), a 40 px wheel delta every 16 ms until the page reaches the target. Gaps are printed as
 // "start+length" in ms since navigation (rest phase) or since the scroll began (scroll phase), with the long
 // animation frames that overlap them. Closes only the Chrome it started.
+// Env: CDP_PORT (default 9380): the browser's debugging port. Two runs at once need different ports, or both attach to the same browser.
 const libUrl = new URL("../scroll/lib.mjs", import.meta.url).href;
 const { launch, newPage, BASE, sleep } = await import(libUrl);
 import fs from "node:fs";
@@ -14,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 
 const profile = fs.mkdtempSync(path.join(os.tmpdir(), "fvg-"));
-const b = await launch({ profile, port: 9380 });
+const b = await launch({ profile, port: Number(process.env.CDP_PORT ?? 9380) });
 try {
   const { page, cdp } = await newPage(b.browser, process.env.PHONE ? { w: 412, h: 915, dsf: 2.625 } : {});
   await page.addInitScript(() => {

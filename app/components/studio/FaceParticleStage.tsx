@@ -693,6 +693,7 @@ export default function FaceParticleStage({
     <canvas
       ref={canvasRef}
       aria-label="Interactive 90,000-particle portrait"
+      data-hero-layer=""
       data-loader-withhold=""
       className="absolute inset-0 z-10 block h-full w-full touch-pan-y select-none bg-transparent"
     />

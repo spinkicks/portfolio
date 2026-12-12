@@ -5,6 +5,7 @@
 // --instr 1: in-page rAF logger + wheel timing + long-animation-frame entries (analyse with an_instr2.mjs).
 // --trace 1: Chrome trace with a CPU profile, ~400 MB per 55 s (analyse with an_trace.mjs). --cpuprof 0 drops the profile.
 // --mode zones with --query "?perf=headless": registry loops per zone while moving and at rest. --mode layers: compositor layers per anchor.
+// --settle MS: wait after the page is ready (default 2500; the loader must be gone). --scale N skips the headed wheel calibration.
 // --headed 1: a visible window, no emulation and no GPU flags; the wheel scale is calibrated from the first event.
 // Prints the Chrome PID, the zone table and a done line. Writes OUT/NAME.json (and NAME.trace.json). OUT defaults to the OS temp folder.
 // Touchpad: 64 events of 5-40 px every 8-16 ms per gesture; wheel: bursts of 3-6 notches of 100/120 px, 80 ms apart.
@@ -28,6 +29,7 @@ const UP = arg("up", "1") === "1";
 const MODE = arg("mode", "scroll"); // scroll | zones | layers
 const GPU = arg("gpu", "1") === "1";
 const MARKS = arg("marks", "scroll");
+const SETTLE = Number(arg("settle", "2500"));
 const HEADED = arg("headed", "0") === "1";
 let SCALE = 2;
 const PORT = Number(arg("port", "9333"));
@@ -36,7 +38,9 @@ fs.mkdirSync(OUT, { recursive: true });
 const spin = async (ms) => { const end = performance.now() + ms; while (true) { const r = end - performance.now(); if (r <= 0) return; if (r > 4) await sleep(r - 3); } };
 const rnd = (a, b) => a + Math.random() * (b - a);
 
+const EXTRA = arg("cats", "").split(",").filter(Boolean);
 const CATS = [
+  ...EXTRA,
   "devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.frame",
   "disabled-by-default-devtools.timeline.stack", "blink.user_timing", "toplevel", "gpu.angle",
   ...(CPUPROF ? ["disabled-by-default-v8.cpu_profiler"] : []),
@@ -152,16 +156,18 @@ try {
     await page.waitForFunction(() => "__perf" in window, null, { timeout: 30000 });
     await page.evaluate((ms) => Promise.race([window.__perf.ready, new Promise((r) => setTimeout(r, ms))]), 30000);
   }
-  await page.waitForFunction(() => !document.querySelector("[data-entry-curtain]"), null, { timeout: 30000 });
+  await page.waitForLoadState("domcontentloaded");
+  await page.waitForFunction(() => document.querySelector("[data-zone]") && !document.querySelector("[data-entry-curtain]") && !document.querySelector("[data-loader]"), null, { timeout: 60000, polling: 100 });
   const loadMs = Date.now() - t0;
-  await sleep(2500);
+  await sleep(SETTLE);
   const zones = await page.evaluate(() => [...document.querySelectorAll("[data-zone]")].map((e) => ({ id: e.dataset.zone, top: Math.round(e.getBoundingClientRect().top + scrollY), h: Math.round(e.getBoundingClientRect().height) })));
   const meta = await page.evaluate(() => {
     const c = document.createElement("canvas"); const gl = c.getContext("webgl2"); const e = gl && gl.getExtension("WEBGL_debug_renderer_info");
     return { renderer: e && gl.getParameter(e.UNMASKED_RENDERER_WEBGL), sh: document.documentElement.scrollHeight, ih: innerHeight, iw: innerWidth, sw: screen.width, sh2: screen.height, iw: innerWidth, sw: screen.width, sh2: screen.height, dpr: devicePixelRatio, ua: navigator.userAgent };
   });
   const maxY = meta.sh - meta.ih;
-  if (HEADED) { await page.evaluate(() => { window.__cal = []; addEventListener('wheel', (e) => window.__cal.push(e.deltaY), { passive: true, capture: true }); }); cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: 422, deltaX: 0, deltaY: 100 }); await sleep(700); const w = await page.evaluate(() => window.__cal.slice()); if (w.length) SCALE = 100 / Math.abs(w[0]); await page.evaluate(() => scrollTo(0, 0)); await sleep(1200); console.log('calibrated SCALE', SCALE, 'recvDelta', w[0]); }
+  if (HEADED && arg('scale', '') !== '') SCALE = Number(arg('scale', '1'));
+  else if (HEADED) { await page.evaluate(() => { window.__cal = []; addEventListener('wheel', (e) => window.__cal.push(e.deltaY), { passive: true, capture: true }); }); cdp.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 720, y: 422, deltaX: 0, deltaY: 100 }); await sleep(700); const w = await page.evaluate(() => window.__cal.slice()); if (w.length) SCALE = 100 / Math.abs(w[0]); await page.evaluate(() => scrollTo(0, 0)); await sleep(1200); console.log('calibrated SCALE', SCALE, 'recvDelta', w[0]); }
   const result = { dsfScale: SCALE, headed: HEADED, tag: TAG, style: STYLE, query: QUERY, loadMs, zones, meta, maxY, chromeVersion: await L.browser.version() };
   console.log("zones", JSON.stringify(zones), "max", maxY, meta.renderer);
 
@@ -189,7 +195,7 @@ try {
     await sleep(600);
     if (TRACE) await startTrace(bcdp);
     let markTimer = null; if (MARKS === "driver") markTimer = setInterval(() => { page.evaluate(() => performance.mark("sy:" + (scrollY | 0))).catch(() => {}); }, 100);
-    await page.evaluate(() => performance.mark("RUN_START"));
+    result.runStartPerf = await page.evaluate(() => performance.mark("RUN_START").startTime);
     const tStart = Date.now();
     result.downEnd = await scrollTo(page, cdp, target, log, 30);
     await sleep(1200);

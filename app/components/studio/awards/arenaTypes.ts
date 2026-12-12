@@ -58,6 +58,8 @@ export type AwardsArenaWorkerIn =
       palettes: MineralPalette[];
       useExternalMineralWorker?: boolean;
       gpuTier?: GpuTier;
+      /** `?noParallelCompile=1`: the worker's context behaves as without `KHR_parallel_shader_compile`. */
+      noParallelCompile?: boolean;
       /** Frame registry (P0-03): sent only under `?perf`. */
       perf?: boolean;
       /** Test hooks (P0-05): sent only when a hook parameter is present. */
@@ -159,6 +161,14 @@ export type AwardsArenaWorkerOut =
     }
   | {
       type: "initError";
+    }
+  | {
+      /**
+       * Everything the first frame needs is in place and has been drawn once off
+       * screen (synthesis, front and rear inlays, uploads), so showing the arena
+       * costs no further one-time work. Sent once.
+       */
+      type: "warm";
     };
 
 export type ArenaSurfaceSource = ImageBitmap | HTMLCanvasElement;
@@ -225,5 +235,7 @@ export interface CreateAwardsArenaOptions {
   gpuTier?: GpuTier;
   onInteractiveState: (activeIndex: number | null, cursorMode: CursorMode) => void;
   onGrabState: (grabbing: boolean, pointerId: number) => void;
+  /** Called once when the arena is fully warm (see `AwardsArenaWorkerOut` "warm"). */
+  onWarm?: () => void;
   isCancelled?: () => boolean;
 }

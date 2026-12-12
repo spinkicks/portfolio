@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { CounterStepper, twoDigits } from "../../app/components/studio/loader/counter";
 import {
   GPU_PIPELINE_ITEMS,
+  GPU_PIPELINE_ITEMS_AT_START,
   GPU_PIPELINE_REPORT_TIMEOUT_MS,
   GPU_PIPELINE_TIMEOUT_REASON,
   Readiness,
@@ -12,6 +13,8 @@ import { parseLoaderParams } from "../../app/components/studio/loader/params";
 // Loader readiness orchestrator, counter stepper and test switches (loader stage 1).
 
 const quiet = () => {};
+/** The two pipelines the guard first covered; the older tests below use them. */
+const KOI_AND_TERRARIUM = ["koi", "terrarium"];
 
 function randomOrder(n: number, seed: number): number[] {
   let a = seed >>> 0;
@@ -278,7 +281,7 @@ function fakeClock() {
 function pipelineSet(log: (m: string) => void) {
   const r = new Readiness(log);
   r.register("fonts", 90);
-  for (const id of GPU_PIPELINE_ITEMS) r.register(id, 100);
+  for (const id of KOI_AND_TERRARIUM) r.register(id, 100);
   r.seal();
   return r;
 }
@@ -287,7 +290,7 @@ test("a GPU pipeline that has not reported after 30 s fails and the loader finis
   const logs: string[] = [];
   const clock = fakeClock();
   const r = pipelineSet((m) => logs.push(m));
-  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.failIfOpenAfter(KOI_AND_TERRARIUM, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
   r.done("fonts");
   r.done("koi");
   clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS - 1);
@@ -304,7 +307,7 @@ test("a pipeline reporting at 29 s is done, and the timer does not outlive the l
   const logs: string[] = [];
   const clock = fakeClock();
   const r = pipelineSet((m) => logs.push(m));
-  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.failIfOpenAfter(KOI_AND_TERRARIUM, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
   r.done("fonts");
   r.done("koi");
   clock.advance(29_000);
@@ -320,7 +323,7 @@ test("a late report after the timeout is ignored without error; only pipeline it
   const clock = fakeClock();
   const r = pipelineSet(quiet);
   r.register("hero-particles", 560); // network-bound item: never timed out
-  r.failIfOpenAfter(GPU_PIPELINE_ITEMS, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  r.failIfOpenAfter(KOI_AND_TERRARIUM, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
   r.done("fonts");
   clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS);
   expect(r.snapshot().items.find((i) => i.id === "koi")?.status).toBe("failed");
@@ -337,7 +340,7 @@ test("a late report after the timeout is ignored without error; only pipeline it
   // cancel before it fires leaves everything open
   const clock2 = fakeClock();
   const r2 = pipelineSet(quiet);
-  const cancel = r2.failIfOpenAfter(GPU_PIPELINE_ITEMS, 30_000, "x", clock2.timers);
+  const cancel = r2.failIfOpenAfter(KOI_AND_TERRARIUM, 30_000, "x", clock2.timers);
   cancel();
   expect(clock2.pendingCount()).toBe(0);
 });
@@ -358,4 +361,33 @@ test("loader switches parse", () => {
   expect(parseLoaderParams("?x=1&loaderHold=a,b")).toMatchObject({ extraItems: ["a", "b"] });
   expect(parseLoaderParams("?notice=accel-off")).toMatchObject({ notice: "accel-off" });
   expect(parseLoaderParams("?freeze=5000&seed=1").active).toBe(false);
+});
+
+test("the 30 s guard covers the four GPU pipelines; three start with the loader, the Awards arena's starts later", () => {
+  expect([...GPU_PIPELINE_ITEMS].sort()).toEqual(["awards-arena", "koi", "terrarium", "wind"]);
+  expect([...GPU_PIPELINE_ITEMS_AT_START].sort()).toEqual(["koi", "terrarium", "wind"]);
+  // Every item with a timer from the start is a pipeline; the late one is the arena, whose chunk comes from the network.
+  for (const id of GPU_PIPELINE_ITEMS_AT_START) expect(GPU_PIPELINE_ITEMS).toContain(id);
+  expect(GPU_PIPELINE_ITEMS_AT_START).not.toContain("awards-arena");
+});
+
+test("a guard armed later fails only its own item, and not before 30 s after it was armed", () => {
+  const clock = fakeClock();
+  const r = new Readiness(quiet);
+  for (const id of GPU_PIPELINE_ITEMS) r.register(id, 100);
+  r.seal();
+  r.failIfOpenAfter(GPU_PIPELINE_ITEMS_AT_START, GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS - 1);
+  // The arena's chunk arrives only now: its own 30 s start here.
+  r.failIfOpenAfter(["awards-arena"], GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON, clock.timers);
+  clock.advance(1);
+  const afterFirst = r.snapshot();
+  for (const id of GPU_PIPELINE_ITEMS_AT_START) expect(afterFirst.items.find((i) => i.id === id)?.status).toBe("failed");
+  expect(afterFirst.items.find((i) => i.id === "awards-arena")?.status).toBe("pending");
+  expect(r.isReady()).toBe(false);
+  // The arena's guard was armed 1 ms before the first one fired: it fires 30 s - 1 ms after that.
+  clock.advance(GPU_PIPELINE_REPORT_TIMEOUT_MS - 2);
+  expect(r.isReady()).toBe(false);
+  clock.advance(1);
+  expect(r.isReady()).toBe(true);
 });
