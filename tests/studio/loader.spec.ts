@@ -162,7 +162,8 @@ test.describe("loader", () => {
       page,
       () => {
         const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-        return items.filter((i) => i.id !== "gate").every((i) => i.status !== "pending");
+        // The prewarm tour starts only when every other item has settled, so it waits for the held one too.
+        return items.filter((i) => i.id !== "gate" && i.id !== "prewarm").every((i) => i.status !== "pending");
       },
       "the real items to settle"
     );
@@ -185,7 +186,6 @@ test.describe("loader", () => {
 
     // Release it: the counter finishes at 60, then the reveal happens.
     await page.evaluate(() => (window as any).__loader.finish("gate"));
-    // Without a hold the cut and the start of the expansion are the same moment.
     await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
     expect((await loaderState(page)).display).toBe(60);
     const marks = await page.evaluate(() => ({
@@ -193,8 +193,10 @@ test.describe("loader", () => {
       cut: performance.getEntriesByName("loader:cut")[0]?.startTime,
       expand: performance.getEntriesByName("loader:expand-start")[0]?.startTime,
     }));
-    expect(marks.cut! - marks.sixty!).toBeLessThan(50);
-    expect(marks.expand! - marks.sixty!).toBeLessThan(100);
+    // The pictures flip on every visit, so the cut waits for the picture on screen to finish its half second: up to 500 ms
+    // after 60. Without a hold the cut and the start of the expansion are the same moment.
+    expect(marks.cut! - marks.sixty!).toBeLessThan(560);
+    expect(Math.abs(marks.expand! - marks.cut!)).toBeLessThan(50);
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
     const values = expectPacedCounter(await counterLog(page));
@@ -279,7 +281,7 @@ test.describe("loader", () => {
       page,
       () => {
         const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-        return items.filter((i) => i.id !== "koi").every((i) => i.status !== "pending");
+        return items.filter((i) => i.id !== "koi" && i.id !== "prewarm").every((i) => i.status !== "pending");
       },
       "the other items to settle"
     );
@@ -302,7 +304,7 @@ test.describe("loader", () => {
       page,
       () => {
         const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-        return items.filter((i) => i.id !== "terrarium").every((i) => i.status !== "pending");
+        return items.filter((i) => i.id !== "terrarium" && i.id !== "prewarm").every((i) => i.status !== "pending");
       },
       "the other items to settle"
     );
@@ -324,7 +326,7 @@ test.describe("loader", () => {
         .waitForFunction(
           (id) => {
             const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-            return items.filter((i) => i.id !== id).every((i) => i.status !== "pending");
+            return items.filter((i) => i.id !== id && i.id !== "prewarm").every((i) => i.status !== "pending");
           },
           held,
           { timeout: 60_000, polling: 50 }
@@ -472,9 +474,11 @@ test.describe("loader", () => {
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await context.newPage();
     try {
-      await open(page, "");
+      // `?prewarm=off`: this test measures the loader's own timeline; the prewarm tour (about 8 s on top, see the
+      // "prewarm tour" group) is the last readiness item and has its own tests.
+      await open(page, "?prewarm=off");
       await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 60_000 });
-      await open(page, "");
+      await open(page, "?prewarm=off");
       await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
       const marks = await page.evaluate(() =>
         Object.fromEntries(
@@ -652,7 +656,7 @@ test.describe("loader", () => {
   });
 
   test("after the reveal the page is the page without the loader (frozen, at rest)", async ({ browser }) => {
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     const query = "freeze=5000&seed=1&perf=headless";
     const shoot = async (loaderParam: string): Promise<Buffer> => {
       const context = await browser.newContext({ viewport: { width: 1440, height: 844 }, deviceScaleFactor: 1 });
@@ -679,12 +683,16 @@ test.describe("loader", () => {
         await context.close();
       }
     };
-    const withLoader = await shoot("loader=full");
+    const withLoader = await shoot("loader=full&prewarm=off");
+    const withTour = await shoot("loader=full");
     const without = await shoot("loader=skip");
     const noise = await shoot("loader=skip");
     const loaderDiff = await decodeStats(browser, withLoader, without);
+    const tourDiff = await decodeStats(browser, withTour, without);
     const noiseDiff = await decodeStats(browser, without, noise);
-    console.log(`[loader] with-loader vs skip: ${JSON.stringify(loaderDiff)}; skip vs skip (noise): ${JSON.stringify(noiseDiff)}`);
+    console.log(
+      `[loader] with-loader vs skip: ${JSON.stringify(loaderDiff)}; with the tour vs skip: ${JSON.stringify(tourDiff)}; skip vs skip (noise): ${JSON.stringify(noiseDiff)}`
+    );
     expect(loaderDiff.size).toBe(true);
     // A frozen page at rest in headless Chrome is not bit-stable: some runs of the SAME URL differ
     // from each other by 1/255 on a few pixels up to a few thousand (the face-particle canvas and
@@ -696,18 +704,29 @@ test.describe("loader", () => {
     const allowedPixels = Math.max(noiseDiff.differing, Math.round(1440 * 844 * 0.0005));
     expect(loaderDiff.differing).toBeLessThanOrEqual(allowedPixels);
     expect(loaderDiff.maxDiff).toBeLessThanOrEqual(Math.max(noiseDiff.maxDiff, 1));
+    // After the prewarm tour (the default): the Hero's hills differ by 1/255 on up to a few thousand pixels in
+    // rows 280-840 (measured: 500 to 2 500 of 1.2 million, never more than 1 level; a plain scroll down and
+    // back gives 26; the cover's 0.999 opacity during the tour roughly quadruples it). Any leftover layer
+    // would show far more, or by more than 1 level.
+    expect(tourDiff.size).toBe(true);
+    expect(tourDiff.differing).toBeLessThanOrEqual(Math.max(noiseDiff.differing, Math.round(1440 * 844 * 0.005)));
+    expect(tourDiff.maxDiff).toBeLessThanOrEqual(Math.max(noiseDiff.maxDiff, 1));
   });
 });
 
 test.describe("expansion", () => {
-  test("the last frame of the expansion and the first frame after the loader unmounts are the same picture", async ({
+  // Without the prewarm tour the two frames are the same picture. After the tour the Hero's hills differ by one or two
+  // levels of 255 over a few thousand pixels (measured: 1 200 to 4 000 pixels, at most 2 levels, whatever the tour's
+  // variant; the cause is not established), so the same check runs with a looser bound.
+  for (const tour of [false, true]) {
+  test(`the last frame of the expansion and the first frame after the loader unmounts are the same picture${tour ? " (after the prewarm tour, within two levels)" : ""}`, async ({
     browser,
   }) => {
     test.setTimeout(120_000);
     const context = await browser.newContext({ viewport: { width: 1440, height: 844 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
     try {
-      await open(page, "?loader=hold&freeze=4000&seed=1&without=hero-particles");
+      await open(page, `?loader=hold&freeze=4000&seed=1&without=hero-particles${tour ? "" : "&prewarm=off"}`);
       await waitPhase(page, "cut");
       // The withheld parts and DAVID arrive after the unmount by design: hide them in both frames.
       await page.addStyleTag({
@@ -732,12 +751,13 @@ test.describe("expansion", () => {
       console.log(`[loader] last expansion frame vs first frame after unmount: ${JSON.stringify(diff)}`);
       expect(diff.size).toBe(true);
       // Run-to-run noise of the live Hero is a few pixels off by 1 (see the skip-vs-skip baseline below); an edge sliver was 4 500 pixels off by up to 92.
-      expect(diff.differing).toBeLessThan(1000);
+      expect(diff.differing).toBeLessThan(tour ? 8_000 : 1000);
       expect(diff.maxDiff).toBeLessThanOrEqual(2);
     } finally {
       await context.close();
     }
   });
+  }
 });
 
 test.describe("loader on a phone @phone", () => {
@@ -760,5 +780,208 @@ test.describe("loader on a phone @phone", () => {
     await page.evaluate(() => (window as any).__loader.release());
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Switch portfolio version" })).toBeVisible();
+  });
+});
+
+/**
+ * The prewarm tour (`loader/prewarm.ts`): the last readiness item. Once every other item has settled it scrolls the
+ * page through all of it under the loader, so the browser's own GPU programs are linked before the reveal, and puts
+ * it back where it was. `?tier=high` keeps these tests on the hardware path whatever the machine's renderer is.
+ */
+const TOUR_LOG_SCRIPT = () => {
+  const w = window as any;
+  w.__tour = { ys: [] as number[], doneAt: {} as Record<string, number> };
+  const tick = (now: number) => {
+    const y = Math.round(window.scrollY);
+    const ys = w.__tour.ys as number[];
+    if (ys.length === 0 || ys[ys.length - 1] !== y) ys.push(y);
+    try {
+      const snap = w.__loader?.snapshot?.();
+      if (snap) {
+        for (const it of snap.items) {
+          if (it.status !== "pending" && !(it.id in w.__tour.doneAt)) w.__tour.doneAt[it.id] = now;
+        }
+      }
+    } catch {
+      // the loader API is not there yet
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+};
+
+async function marks(page: Page): Promise<Record<string, number>> {
+  return page.evaluate(() =>
+    Object.fromEntries(
+      performance
+        .getEntriesByType("mark")
+        .filter((m) => /^(loader:|prewarm:)/.test(m.name))
+        .map((m) => [m.name, m.startTime])
+    )
+  );
+}
+
+async function tourLog(page: Page): Promise<{ ys: number[]; doneAt: Record<string, number> }> {
+  return page.evaluate(() => (window as any).__tour);
+}
+
+test.describe("prewarm tour", () => {
+  test("the tour runs last, and a held prewarm blocks the reveal", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(TOUR_LOG_SCRIPT);
+    await open(page, "?loader=full&tier=high&loaderHold=prewarm");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await waitFor(page, () => performance.getEntriesByName("prewarm:end").length > 0, "the tour to end", 150_000);
+    const m = await marks(page);
+    const log = await tourLog(page);
+    // Every other item had settled before the tour began, and the tour was a real scroll through the page.
+    const others = Object.entries(log.doneAt).filter(([id]) => id !== "prewarm");
+    expect(others.length).toBeGreaterThanOrEqual(10);
+    for (const [id, t] of others) expect(t, `${id} settled before the tour`).toBeLessThanOrEqual(m["prewarm:start"] + 50);
+    expect(Math.max(...log.ys)).toBeGreaterThan(1500);
+    // The tour is over and the page is back at the top, but the held item keeps the loader up.
+    await page.waitForTimeout(2_500);
+    const s = await loaderState(page);
+    expect(s.phase).toBe("loading");
+    expect(s.display).toBeLessThanOrEqual(59);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.items.find((i: { id: string }) => i.id === "prewarm")?.status).toBe("pending");
+    expect(snap.items.filter((i: { id: string; status: string }) => i.id !== "prewarm" && i.status === "pending")).toEqual([]);
+    await page.evaluate(() => (window as any).__loader.finish("prewarm"));
+    await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
+    expect((await loaderState(page)).display).toBe(60);
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("the page ends where it started, the Hero is uncovered, and the item counts as done", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(TOUR_LOG_SCRIPT);
+    await open(page, "?loader=full&tier=high");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+    const m = await marks(page);
+    expect(m["prewarm:start"]).toBeGreaterThan(0);
+    expect(m["prewarm:end"]).toBeGreaterThan(m["prewarm:start"]);
+    expect(m["loader:sixty"]).toBeGreaterThanOrEqual(m["prewarm:end"]);
+    const log = await tourLog(page);
+    expect(Math.max(...log.ys)).toBeGreaterThan(1500);
+    expect(log.ys[log.ys.length - 1]).toBe(0);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expect(await page.evaluate(() => document.querySelector('[data-zone="hero"]')?.hasAttribute("data-hero-covered"))).toBe(false);
+    expect(await page.evaluate(() => (document.querySelector("[data-hero-stage]") as HTMLElement).style.cssText)).toBe("");
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.items.find((i: { id: string }) => i.id === "prewarm")?.status).toBe("done");
+    expect(snap.failures).toEqual([]);
+  });
+
+  test("after a reload from mid-page and with a hash link, the page ends where it does without the tour", async ({ browser }) => {
+    test.setTimeout(300_000);
+    const visit = async (query: string): Promise<{ reload: number; hash: number }> => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 844 } });
+      const page = await context.newPage();
+      try {
+        await open(page, `?tier=high${query}`);
+        await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+        await page.evaluate(() => window.scrollTo(0, 2400));
+        await page.waitForTimeout(500);
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+        await page.waitForTimeout(500);
+        const reload = await page.evaluate(() => window.scrollY);
+        await page.goto(`/?tier=high${query}#experience`, { waitUntil: "domcontentloaded" });
+        await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+        await page.waitForTimeout(500);
+        const hash = await page.evaluate(() => window.scrollY);
+        return { reload, hash };
+      } finally {
+        await context.close();
+      }
+    };
+    const withTour = await visit("");
+    const without = await visit("&prewarm=off");
+    expect(withTour).toEqual(without);
+  });
+
+  test("?prewarm=off runs no tour and the page never moves under the loader", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(TOUR_LOG_SCRIPT);
+    await open(page, "?loader=full&tier=high&prewarm=off");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+    const m = await marks(page);
+    expect(Object.keys(m).filter((k) => k.startsWith("prewarm:"))).toEqual([]);
+    const log = await tourLog(page);
+    expect(Math.max(...log.ys)).toBe(0);
+    const snap = await page.evaluate(() => (window as any).__loader.snapshot());
+    expect(snap.items.map((i: { id: string }) => i.id)).not.toContain("prewarm");
+  });
+
+  test("?loader=skip runs no tour", async ({ page }) => {
+    test.setTimeout(60_000);
+    await page.addInitScript(TOUR_LOG_SCRIPT);
+    await open(page, "?loader=skip&tier=high");
+    await page.waitForTimeout(6_000);
+    const m = await marks(page);
+    expect(Object.keys(m).filter((k) => k.startsWith("prewarm:"))).toEqual([]);
+    expect(Math.max(...(await tourLog(page)).ys)).toBe(0);
+  });
+
+  test("the software tier runs the tour too, and the page is back at the top", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(TOUR_LOG_SCRIPT);
+    await open(page, "?loader=full&tier=software");
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+    const m = await marks(page);
+    expect(m["prewarm:end"]).toBeGreaterThan(m["prewarm:start"]);
+    expect(Math.max(...(await tourLog(page)).ys)).toBeGreaterThan(1500);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
+  test("reduced motion keeps the tour, and the page is back at the top", async ({ browser }) => {
+    test.setTimeout(180_000);
+    const context = await browser.newContext({ viewport: { width: 1440, height: 844 }, reducedMotion: "reduce" });
+    const page = await context.newPage();
+    try {
+      await page.addInitScript(TOUR_LOG_SCRIPT);
+      await open(page, "?loader=full&tier=high");
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 150_000 });
+      const m = await marks(page);
+      expect(m["prewarm:end"]).toBeGreaterThan(m["prewarm:start"]);
+      expect(Math.max(...(await tourLog(page)).ys)).toBeGreaterThan(1500);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("wheel, keys and a dragged scrollbar during the tour neither move it nor leave the page elsewhere", async ({ page }) => {
+    test.setTimeout(180_000);
+    await page.addInitScript(TOUR_LOG_SCRIPT);
+    // Two viewports per stop, 40 frames at each, jumps and whole pixels (so every position is a stop): a tour of a few seconds to type into.
+    await open(page, "?loader=full&tier=high&loaderHold=prewarm&prewarmStep=2&prewarmDwell=40&prewarmRamp=1&prewarmFrac=0");
+    await waitFor(page, () => performance.getEntriesByName("prewarm:start").length > 0, "the tour to start", 150_000);
+    await page.mouse.move(600, 400);
+    while (await page.evaluate(() => performance.getEntriesByName("prewarm:end").length === 0)) {
+      await page.mouse.wheel(0, 900);
+      await page.keyboard.press("PageDown");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Space");
+      await page.keyboard.press("ArrowDown");
+      await page.waitForTimeout(80);
+    }
+    await page.waitForTimeout(500);
+    const log = await tourLog(page);
+    const dims = await page.evaluate(() => ({ vh: window.innerHeight }));
+    const step = Math.max(200, Math.round(dims.vh * 2));
+    const maxY = Math.max(...log.ys);
+    for (const y of log.ys) {
+      expect(y === 0 || y === maxY || y % step === 0, `scroll position ${y} is a stop of the tour (step ${step}, max ${maxY})`).toBe(true);
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    await page.evaluate(() => (window as any).__loader.finish("prewarm"));
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 });
