@@ -73,6 +73,8 @@ export type KoiPondWorkerIn =
     };
 
 const ATLAS_COUNT = 32;
+/** Length of `STRANDS` in the scene shader; sent as `u_willowStrands` (see the comment there). */
+const WILLOW_STRANDS = 15;
 const GLYPH_TILE_PX = 32;
 const MAX_DPR = 1.25;
 
@@ -116,6 +118,13 @@ uniform vec2 u_viewportSize;
 uniform float u_time;
 uniform vec2 u_mouse;
 uniform float u_mouseEnergy;
+
+// Number of willow strands (the length of STRANDS below). A uniform on purpose: with a
+// literal bound the D3D shader compiler (behind ANGLE on Windows) fully unrolls the strand
+// loop, twice (once per call), and that unrolling is most of this program's first-time
+// compile (about 2 s on a cold shader cache). With a bound it cannot see, the loop stays a loop.
+// Set to WILLOW_STRANDS once after the link.
+uniform int u_willowStrands;
 
 // Painterly textures (unit 0..5)
 uniform sampler2D u_basinTex;
@@ -261,7 +270,7 @@ vec2 evalWillowTendrils(vec2 uv, float cellUvX, float t, float widthMul) {
   float hit = 0.0;
   float leafHint = 0.0;
 
-  for (int i = 0; i < 15; i++) {
+  for (int i = 0; i < u_willowStrands; i++) {
     vec3 s = STRANDS[i];
     if (hang > s.y) continue;
     if (abs(uv.x - s.x) > 0.030) continue;
@@ -1731,6 +1740,7 @@ export class AsciiKoiPondEngine {
     gl.uniform1i(gl.getUniformLocation(sceneProgram, "u_koiAsagiTex"), 3);
     gl.uniform1i(gl.getUniformLocation(sceneProgram, "u_lotusClusterTex"), 4);
     gl.uniform1i(gl.getUniformLocation(sceneProgram, "u_lilyPairTex"), 5);
+    gl.uniform1i(gl.getUniformLocation(sceneProgram, "u_willowStrands"), WILLOW_STRANDS);
 
     this.locCompCellPx = gl.getUniformLocation(compProgram, "u_cellPx");
     this.locCompGridSize = gl.getUniformLocation(compProgram, "u_gridSize");
