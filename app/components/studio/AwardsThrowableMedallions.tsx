@@ -219,7 +219,8 @@ function getOrCreateArenaWorker(
           new URL("./awardsMineralWorker.ts", import.meta.url),
           { type: "module" }
         );
-        attachWorker(mineralWorkerB, "mineral", "awards-arena");
+        // Not attached to the frame registry: it keeps one entry per thread name, and this worker
+        // only computes (its tasks are not reported; it is sent no `perf` flag below).
       } catch {
         mineralWorkerB = null;
       }
@@ -331,9 +332,14 @@ function getOrCreateArenaWorker(
       mineralWorker.postMessage(synthMsg);
       if (mineralWorkerB) {
         mineralWorkerB.postMessage({
-          ...synthMsg,
+          type: "synthesize",
           specs: STONE_MINERAL_SPECS.slice(splitAt),
+          stoneWidth: 1024,
+          stoneHeight: 384,
+          rearSize: 512,
+          grainSize: 512,
           skipGrain: true,
+          ...hooksField(),
         } satisfies AwardsMineralWorkerIn);
       }
     }
