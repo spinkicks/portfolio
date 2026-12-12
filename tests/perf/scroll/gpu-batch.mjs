@@ -15,6 +15,7 @@ const RUNS = Number(arg("runs", "3"));
 const START = Number(arg("start", "1")); // first run number (tags are <variant>-f<k>; use --start to add runs later or to interleave variants)
 const WARM = arg("warm", "1") === "1";
 const CSS = arg("css", "");
+const UP = arg("up", "0");
 const variants = arg("variants", "base=").split(",").map((v) => { const i = v.indexOf("="); return [v.slice(0, i), v.slice(i + 1)]; });
 const here = path.dirname(fileURLToPath(import.meta.url));
 fs.mkdirSync(OUT, { recursive: true });
@@ -24,7 +25,7 @@ for (const [label, query] of variants) {
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), "gpu-batch-prof-"));
     for (const kind of WARM ? ["f", "w"] : ["f"]) {
       const tag = `${label}-${kind}${k}`;
-      const t = node([path.join(here, "gpu-trace.mjs"), "--tag", tag, "--profile", profile, "--out", OUT, "--query", query, "--css", CSS]);
+      const t = node([path.join(here, "gpu-trace.mjs"), "--tag", tag, "--profile", profile, "--out", OUT, "--query", query, "--css", CSS, "--up", UP]);
       if (t.status !== 0) { console.log(tag, "trace failed:", (t.stderr || t.stdout).slice(-300)); continue; }
       const s = node([path.join(here, "gpu-links-sum.mjs"), path.join(OUT, tag + ".json"), "0", "--src", "--json", path.join(OUT, tag + ".rows.json")]);
       fs.rmSync(path.join(OUT, tag + ".trace.json"), { force: true });

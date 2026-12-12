@@ -107,6 +107,6 @@ const sS = perfMark("SCROLL_START"), sE = perfMark("SCROLL_END");
 const fr = (run.frames || []).filter((f) => sS !== null && f[0] >= sS && f[0] <= sE);
 let late = 0, st50 = 0, st50ms = 0;
 for (let i = 1; i < fr.length; i++) { const g = fr[i][0] - fr[i - 1][0]; if (g > 16.7) late++; if (g >= 50) { st50++; st50ms += g; } }
-const loader = {}; for (const n of ["loader:start", "loader:sixty", "loader:cut", "loader:expand-start", "loader:end", "prewarm:start", "prewarm:end"]) loader[n] = perfMark(n);
+const loader = {}; for (const n of ["loader:start", "loader:sixty", "loader:cut", "loader:expand-start", "loader:end", "prewarm:start", "prewarm:home", "prewarm:end"]) loader[n] = perfMark(n);
 console.log(`scroll frames ${fr.length}: over 16.7 ms ${late}, stalls of 50 ms or more ${st50} (${fmt(st50ms, 0)} ms); loader ${JSON.stringify(Object.fromEntries(Object.entries(loader).filter(([, v]) => v !== null).map(([k, v]) => [k.replace("loader:", ""), Math.round(v)])))}`);
 if (JSONOUT) fs.writeFileSync(JSONOUT, JSON.stringify({ tag: run.tag, rows, frames: { n: fr.length, late, st50, st50ms }, loader }));

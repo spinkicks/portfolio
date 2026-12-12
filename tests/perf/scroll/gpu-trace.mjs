@@ -4,7 +4,7 @@
 //   REPO=<repo root> PERF_BASE_URL=http://127.0.0.1:<port> CDP_PORT=9397 node tests/perf/scroll/gpu-trace.mjs --tag NAME
 //        [--profile DIR (default: a new temp folder = fresh GPU shader cache; pass an existing DIR for a warm run)]
 //        [--query "?..."] [--cats a,b,c (extra trace categories; `timeline` = renderer timeline set, `gpuservice` = per-context ids)] [--probe 1|0] [--scrollmarks 1|0] [--settle MS] [--out DIR]
-//        [--css "<style rules>" (injected after DOMContentLoaded; for taking one effect away)] [--scroll 1|0] [--maxy N (stop scrolling at this y; default the bottom)]
+//        [--up 1 (scroll back up to the top after the way down)] [--css "<style rules>" (injected after DOMContentLoaded; for taking one effect away)] [--scroll 1|0] [--maxy N (stop scrolling at this y; default the bottom)]
 // --probe 1 (default): an in-page requestAnimationFrame logger (time and scrollY per frame). --probe 0: nothing is injected for
 //   frames; --scrollmarks 1 (default) adds a passive scroll listener that writes `sy:<y>` user-timing marks so the trace knows
 //   where the page was; with both at 0 the page runs untouched (the scroll driver writes `sy:` marks from outside every 100 ms
@@ -25,6 +25,7 @@ const SMARKS = arg("scrollmarks", "1") === "1";
 const DMARKS = arg("drivermarks", "0") === "1";
 const SETTLE = Number(arg("settle", "1200"));
 const SCROLL = arg("scroll", "1") === "1";
+const UP = arg("up", "0") === "1"; // after the way down, scroll back up to the top the same way
 const CSS = arg("css", "");
 const MAXY = Number(arg("maxy", "0"));
 const PORT = Number(process.env.CDP_PORT ?? 9397);
@@ -92,6 +93,20 @@ try {
         await spin(rnd(8, 16));
       }
       await spin(rnd(250, 450));
+    }
+    if (UP) {
+      await sleep(600);
+      guard = 0;
+      while (guard++ < 400) {
+        const y = await page.evaluate(() => scrollY); if (y <= 40) break;
+        const P = rnd(22, 40);
+        for (let i = 0; i < 64; i++) {
+          const d = i < 12 ? P * (i + 1) / 12 : i < 22 ? P : Math.max(5, P * Math.exp(-(i - 22) / 9));
+          cdp.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 720, y: 422, deltaX: 0, deltaY: -Math.round(d) * 2 }).catch(() => {});
+          await spin(rnd(8, 16));
+        }
+        await spin(rnd(250, 450));
+      }
     }
     await sleep(2500);
     if (markTimer) clearInterval(markTimer);

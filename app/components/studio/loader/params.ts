@@ -17,10 +17,12 @@
  *                      pipeline item (`koi`, `terrarium`) holds that item's own
  *                      report back until the same call
  *   ?notice=<accel-off|accel-unavailable|none>   forces the acceleration notice
+ *   ?prewarm=off       no prewarm tour (the last item; see `prewarm.ts`); `?prewarm=on` is the default.
+ *                      `?loaderHold=prewarm` holds the item like any other.
  */
 
 export type NoticeKind = "accel-off" | "accel-unavailable";
-export type PrewarmMode = "scroll" | "scroll-quiet" | "effects";
+export type PrewarmMode = "auto" | "on" | "off";
 
 export interface LoaderParams {
   skip: boolean;
@@ -30,8 +32,8 @@ export interface LoaderParams {
   form: "auto" | "full" | "short";
   extraItems: string[];
   notice: NoticeKind | "none" | null;
-  /** `?prewarm=...` prototype switch, or null. */
-  prewarm: PrewarmMode | null;
+  /** `?prewarm=off|on`: the prewarm tour (`prewarm.ts`) is `auto` (every tier, as `on`) unless `off`. */
+  prewarm: PrewarmMode;
   /** Any loader parameter at all: `window.__loader` is installed. */
   active: boolean;
 }
@@ -43,7 +45,7 @@ const NO_PARAMS: LoaderParams = {
   form: "auto",
   extraItems: [],
   notice: null,
-  prewarm: null,
+  prewarm: "auto",
   active: false,
 };
 
@@ -63,7 +65,7 @@ export function parseLoaderParams(search: string): LoaderParams {
     extraItems: (p.get("loaderHold") ?? "").split(",").map((s) => s.trim()).filter(Boolean),
     notice:
       notice === "accel-off" || notice === "accel-unavailable" || notice === "none" ? notice : null,
-    prewarm: pre === "scroll" || pre === "scroll-quiet" || pre === "effects" ? pre : null,
+    prewarm: pre === "off" || pre === "on" ? pre : "auto",
     active: true,
   };
 }
