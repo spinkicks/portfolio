@@ -278,6 +278,7 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
   useEffect(() => {
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
+    const softwareTier = getClientGpuTier() === "software";
     let reduceMotion = motionQuery.matches;
     let rafId = 0;
     let lastTime = 0;
@@ -308,7 +309,12 @@ export default function HeroBgD02AlpineHills({ paused, settled }: HeroBgProps) {
         if (!el) continue;
         const { mult, scale } = LAYERS[i];
         const ty = (-effY * baseY * mult).toFixed(2);
-        el.style.transform = `translate3d(0px, ${ty}px, 0) scale(${scale})`;
+        // Acceleration off: a 2D transform keeps the plates out of their own compositor layers (the
+        // CPU compositor blends each layer every frame, and this tier has no parallax, so the plates
+        // never move against each other); the other tiers keep the 3D transform.
+        el.style.transform = softwareTier
+          ? `translate(0px, ${ty}px) scale(${scale})`
+          : `translate3d(0px, ${ty}px, 0) scale(${scale})`;
       }
     };
 
