@@ -19,6 +19,14 @@ const DOWN = [0, 1500, 3200, 6500, 9500, "max"];
 const UP = [3000, 1500, 0];
 
 async function capture(base, tag) {
+  // --reuse 1: a capture whose nine files already exist in OUT is not taken again (take A and A2 on one build, B after switching servers).
+  if (arg("reuse", "0") === "1") {
+    const names = [...DOWN.map((p) => `down-${p}`), ...UP.map((y) => `up-${y}`)];
+    if (names.every((n) => fs.existsSync(path.join(OUT, `${tag}-${n}.png`)) || n === "down-max")) {
+      const have = fs.readdirSync(OUT).filter((f) => f.startsWith(tag + "-")).sort();
+      if (have.length === 9) return have.map((f) => [f.slice(tag.length + 1, -4), path.join(OUT, f)]);
+    }
+  }
   await sleep(5000);
   const L = await launch({ profile: fs.mkdtempSync(path.join(os.tmpdir(), "stills-prof-")), port: PORT, gpu: true });
   const files = [];
@@ -40,7 +48,7 @@ async function capture(base, tag) {
     await sleep(40000);
     for (const y of UP) { await go(y); await shot(`up-${y}`); }
   } finally { await L.close(); }
-  return files;
+  return files.sort((x, y) => (x[0] < y[0] ? -1 : 1));
 }
 async function diff(fa, fb) {
   for (let i = 0; i < fa.length; i++) {

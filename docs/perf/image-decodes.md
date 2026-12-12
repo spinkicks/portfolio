@@ -25,6 +25,8 @@ Not the cause: `key` remounts, `srcset` switches (the plates are `unoptimized`, 
 
 `StudioSite.tsx`: the cover observer stays at 22% (layers hidden from y about 1000 on the way down, back at y about 1000 on the way up). A second observer on the same sentinel with a 150% margin calls `decode()` on the four plate `<img>` elements when the page crosses scrollY about 2.5 viewports going up (not going down). The request reaches the image cache that raster reads: with it the plates are decoded at y 1830 to 2100 on a worker and there is no decode at y about 1000 when the layers return.
 
+Superseded for the layers: the layers now return at the 150% margin together with the decode (see [`hero-return.md`](hero-return.md)), because the frame that brought them back at 22% carried 74 tiles of raster and the plates' texture uploads; the decode request is unchanged.
+
 Earlier variant (commit 175b89c, called A in the table): cover margin 150%, layers composited again from y about 2100. Same effect on the stall, but 68 drawing layers at y 1500 instead of 57.
 
 Tried and dropped: (1) a hidden copy of the plates repainted every 15 s to keep the cache entries fresh: the page's own raster never ran for it. (2) The same `decode()` ahead of the four project images (observer with 250% margin on each): worse, four decodes on the way up instead of two, earlier, with more late frames (21 frames over 16.7 ms on the way up in two of three passes against 1 to 3 without it). Not kept.

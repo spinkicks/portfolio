@@ -27,8 +27,13 @@ if (PERF) installPerf();
 
 /** Root margin (percent of the viewport height) of the Hero cover observer: the Hero layers leave compositing when the Hero sentinel is this far past the top edge, and return when scrollY drops back. */
 const HERO_COVER_MARGIN_PCT = 22;
-/** Root margin of the observer that starts the Hero plates' decode on the way up: scrollY about 2.5 viewports. */
-const HERO_DECODE_MARGIN_PCT = 150;
+/**
+ * Root margin of the observer that brings the Hero back on the way up: at scrollY about 2.5 viewports the Hero layers
+ * return to compositing (their tiles are rastered and uploaded while the zone is still above the viewport, spread over
+ * frames) and the plates' decode is requested. Going down they leave at HERO_COVER_MARGIN_PCT; going up they return this
+ * much earlier (hysteresis), so the frame that shows the Hero has no raster in it.
+ */
+const HERO_RETURN_MARGIN_PCT = 150;
 
 const GITHUB_HREF =
   identity.links.find((l) => l.label === "GitHub")?.href ??
@@ -90,11 +95,11 @@ export default function StudioSite({
 
     document.addEventListener("visibilitychange", syncPaused);
 
-    // Covered: once the sentinel is HERO_COVER_MARGIN_PCT% of a viewport past the top edge, the Hero
-    // layers (`[data-hero-layer]`, see globals.css) leave compositing, and come back that far ahead
-    // of the wave on the way up. Chrome drops a decoded image 30 s after its last raster, so after a
-    // long visit below the Hero the four plates would be decoded inside the commit that shows
-    // the Hero (60 to 250 ms). The second observer below asks for that decode early.
+    // Covered: once the sentinel is HERO_COVER_MARGIN_PCT% of a viewport past the top edge going down, the Hero
+    // layers (`[data-hero-layer]`, see globals.css) leave compositing. On the way up the second observer below
+    // brings them back much earlier (HERO_RETURN_MARGIN_PCT). Chrome drops a decoded image 30 s after its last
+    // raster, so after a long visit below the Hero the four plates would be decoded inside the commit that shows
+    // the Hero (60 to 250 ms); that observer asks for the decode early too.
     const zone = heroZoneRef.current;
     let coverObserver: IntersectionObserver | null = null;
     if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
@@ -109,24 +114,32 @@ export default function StudioSite({
       coverObserver.observe(sentinel);
     }
 
-    // Way up, at scrollY about 2.5 viewports (layers still hidden): decode() the four plate <img> elements already
-    // in the document. The request goes through the compositor into the image cache that raster reads, so when the
-    // layers return at 22% the plates are cached (measured: no decode at y about 1000) and the layers stay out of
-    // compositing between y 1000 and 2100. Not called on the way down (`away` is set only after leaving the margin).
+    // Way up, at scrollY about 2.5 viewports: bring the Hero layers back (the Hero zone is still above the viewport,
+    // so nothing is visible yet) and decode() the four plate <img> elements already in the document. The request goes
+    // through the compositor into the image cache that raster reads. Returning the layers only at 22% put the raster
+    // and upload of four 1920x1080 plates plus the Hero canvases into the one frame that shows the Hero (compositor
+    // frames of 25 to 33 ms at y about 1010, 16 ms of GPU raster in 74 tiles, 0 with this early return). Going down
+    // the layers leave at 22% as before; leaving this margin sets the attribute again, which covers a turn-round between
+    // the two margins. `away` is set only after leaving the margin, so the decode is not requested on the way down.
     let decodeObserver: IntersectionObserver | null = null;
     if (zone && sentinel && typeof IntersectionObserver !== "undefined") {
       let away = false;
       decodeObserver = new IntersectionObserver(
         (entries) => {
           const near = Boolean(entries[entries.length - 1]?.isIntersecting);
-          if (!near) { away = true; return; }
+          if (!near) {
+            away = true;
+            zone.setAttribute("data-hero-covered", "true");
+            return;
+          }
           if (!away) return;
           away = false;
+          zone.removeAttribute("data-hero-covered");
           zone.querySelectorAll<HTMLImageElement>('img[data-perf-layer="hero-plates"]').forEach((img) => {
             img.decode().catch(() => {});
           });
         },
-        { threshold: 0, rootMargin: `${HERO_DECODE_MARGIN_PCT}% 0px 0px 0px` }
+        { threshold: 0, rootMargin: `${HERO_RETURN_MARGIN_PCT}% 0px 0px 0px` }
       );
       decodeObserver.observe(sentinel);
     }
