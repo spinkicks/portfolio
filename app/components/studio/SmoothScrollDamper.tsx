@@ -6,6 +6,11 @@ import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
 import { loopProbe } from "./core/perfProbe";
 import {
+  publishScrollOffset,
+  refreshScrollOffset,
+  setFrameStepper,
+} from "./core/scrollOffset";
+import {
   parseScrollMode,
   visibleStep,
   WheelClassifier,
@@ -165,7 +170,7 @@ export default function SmoothScrollDamper() {
 
     let rafId = 0;
     const smoother = new WheelSmoother();
-    smoother.sync(window.scrollY);
+    smoother.sync(refreshScrollOffset());
 
     // Cached geometry, refreshed only in ResizeObserver / resize.
     let cachedInnerHeight = window.innerHeight;
@@ -302,6 +307,10 @@ export default function SmoothScrollDamper() {
       } finally {
         isDamperWrite = false;
       }
+      // The scroll event for this write is dispatched at the start of the NEXT frame, so the
+      // frame loops that run after this tick would otherwise draw one frame behind the page.
+      // Hand them the offset the browser keeps: the write snapped to a device pixel. No read-back.
+      publishScrollOffset(Math.round(y * cachedDpr) / cachedDpr);
     };
 
     const tickProbe = loopProbe({ id: "damper:tick", layer: "damper" });
@@ -322,12 +331,23 @@ export default function SmoothScrollDamper() {
         stopAndSync();
       }
       Reflect.apply(origScrollTo, window, args);
+      // scrollTo has just brought layout up to date, so this read is free; it keeps a
+      // programmatic jump visible to the frame loops in the same frame.
+      if (!isDamperWrite) refreshScrollOffset();
     };
     window.scrollTo = patchedScrollTo;
 
-    const tick = (now: number) => {
+    // The frame (requestAnimationFrame timestamp) the step last ran for, and whether the loop
+    // goes on after it. A frame loop that runs before this tick in the same frame asks for the
+    // offset with its own timestamp (`scrollOffsetAt`), which runs the step first; the tick then
+    // finds it done and only re-registers.
+    let steppedFor = -1;
+    let stepContinues = false;
+
+    const runStep = (now: number) => {
       const t0 = tickProbe.begin();
-      rafId = 0;
+      steppedFor = now;
+      stepContinues = false;
       if (!smoother.active || reduceMotion) {
         stopAndSync();
         tickProbe.end(t0, false);
@@ -352,10 +372,23 @@ export default function SmoothScrollDamper() {
         tickProbe.end(t0, true);
         return;
       }
-
-      rafId = requestAnimationFrame(tick);
+      stepContinues = true;
       tickProbe.end(t0, true);
     };
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (steppedFor !== now) runStep(now);
+      if (stepContinues) rafId = requestAnimationFrame(tick);
+    };
+
+    // Called by a frame loop that runs before this tick in the same frame. Only a pending tick
+    // (rafId set) means a step is due for this frame; a timestamp already stepped is skipped.
+    const stepForFrame = (frameTime: number) => {
+      if (rafId === 0 || frameTime === steppedFor) return;
+      runStep(frameTime);
+    };
+    setFrameStepper(stepForFrame);
 
     const onWheel = (e: WheelEvent) => {
       if (reduceMotion) return;
@@ -463,6 +496,7 @@ export default function SmoothScrollDamper() {
     motionQuery.addEventListener("change", onMotionChange);
 
     return () => {
+      setFrameStepper(null);
       if (rafId) cancelAnimationFrame(rafId);
       tickProbe.setActive(false);
       docResizeObserver?.disconnect();

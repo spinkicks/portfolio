@@ -1,5 +1,6 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
 import { getClientGpuTier } from "../gpuTier";
+import { refreshScrollOffset, scrollOffsetAt } from "../core/scrollOffset";
 import { loopProbe, PERF, task as perfTask } from "../core/perfProbe";
 import { layerEnabled, nullDraw } from "../core/testHooks";
 import { frameDt, layerNull, seedMix } from "../core/testHooksCore";
@@ -1096,7 +1097,7 @@ export function createSkyCanvasController(opts: {
   };
 
   const measure = () => {
-    const scrollY = window.scrollY;
+    const scrollY = refreshScrollOffset();
     const rect = rootEl.getBoundingClientRect();
     metrics.vw = Math.max(1, window.innerWidth);
     metrics.vh = Math.max(1, window.innerHeight);
@@ -1122,13 +1123,14 @@ export function createSkyCanvasController(opts: {
     return { rootRect: rect, skyRect };
   };
 
-  const paintCurrentFrame = () => {
+  // `frameTime`: the requestAnimationFrame timestamp, passed only from the frame callback.
+  const paintCurrentFrame = (frameTime?: number) => {
     if (!ctx) return;
     if (nullSky) {
       nullDraw(ctx);
       return;
     }
-    renderSkyFrame(ctx, bank, metrics, window.scrollY, elapsedSec, reducedMotion);
+    renderSkyFrame(ctx, bank, metrics, scrollOffsetAt(frameTime), elapsedSec, reducedMotion);
   };
 
   const clearCanvas = () => {
@@ -1173,7 +1175,7 @@ export function createSkyCanvasController(opts: {
     }
     lastFrameMs = now;
 
-    paintCurrentFrame();
+    paintCurrentFrame(now);
     rafId = window.requestAnimationFrame(tick);
     tickProbe.end(t0, true);
   };

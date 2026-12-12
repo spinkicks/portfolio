@@ -3,6 +3,7 @@
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
+import { scrollOffset, scrollOffsetAt } from "./core/scrollOffset";
 import { layerEnabled } from "./core/testHooks";
 import { registerWarmup } from "./core/warmup";
 import { getClientGpuTier } from "./gpuTier";
@@ -219,7 +220,8 @@ export default function ConwestEditorialSection({
       }
     };
 
-    const renderFrame = (force = false) => {
+    // `frameTime`: the requestAnimationFrame timestamp, passed only from the frame callback.
+    const renderFrame = (force = false, frameTime?: number) => {
       rafId = null;
 
       if (prefersReducedMotion) {
@@ -228,7 +230,7 @@ export default function ConwestEditorialSection({
         return;
       }
 
-      const G = computeProgress(window.scrollY);
+      const G = computeProgress(scrollOffsetAt(frameTime));
       if (!force && G === lastG) return;
       lastG = G;
 
@@ -307,12 +309,12 @@ export default function ConwestEditorialSection({
         lastG = Number.NaN;
       }
       if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
+      rafId = window.requestAnimationFrame((frameTime) => {
         const t0 = renderProbe.begin();
         const prevG = lastG;
         const shouldForce = forceNextFrame;
         forceNextFrame = false;
-        renderFrame(shouldForce);
+        renderFrame(shouldForce, frameTime);
         renderProbe.setActive(false);
         // drew: forced, or the progress value changed (renderFrame writes only then).
         renderProbe.end(t0, shouldForce || !Object.is(prevG, lastG));
@@ -323,7 +325,7 @@ export default function ConwestEditorialSection({
     const onScroll = () => {
       if (!isNearViewport || prefersReducedMotion) return;
       // Early-return with 0 RAFs & 0 DOM writes when settled at G===0 or G===1 (Zone G footer)
-      const nextG = computeProgress(window.scrollY);
+      const nextG = computeProgress(scrollOffset());
       if (nextG === lastG) return;
       scheduleRender(false);
     };

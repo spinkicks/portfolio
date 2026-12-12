@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import RidgelineDitherFooter from "./RidgelineDitherFooter";
 import { loopProbe } from "./core/perfProbe";
+import { refreshScrollOffset, scrollOffset, scrollOffsetAt } from "./core/scrollOffset";
 import { layerEnabled } from "./core/testHooks";
 
 /**
@@ -112,7 +113,7 @@ export default function MonumentRidgelineFooter() {
     };
 
     const measureMetrics = (spacerRect?: DOMRectReadOnly) => {
-      const sy = window.scrollY;
+      const sy = refreshScrollOffset();
       const rawVw = window.innerWidth || 0;
       const rawVh = Math.max(window.innerHeight, 1);
       const vh =
@@ -144,10 +145,11 @@ export default function MonumentRidgelineFooter() {
       return rect;
     };
 
-    const syncReveal = (force = false) => {
+    // `frameTime`: the requestAnimationFrame timestamp, passed only from the frame callback.
+    const syncReveal = (force = false, frameTime?: number) => {
       rafId = 0;
 
-      const sy = window.scrollY;
+      const sy = scrollOffsetAt(frameTime);
       if (!force && sy === lastScrollY) return;
       lastScrollY = sy;
 
@@ -225,12 +227,12 @@ export default function MonumentRidgelineFooter() {
         lastScrollY = Number.NaN;
       }
       if (rafId) return;
-      rafId = window.requestAnimationFrame(() => {
+      rafId = window.requestAnimationFrame((frameTime) => {
         const t0 = wipeProbe.begin();
         const prevScrollY = lastScrollY;
         const shouldForce = forceNextFrame;
         forceNextFrame = false;
-        syncReveal(shouldForce);
+        syncReveal(shouldForce, frameTime);
         wipeProbe.setActive(false);
         // drew: forced, or a new scroll position was applied (syncReveal writes only then).
         wipeProbe.end(t0, shouldForce || !Object.is(prevScrollY, lastScrollY));
@@ -239,7 +241,7 @@ export default function MonumentRidgelineFooter() {
     };
 
     const onScroll = () => {
-      const sy = window.scrollY;
+      const sy = scrollOffset();
       // Fast offscreen gate: 0 RAFs & 0 DOM reads across Zones A-F when hidden
       if (
         !isNearViewport &&
