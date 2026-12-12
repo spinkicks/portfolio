@@ -13,6 +13,10 @@ interface Fake {
   clock: { t: number };
   /** Fires the oldest pending idle slice with `budgetMs` of idle time; false when none is pending. */
   slice(budgetMs?: number): boolean;
+  /** Fires the oldest pending full-speed slice (the platform passes the slice length); false when none is pending. */
+  fullSlice(budgetMs?: number): boolean;
+  /** Counts of slices requested in each mode. */
+  requested: { idle: number; full: number };
   pendingSlices(): number;
   /** Moves the clock forward and fires due timers. */
   advance(ms: number): void;
@@ -26,11 +30,22 @@ function fakeEnv(): Fake {
   let timers: Array<{ at: number; cb: () => void; live: boolean }> = [];
   const scrollCbs = new Set<() => void>();
   const warnings: string[] = [];
+  let fullSlices: Array<{ cb: (b: number) => void; live: boolean }> = [];
+  const requested = { idle: 0, full: 0 };
   const env: WarmupEnv = {
     now: () => clock.t,
     requestSlice(cb) {
+      requested.idle += 1;
       const s = { cb, live: true };
       slices.push(s);
+      return () => {
+        s.live = false;
+      };
+    },
+    requestFullSpeedSlice(cb) {
+      requested.full += 1;
+      const s = { cb, live: true };
+      fullSlices.push(s);
       return () => {
         s.live = false;
       };
@@ -65,6 +80,15 @@ function fakeEnv(): Fake {
     env,
     clock,
     warnings,
+    requested,
+    fullSlice(budgetMs = 5) {
+      fullSlices = fullSlices.filter((s) => s.live);
+      const s = fullSlices.shift();
+      if (!s) return false;
+      s.live = false;
+      s.cb(budgetMs);
+      return true;
+    },
     slice(budgetMs = 5) {
       slices = slices.filter((s) => s.live);
       const s = slices.shift();
@@ -504,5 +528,89 @@ test("subscribers see progress", async () => {
   await drain(f);
   expect(seen[seen.length - 1]).toEqual([2, 2]);
   expect(seen.some(([settled]) => settled === 1)).toBe(true);
+  s.dispose();
+});
+
+test("full-speed mode asks for back-to-back slices, not idle time, and gives them the full-speed length", async () => {
+  const f = fakeEnv();
+  const s = createWarmupScheduler(f.env, { sliceMs: 4, fullSpeedSliceMs: 5 });
+  s.setFullSpeed(true);
+  expect(s.isFullSpeed()).toBe(true);
+  const stepsAt: number[] = [];
+  s.registerWarmup("busy", async (ctx) => {
+    // Each step costs 1 ms of fake time; a slice of 5 ms holds five of them.
+    for (let i = 0; i < 12; i++) {
+      await ctx.checkpoint();
+      f.clock.t += 1;
+      stepsAt.push(f.clock.t);
+    }
+  }, 1);
+  s.startWarmups();
+  let slices = 0;
+  for (let guard = 0; guard < 50 && s.getWarmupState().settled < 1; guard++) {
+    await settleTask(f);
+    if (f.fullSlice(1000)) slices += 1;
+    await settleTask(f);
+  }
+  expect(s.getWarmupState().allWarm).toBe(true);
+  expect(f.requested.full).toBeGreaterThan(0);
+  expect(f.requested.idle).toBe(0);
+  // 12 steps of 1 ms in slices of at most 5 ms: three slices, never one long one.
+  expect(slices).toBeGreaterThanOrEqual(3);
+  expect(slices).toBeLessThanOrEqual(5);
+  s.dispose();
+});
+
+test("leaving full-speed mode goes back to idle slices of the idle length", async () => {
+  const f = fakeEnv();
+  const s = createWarmupScheduler(f.env, { sliceMs: 4, fullSpeedSliceMs: 5 });
+  s.setFullSpeed(true);
+  s.registerWarmup("late", async (ctx) => {
+    await ctx.checkpoint();
+    await ctx.checkpoint();
+  }, 1);
+  s.startWarmups();
+  await settleTask(f);
+  expect(f.requested.full).toBeGreaterThan(0);
+  s.setFullSpeed(false);
+  expect(s.isFullSpeed()).toBe(false);
+  await settleTask(f);
+  // The pending full-speed request was replaced by an idle one.
+  expect(f.requested.idle).toBeGreaterThan(0);
+  expect(f.slice(100)).toBe(true);
+  await settleTask(f);
+  s.dispose();
+});
+
+test("whenAllWarm waits for a warm-up registered after the scheduler started, in either mode", async () => {
+  const f = fakeEnv();
+  const s = createWarmupScheduler(f.env);
+  s.setFullSpeed(true);
+  s.startWarmups();
+  let warm = false;
+  void s.whenAllWarm().then(() => {
+    warm = true;
+  });
+  // Nothing registered yet: the scheduler is trivially warm.
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(warm).toBe(true);
+  let ran = false;
+  s.registerWarmup("later", async (ctx) => {
+    await ctx.checkpoint();
+    ran = true;
+  }, 1);
+  let warm2 = false;
+  void s.whenAllWarm().then(() => {
+    warm2 = true;
+  });
+  await settleTask(f);
+  expect(warm2).toBe(false);
+  for (let i = 0; i < 10 && !warm2; i++) {
+    f.fullSlice(1000);
+    await settleTask(f);
+  }
+  expect(ran).toBe(true);
+  expect(warm2).toBe(true);
   s.dispose();
 });

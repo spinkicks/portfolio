@@ -1,5 +1,5 @@
 /**
- * The message a GPU worker (koi pond, terrarium) posts to the page when its
+ * The message a GPU worker (koi pond, terrarium, wind fluid, Awards arena) posts to the page when its
  * one-time GPU work has finished: shaders compiled and linked, textures
  * uploaded, a real draw submitted and forced to completion (a one-pixel
  * `readPixels`). Or when it can never finish (context lost, compile error).
@@ -8,7 +8,7 @@
  * Plain data, no imports: workers and the page both load this file.
  */
 
-export type WarmLayer = "koi" | "terrarium";
+export type WarmLayer = "koi" | "terrarium" | "wind" | "awards-arena";
 
 export type WarmResult = { ok: true } | { ok: false; reason: string };
 

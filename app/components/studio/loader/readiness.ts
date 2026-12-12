@@ -24,15 +24,21 @@ export const COUNTER_CAP_BEFORE_READY = 59;
 const PROGRESS_CAP_BEFORE_READY = 59.99 / 60;
 
 /**
- * A GPU pipeline (koi pond, terrarium) that has not reported warm or failed this long after the
- * loader started is marked failed. It exists only for the case where some step of the pipeline
- * silently never completes in a browser we cannot test here (no error, no message): the loader
- * would otherwise stay up forever. It is never applied to network-bound items (fonts, images,
- * the Hero particles): the loader has no time cap on loading itself. A healthy cold first visit
- * takes about 6 s for these items.
+ * A GPU pipeline (koi pond, terrarium, wind fluid, Awards arena) that has not reported warm or
+ * failed this long after its timer was armed is marked failed. It exists only for the case where
+ * some step of the pipeline silently never completes in a browser we cannot test here (no error,
+ * no message): the loader would otherwise stay up forever. It is never applied to network-bound
+ * items (fonts, images, the Hero particles, the warm-up scheduler's image decodes): the loader has
+ * no time cap on loading itself. A healthy cold first visit takes about 6 s for these items.
+ *
+ * `koi`, `terrarium` and `wind` are armed when the loader starts. `awards-arena` is armed later
+ * (`armPipelineGuard`, once its lazily loaded chunk has arrived and the fonts it draws with are
+ * in): until then it is waiting for the network, which has no limit.
  */
 export const GPU_PIPELINE_REPORT_TIMEOUT_MS = 30_000;
-export const GPU_PIPELINE_ITEMS: readonly string[] = ["koi", "terrarium"];
+export const GPU_PIPELINE_ITEMS: readonly string[] = ["koi", "terrarium", "wind", "awards-arena"];
+/** The subset whose timer starts with the loader. */
+export const GPU_PIPELINE_ITEMS_AT_START: readonly string[] = ["koi", "terrarium", "wind"];
 export const GPU_PIPELINE_TIMEOUT_REASON = "no report after 30 s";
 
 /** Timer functions, replaceable by a fake clock in tests. */

@@ -23,7 +23,7 @@ import {
   loadPicture,
 } from "./pictures";
 import {
-  GPU_PIPELINE_ITEMS,
+  GPU_PIPELINE_ITEMS_AT_START,
   GPU_PIPELINE_REPORT_TIMEOUT_MS,
   GPU_PIPELINE_TIMEOUT_REASON,
   type Readiness,
@@ -334,7 +334,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
   }
   // A GPU pipeline that never reports (and never fails) must not keep the loader up forever.
   stopPipelineGuard = readiness.failIfOpenAfter(
-    GPU_PIPELINE_ITEMS,
+    GPU_PIPELINE_ITEMS_AT_START,
     GPU_PIPELINE_REPORT_TIMEOUT_MS,
     GPU_PIPELINE_TIMEOUT_REASON
   );

@@ -234,7 +234,58 @@ test.describe("loader", () => {
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
   });
 
-  test("without KHR_parallel_shader_compile (?noParallelCompile=1) koi and terrarium still report warm and the reveal happens", async ({
+  for (const held of ["wind", "awards-arena", "warmups"]) {
+    test(`${held} is a readiness item: the reveal does not start while it is open`, async ({ page }) => {
+      test.setTimeout(120_000);
+      await open(page, `?loader=full&loaderHold=${held}`);
+      await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+      const ids = await page.evaluate(() => (window as any).__loader.snapshot().items.map((i: { id: string }) => i.id));
+      expect(ids).toEqual(expect.arrayContaining(["wind", "awards-arena", "warmups"]));
+      // Everything else settles; the held item is kept back.
+      await page
+        .waitForFunction(
+          (id) => {
+            const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+            return items.filter((i) => i.id !== id).every((i) => i.status !== "pending");
+          },
+          held,
+          { timeout: 60_000, polling: 50 }
+        )
+        .catch(() => {
+          throw new Error("timed out waiting for the other items to settle");
+        });
+      await page.waitForTimeout(3_000);
+      const s = await loaderState(page);
+      expect(s.phase, `still loading while ${held} is open`).toBe("loading");
+      expect(s.display).toBeLessThanOrEqual(59);
+      await page.evaluate((id) => (window as any).__loader.finish(id), held);
+      await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
+      expect((await loaderState(page)).display).toBe(60);
+      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
+    });
+  }
+
+  test("a failed wind, awards-arena or warmups does not hang the loader, and the failure is logged", async ({ page }) => {
+    test.setTimeout(90_000);
+    const warnings: string[] = [];
+    page.on("console", (m) => {
+      if (m.type() === "warning") warnings.push(m.text());
+    });
+    await open(page, "?loader=full&loaderHold=wind,awards-arena,warmups");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    await page.evaluate(() => {
+      const l = (window as any).__loader;
+      l.fail("wind", "simulated link error");
+      l.fail("awards-arena", "simulated context lost");
+      l.fail("warmups", "simulated decode failure");
+    });
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
+    expect(warnings.some((w) => w.includes('readiness item "wind" failed: simulated link error'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "awards-arena" failed: simulated context lost'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "warmups" failed: simulated decode failure'))).toBe(true);
+  });
+
+  test("without KHR_parallel_shader_compile (?noParallelCompile=1) every pipeline still reports warm and the reveal happens", async ({
     page,
   }) => {
     test.setTimeout(150_000);
@@ -247,7 +298,7 @@ test.describe("loader", () => {
     await waitPhase(page, "cut", 120_000);
     const snap = await page.evaluate(() => (window as any).__loader.snapshot());
     expect(snap.failures).toEqual([]);
-    for (const id of ["koi", "terrarium"]) {
+    for (const id of ["koi", "terrarium", "wind", "awards-arena", "warmups"]) {
       expect(snap.items.find((i: { id: string }) => i.id === id)?.status, id).toBe("done");
     }
     await page.evaluate(() => (window as any).__loader.release());
@@ -273,7 +324,7 @@ test.describe("loader", () => {
     expect(warnings.some((w) => w.includes('readiness item "terrarium" failed: simulated compile error'))).toBe(true);
   });
 
-  test("koi and terrarium report on their own: both are done, none failed, by the time the counter reads 60", async ({
+  test("every pipeline reports on its own: koi, terrarium, wind, awards-arena and warmups are done, none failed, by the time the counter reads 60", async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -282,7 +333,7 @@ test.describe("loader", () => {
     await waitPhase(page, "cut", 90_000);
     const snap = await page.evaluate(() => (window as any).__loader.snapshot());
     expect(snap.failures).toEqual([]);
-    for (const id of ["koi", "terrarium"]) {
+    for (const id of ["koi", "terrarium", "wind", "awards-arena", "warmups"]) {
       expect(snap.items.find((i: { id: string }) => i.id === id)?.status, id).toBe("done");
     }
     await page.evaluate(() => (window as any).__loader.release());
