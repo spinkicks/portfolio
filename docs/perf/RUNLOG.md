@@ -20,7 +20,7 @@ State of each piece of work (Sonnet 5.5 agents, high effort). "Merged" means mer
 | `perf/loader-pictures` | Sixteen loader pictures generated with the Codex CLI. The loop set is one list in `app/components/studio/loader/pictures.ts`. The CLI is on the PATH saved in Windows; a session started before the install has a stale PATH. | Merged. |
 | `perf/fix-hero-rerender` | Hero pause no longer re-renders the page (82 components to 15); covered Hero layers leave compositing (drawing layers with the Hero covered 68 to 57). | Merged (`db392ce`). |
 | `perf/loader-stage3` | In progress: the loader also waits for the wind worker, the Awards arena and every warm-up, so nothing links a program or allocates a large texture after the reveal. | Local branch, checkout `verify-4`. |
-| `perf/koi-shader-compile` | In progress: shorten the koi pipeline's first-time work (4 to 6 s of every first visit), pixel-identical. | Local branch, checkout `wt-a`. |
+| `perf/koi-shader-compile` | The koi scene shader's willow loop bound is a uniform, so the D3D compiler behind ANGLE no longer unrolls it: cold compile of that program about 2.3 s to 0.8 s. First visit, cold profile: koi ready 5.3 s to 2.4 s (median of 6), loader ready 5.3 s to 3.0 s; the terrarium is now the last item. Stills at five positions, two seeds: 0 differing pixels. | Merged (`0e684e5`). The same two commits on top of `main` are the local branch `ship/koi-compile` (checkout `verify-2`): typecheck, build, budget, loader timings (first visits ready at 1.9 to 3.1 s, repeat 1.0 s, no frame gap after 60) and 43 loader, test-switch and smoke tests pass. Not on `main`. |
 
 Test server rule that works: counts and stills on an agent's own port without the machine lock; the official suite and millisecond timings in one lock holding of at most 15 minutes, first come first served. Two timing scripts at once need different `CDP_PORT` values, or both attach to the same browser and one page is throttled to one frame a second. `npm run typecheck` keeps an incremental cache (`tsconfig.typecheck.tsbuildinfo`, git-ignored) that can go stale across merges and report errors in untouched files: delete it and re-run.
 
@@ -98,10 +98,10 @@ All beside the repository, under `portfolio-worktrees/`. Local lane branches are
 | Folder | Branch | Use |
 | --- | --- | --- |
 | (repository) | `perf/studio-v3` | Integration only: merges and documentation |
-| `wt-a` | `perf/koi-shader-compile` | Koi shader compile time |
+| `wt-a` | `perf/koi-shader-compile` | Free (koi compile, merged) |
 | `wt-b` | `perf/fix-hero-rerender` | Hero fix (merged) |
 | `wt-c` | detached | Free (was the BEFORE build of the real-display pass) |
-| `verify-2` | `perf/scroll-diagnosis-2` | Free (measurement notes, merged) |
+| `verify-2` | `ship/koi-compile` | The koi fix on top of `main`, checked, waiting for the owner's word before it goes to `main`. Leave this checkout alone until then. |
 | `verify-3` | `perf/fix-gallery-warmup-2` | Gallery fix follow-up (merged) |
 | `verify-4` | `perf/loader-stage3` | Loader stage 3 |
 | `verify`, `lane-0-lock` | `perf/lane-0-hooks`, `perf/lane-0-lock` | Parked tooling |
