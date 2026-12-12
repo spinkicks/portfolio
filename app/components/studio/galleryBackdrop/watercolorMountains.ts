@@ -5,6 +5,7 @@ import {
   sampleAnchors,
   type PaintQueue,
 } from "./kozoAndSkySprites";
+import { lazySoftwareBitmap } from "../softwareCanvasBitmapLazy";
 
 /* ============================================================================
    PART 3: WATERCOLOR ALPINE RIDGES, SUMI-E PINES & SEAMLESS VALLEY FOG (B3)
@@ -528,6 +529,9 @@ export function mountStaticWatercolorCanvas(
   let lastH = 0;
   let timerId = 0;
   let cancelQueued: (() => void) | null = null;
+  // Acceleration off: a painted ridge is shown as a bitmap in the layer's tiles instead of as its
+  // own compositor layer (null on the other tiers).
+  const bitmap = lazySoftwareBitmap(canvas);
 
   /** One paint of the canvas as paint-queue steps (see `WatercolorCanvasPainter`). */
   const renderSteps = function* (): Generator<void, void, void> {
@@ -557,6 +561,7 @@ export function mountStaticWatercolorCanvas(
     const painted = paint(ctx, cssW, cssH);
     if (painted) yield* painted;
     applyBottomMistFeather(ctx, cssW, cssH);
+    bitmap?.update();
   };
 
   const schedulePaint = () => {
@@ -583,6 +588,7 @@ export function mountStaticWatercolorCanvas(
     cancelQueued = null;
     if (timerId) window.clearTimeout(timerId);
     ro?.disconnect();
+    bitmap?.dispose();
   };
 }
 
@@ -796,6 +802,29 @@ export function mountDriftingFogBand(
   let timerId = 0;
   let cancelBroad: (() => void) | null = null;
   let cancelWisp: (() => void) | null = null;
+  // Acceleration off: the drift is paused for good on this tier, so each strip is shown as a static
+  // bitmap at the position its animation holds (null on the other tiers).
+  const bitmapOf = (canvas: HTMLCanvasElement | null) =>
+    canvas
+      ? lazySoftwareBitmap(canvas, {
+          fill: false,
+          dropClass: /sgb-fog-drift-(a|b|rev)/g,
+          transform:
+            /sgb-fog-drift-(b|rev)/.test(canvas.className) &&
+            !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+              ? "translate(-50%, 0)"
+              : "none",
+        })
+      : null;
+  const broadBitmap = bitmapOf(broadCanvas);
+  const wispBitmap = bitmapOf(wispCanvas);
+  const thenUpdate = function* (
+    steps: Generator<void, void, void>,
+    bitmap: ReturnType<typeof bitmapOf>,
+  ): Generator<void, void, void> {
+    yield* steps;
+    bitmap?.update();
+  };
 
   const schedulePaint = () => {
     cancelBroad?.();
@@ -813,13 +842,16 @@ export function mountDriftingFogBand(
           }
           lastBroadW = dims.tileW;
           lastBroadH = dims.tileH;
-          return paintSeamlessFogStripSteps(
-            broadCanvas,
-            seed,
-            density,
-            palette.broad,
-            dims.tileW,
-            dims.tileH,
+          return thenUpdate(
+            paintSeamlessFogStripSteps(
+              broadCanvas,
+              seed,
+              density,
+              palette.broad,
+              dims.tileW,
+              dims.tileH,
+            ),
+            broadBitmap,
           );
         })
       : null;
@@ -837,13 +869,16 @@ export function mountDriftingFogBand(
           }
           lastWispW = dims.tileW;
           lastWispH = dims.tileH;
-          return paintSeamlessFogStripSteps(
-            wispCanvas,
-            seed + 421,
-            density * 0.72,
-            palette.wisp,
-            dims.tileW,
-            dims.tileH,
+          return thenUpdate(
+            paintSeamlessFogStripSteps(
+              wispCanvas,
+              seed + 421,
+              density * 0.72,
+              palette.wisp,
+              dims.tileW,
+              dims.tileH,
+            ),
+            wispBitmap,
           );
         })
       : null;
@@ -868,6 +903,8 @@ export function mountDriftingFogBand(
     cancelWisp = null;
     if (timerId) window.clearTimeout(timerId);
     ro?.disconnect();
+    broadBitmap?.dispose();
+    wispBitmap?.dispose();
   };
 }
 

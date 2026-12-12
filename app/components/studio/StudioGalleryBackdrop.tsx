@@ -23,6 +23,7 @@ import {
   type FogTone,
   type WatercolorCanvasPainter,
 } from "./galleryBackdrop/watercolorMountains";
+import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
@@ -316,13 +317,24 @@ export default function StudioGalleryBackdrop({
 
     let skyIo: IntersectionObserver | null = null;
     let rootIo: IntersectionObserver | null = null;
+    // Acceleration off: SKY_ZONE_MASK hides everything below 56% of the sky box, so the sky loop only
+    // needs to run while that upper part is on screen. A marker spanning it is observed instead of
+    // the whole box (the other tiers keep observing the box, unchanged).
+    let skyMarker: HTMLDivElement | null = null;
+    if (skySentinelEl && getClientGpuTier() === "software") {
+      skyMarker = document.createElement("div");
+      skyMarker.setAttribute("aria-hidden", "true");
+      skyMarker.style.cssText =
+        "position:absolute;left:0;top:0;width:1px;height:56%;pointer-events:none;visibility:hidden";
+      skySentinelEl.appendChild(skyMarker);
+    }
     if (typeof IntersectionObserver !== "undefined") {
       skyIo = new IntersectionObserver(
         (entries) => controller.setSkyInView(Boolean(entries[0]?.isIntersecting)),
         // Zero top rootMargin ensures Sky2D pauses immediately before Recognition enters
         { rootMargin: "0px 0px 120px 0px", threshold: 0 },
       );
-      skyIo.observe(skySentinelEl ?? rootEl);
+      skyIo.observe(skyMarker ?? skySentinelEl ?? rootEl);
 
       rootIo = new IntersectionObserver(
         (entries) => {
@@ -338,6 +350,7 @@ export default function StudioGalleryBackdrop({
 
     return () => {
       backdropInViewRef.current = false;
+      skyMarker?.remove();
       skyIo?.disconnect();
       rootIo?.disconnect();
       controller.dispose();
@@ -407,12 +420,21 @@ export default function StudioGalleryBackdrop({
       return rootRect;
     };
 
+    // Acceleration off: the strata move as plain painted content of their group (a 2D transform
+    // keeps each out of its own compositor layer, which the CPU compositor would blend per frame),
+    // and only the groups near the viewport are written.
+    const softwareTier = getClientGpuTier() === "software";
     const commitAll = () => {
+      const nearTop = window.scrollY - layout.containerTop - layout.vh * 1.5;
+      const nearBottom = window.scrollY - layout.containerTop + layout.vh * 2.5;
       for (let i = 0; i < slots.length; i++) {
         const el = slots[i].layer;
         if (!el || (!slotActive[i] && !reducedMotion)) continue;
+        if (softwareTier && (slotRelCenterY[i] < nearTop || slotRelCenterY[i] > nearBottom)) continue;
         const y = reducedMotion ? 0 : currentY[i];
-        el.style.transform = `translate3d(0px, ${y.toFixed(2)}px, 0)`;
+        el.style.transform = softwareTier
+          ? `translate(0px, ${y.toFixed(2)}px)`
+          : `translate3d(0px, ${y.toFixed(2)}px, 0)`;
       }
     };
 

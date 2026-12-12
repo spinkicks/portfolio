@@ -21,8 +21,21 @@ export interface SoftwareBitmapPresenter {
   dispose: () => void;
 }
 
+export interface SoftwareBitmapOptions {
+  /**
+   * Fill the parent (absolute, inset 0). Default true, for a canvas that sits in the flow of a
+   * positioned parent. Pass false for a canvas that already positions itself with its classes.
+   */
+  fill?: boolean;
+  /** Class names of the canvas to leave off the bitmap element (for example an animation class). */
+  dropClass?: RegExp;
+  /** A fixed transform for the bitmap element (the canvas animation is not carried over). */
+  transform?: string;
+}
+
 export function createSoftwareBitmapPresenter(
   canvas: HTMLCanvasElement,
+  options?: SoftwareBitmapOptions,
 ): SoftwareBitmapPresenter | null {
   if (typeof document === "undefined" || getClientGpuTier() !== "software") return null;
   const parent = canvas.parentElement;
@@ -30,11 +43,15 @@ export function createSoftwareBitmapPresenter(
 
   const image = document.createElement("div");
   image.setAttribute("aria-hidden", "true");
-  image.className = `${canvas.className} pointer-events-none`;
-  image.style.position = "absolute";
-  image.style.inset = "0";
-  image.style.width = "100%";
-  image.style.height = "100%";
+  const classes = options?.dropClass ? canvas.className.replace(options.dropClass, "") : canvas.className;
+  image.className = `${classes} pointer-events-none`;
+  if (options?.fill !== false) {
+    image.style.position = "absolute";
+    image.style.inset = "0";
+    image.style.width = "100%";
+    image.style.height = "100%";
+  }
+  if (options?.transform) image.style.transform = options.transform;
   image.style.backgroundSize = "100% 100%";
   image.style.backgroundRepeat = "no-repeat";
   parent.insertBefore(image, canvas.nextSibling);
