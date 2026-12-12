@@ -7,6 +7,7 @@ import {
   type GpuTier,
 } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
+import { refreshScrollOffset, scrollOffsetAt } from "./core/scrollOffset";
 import { layerEnabled, nullDraw } from "./core/testHooks";
 import { frameDt, layerNull } from "./core/testHooksCore";
 
@@ -777,17 +778,18 @@ export const CloudShader = ({
       };
     }
 
-    const isScrollOccluded = () => {
+    // `frameTime`: the requestAnimationFrame timestamp, passed only from the frame callback.
+    const isScrollOccluded = (frameTime?: number) => {
       const limit = paramsRef.current.maxScrollVh;
       if (!Number.isFinite(limit)) return false;
-      return window.scrollY >= vh * limit;
+      return scrollOffsetAt(frameTime) >= vh * limit;
     };
 
-    const canRender = () =>
+    const canRender = (frameTime?: number) =>
       !disposed &&
       paramsRef.current.active &&
       isIntersecting &&
-      !isScrollOccluded() &&
+      !isScrollOccluded(frameTime) &&
       !document.hidden;
 
     const cancelCompilePoll = () => {
@@ -914,7 +916,7 @@ export const CloudShader = ({
       rafId = 0;
       if (
         !programsReady ||
-        !canRender() ||
+        !canRender(timestamp) ||
         reduceMotion ||
         gpuTier === "software" ||
         !gl ||
@@ -1080,6 +1082,7 @@ export const CloudShader = ({
 
     const onResize = () => {
       vh = window.innerHeight || 900;
+      refreshScrollOffset();
       syncRunState();
     };
 

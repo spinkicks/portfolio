@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
+import { refreshScrollOffset, scrollOffsetAt } from "./core/scrollOffset";
 import { layerEnabled, nullDraw } from "./core/testHooks";
 import { frameDt, isFrozen, layerNull } from "./core/testHooksCore";
 import {
@@ -231,9 +232,10 @@ export default function StudioFeaturedH2() {
       }
     };
 
-    const getScrollKinematics = () => {
+    // `frameTime`: the requestAnimationFrame timestamp, passed only from the frame callback.
+    const getScrollKinematics = (frameTime?: number) => {
       // Zero getBoundingClientRect() on scroll: uses cached sectionTop & maxStickyScroll
-      const scrolledPastTop = window.scrollY - metrics.sectionTop;
+      const scrolledPastTop = scrollOffsetAt(frameTime) - metrics.sectionTop;
       const enterSpan = metrics.vh / 1.12;
       const pIn = clamp(scrolledPastTop / enterSpan, 0, 1);
       const horizStart = enterSpan * 0.92;
@@ -767,7 +769,7 @@ export default function StudioFeaturedH2() {
       lastScrollTime = now;
 
       const { scrolledPastTop, pIn, horizSpan, horizScroll } =
-        getScrollKinematics();
+        getScrollKinematics(now);
       applySheetTilt(scrolledPastTop, pIn);
 
       if (!metrics.isDesktop || metrics.maxDx <= 0) {
@@ -931,7 +933,7 @@ export default function StudioFeaturedH2() {
       );
 
       // Initialize proximity gate accurately on mount/resize without waiting for first IO callback
-      const scrollY = window.scrollY;
+      const scrollY = refreshScrollOffset();
       isNearViewport =
         scrollY + metrics.vh + 280 >= metrics.sectionTop &&
         scrollY - 280 <= metrics.sectionTop + metrics.sectionHeight;
