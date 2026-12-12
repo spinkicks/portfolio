@@ -777,10 +777,13 @@ export const CloudShader = ({
       };
     }
 
+    // Cached by the scroll listener (start of the frame): the render loop checks
+    // `canRender()` every frame and must not read `window.scrollY` itself.
+    let scrollYCache = window.scrollY;
     const isScrollOccluded = () => {
       const limit = paramsRef.current.maxScrollVh;
       if (!Number.isFinite(limit)) return false;
-      return window.scrollY >= vh * limit;
+      return scrollYCache >= vh * limit;
     };
 
     const canRender = () =>
@@ -1075,11 +1078,13 @@ export const CloudShader = ({
     };
 
     const onScroll = () => {
+      scrollYCache = window.scrollY;
       syncRunState();
     };
 
     const onResize = () => {
       vh = window.innerHeight || 900;
+      scrollYCache = window.scrollY;
       syncRunState();
     };
 
