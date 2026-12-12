@@ -908,7 +908,6 @@ export default function StudioExperienceP3() {
       }
 
       if (touchState.intent === "horizontal") {
-        if (e.cancelable) e.preventDefault();
         const dragX = touchState.originX + (t.clientX - touchState.lockX);
         const dragY = touchState.originY + (t.clientY - touchState.lockY) * 0.22;
         const dragRot = reducedMotionRef.current
@@ -963,7 +962,10 @@ export default function StudioExperienceP3() {
     };
 
     deckEl.addEventListener("touchstart", onTouchStart, { passive: true });
-    deckEl.addEventListener("touchmove", onTouchMove, { passive: false });
+    // Passive: the deck and its cards are `touch-pan-y`, so a horizontal drag is never a browser
+    // scroll and needs no preventDefault. A blocking handler would make the first vertical
+    // swipe over the deck wait for the main thread before the page starts scrolling.
+    deckEl.addEventListener("touchmove", onTouchMove, { passive: true });
     deckEl.addEventListener("touchend", onTouchEndOrCancel, { passive: true });
     deckEl.addEventListener("touchcancel", onTouchEndOrCancel, { passive: true });
 
