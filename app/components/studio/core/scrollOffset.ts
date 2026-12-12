@@ -13,10 +13,19 @@
  * 3. `refreshScrollOffset` from code that already reads `window.scrollY` outside a frame
  *    (measure paths, programmatic jumps).
  *
+ * 4. `scrollOffsetAt(frameTime)` for the frame callbacks themselves. The damper's step for a
+ *    frame has to come before the first loop of that frame uses the offset, but the order of
+ *    requestAnimationFrame callbacks inside a frame is the order of registration, which the
+ *    damper does not control. So a loop passes its callback's timestamp, and the module first
+ *    lets the damper do that frame's step (once per timestamp), then returns the value.
+ *    Listeners and measure paths never call it: the damper would otherwise step with a time
+ *    that is not a frame's.
+ *
  * It is correct at first use: the first call reads `window.scrollY` once.
  */
 let offset = 0;
 let ready = false;
+let frameStepper: ((frameTime: number) => void) | null = null;
 
 function onScroll(event: Event): void {
   // Capture also sees scroll events of inner scrollers; only the document's matters.
@@ -35,6 +44,27 @@ function ensureReady(): void {
 export function scrollOffset(): number {
   if (!ready) ensureReady();
   return offset;
+}
+
+/**
+ * The scroll offset for the frame whose requestAnimationFrame timestamp is `frameTime`. Call it
+ * only from inside a frame callback, with that callback's argument. When the wheel damper has a
+ * step pending for this frame it does it first, so the value is the one the page shows.
+ * Without a timestamp it is the plain read.
+ */
+export function scrollOffsetAt(frameTime?: number): number {
+  if (!ready) ensureReady();
+  if (frameTime !== undefined && frameStepper !== null) frameStepper(frameTime);
+  return offset;
+}
+
+/**
+ * The wheel damper registers its once-per-frame step here (and clears it on teardown). The
+ * function must do nothing for a timestamp it has already stepped, and nothing when the damper
+ * has no callback pending this frame.
+ */
+export function setFrameStepper(step: ((frameTime: number) => void) | null): void {
+  frameStepper = step;
 }
 
 /** Re-reads `window.scrollY`. Call it only outside frame callbacks. */

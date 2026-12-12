@@ -5,7 +5,11 @@ import { getClientGpuTier } from "./gpuTier";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
 import { loopProbe } from "./core/perfProbe";
-import { publishScrollOffset, refreshScrollOffset } from "./core/scrollOffset";
+import {
+  publishScrollOffset,
+  refreshScrollOffset,
+  setFrameStepper,
+} from "./core/scrollOffset";
 import {
   parseScrollMode,
   visibleStep,
@@ -333,9 +337,17 @@ export default function SmoothScrollDamper() {
     };
     window.scrollTo = patchedScrollTo;
 
-    const tick = (now: number) => {
+    // The frame (requestAnimationFrame timestamp) the step last ran for, and whether the loop
+    // goes on after it. A frame loop that runs before this tick in the same frame asks for the
+    // offset with its own timestamp (`scrollOffsetAt`), which runs the step first; the tick then
+    // finds it done and only re-registers.
+    let steppedFor = -1;
+    let stepContinues = false;
+
+    const runStep = (now: number) => {
       const t0 = tickProbe.begin();
-      rafId = 0;
+      steppedFor = now;
+      stepContinues = false;
       if (!smoother.active || reduceMotion) {
         stopAndSync();
         tickProbe.end(t0, false);
@@ -360,10 +372,23 @@ export default function SmoothScrollDamper() {
         tickProbe.end(t0, true);
         return;
       }
-
-      rafId = requestAnimationFrame(tick);
+      stepContinues = true;
       tickProbe.end(t0, true);
     };
+
+    const tick = (now: number) => {
+      rafId = 0;
+      if (steppedFor !== now) runStep(now);
+      if (stepContinues) rafId = requestAnimationFrame(tick);
+    };
+
+    // Called by a frame loop that runs before this tick in the same frame. Only a pending tick
+    // (rafId set) means a step is due for this frame; a timestamp already stepped is skipped.
+    const stepForFrame = (frameTime: number) => {
+      if (rafId === 0 || frameTime === steppedFor) return;
+      runStep(frameTime);
+    };
+    setFrameStepper(stepForFrame);
 
     const onWheel = (e: WheelEvent) => {
       if (reduceMotion) return;
@@ -471,6 +496,7 @@ export default function SmoothScrollDamper() {
     motionQuery.addEventListener("change", onMotionChange);
 
     return () => {
+      setFrameStepper(null);
       if (rafId) cancelAnimationFrame(rafId);
       tickProbe.setActive(false);
       docResizeObserver?.disconnect();
