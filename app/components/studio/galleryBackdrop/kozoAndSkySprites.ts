@@ -1,5 +1,6 @@
 import { getSharedKozoTileUrlAsync } from "../featuredH2/skyAtmosphere";
 import { getClientGpuTier } from "../gpuTier";
+import { refreshScrollOffset, scrollOffset } from "../core/scrollOffset";
 import { loopProbe, PERF, task as perfTask } from "../core/perfProbe";
 import { layerEnabled, nullDraw } from "../core/testHooks";
 import { frameDt, layerNull, seedMix } from "../core/testHooksCore";
@@ -1077,10 +1078,6 @@ export function createSkyCanvasController(opts: {
   let lastFrameMs = 0;
   const tickProbe = loopProbe({ id: "gallery-sky:tick", layer: "gallery-sky" });
   let elapsedSec = 0;
-  // Scroll offset for the sky frame. The loop reads this cache; only the scroll
-  // listener (start of the frame) and `measure()` read `window.scrollY`, so the
-  // rAF loop never forces a style/layout update in the middle of the frame.
-  let scrollYCache = window.scrollY;
 
   // Cached layout metrics (measured only on mount, resize, & observer wake -> 0 DOM reads in RAF/scroll)
   const metrics: SkyFrameMetrics = {
@@ -1100,8 +1097,7 @@ export function createSkyCanvasController(opts: {
   };
 
   const measure = () => {
-    const scrollY = window.scrollY;
-    scrollYCache = scrollY;
+    const scrollY = refreshScrollOffset();
     const rect = rootEl.getBoundingClientRect();
     metrics.vw = Math.max(1, window.innerWidth);
     metrics.vh = Math.max(1, window.innerHeight);
@@ -1133,7 +1129,7 @@ export function createSkyCanvasController(opts: {
       nullDraw(ctx);
       return;
     }
-    renderSkyFrame(ctx, bank, metrics, scrollYCache, elapsedSec, reducedMotion);
+    renderSkyFrame(ctx, bank, metrics, scrollOffset(), elapsedSec, reducedMotion);
   };
 
   const clearCanvas = () => {
@@ -1224,7 +1220,6 @@ export function createSkyCanvasController(opts: {
   });
 
   const onScroll = () => {
-    if (skyInView && backdropInView) scrollYCache = window.scrollY;
     if (reducedMotion && skyInView && backdropInView && !document.hidden) {
       scheduleOneShotPaint();
     }

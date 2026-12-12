@@ -7,6 +7,7 @@ import {
   type GpuTier,
 } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
+import { refreshScrollOffset, scrollOffset } from "./core/scrollOffset";
 import { layerEnabled, nullDraw } from "./core/testHooks";
 import { frameDt, layerNull } from "./core/testHooksCore";
 
@@ -777,13 +778,10 @@ export const CloudShader = ({
       };
     }
 
-    // Cached by the scroll listener (start of the frame): the render loop checks
-    // `canRender()` every frame and must not read `window.scrollY` itself.
-    let scrollYCache = window.scrollY;
     const isScrollOccluded = () => {
       const limit = paramsRef.current.maxScrollVh;
       if (!Number.isFinite(limit)) return false;
-      return scrollYCache >= vh * limit;
+      return scrollOffset() >= vh * limit;
     };
 
     const canRender = () =>
@@ -1078,13 +1076,12 @@ export const CloudShader = ({
     };
 
     const onScroll = () => {
-      scrollYCache = window.scrollY;
       syncRunState();
     };
 
     const onResize = () => {
       vh = window.innerHeight || 900;
-      scrollYCache = window.scrollY;
+      refreshScrollOffset();
       syncRunState();
     };
 

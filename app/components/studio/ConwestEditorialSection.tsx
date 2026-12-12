@@ -3,6 +3,7 @@
 import Image from "next/image";
 import React, { useEffect, useRef } from "react";
 import { loopProbe } from "./core/perfProbe";
+import { scrollOffset } from "./core/scrollOffset";
 import { layerEnabled } from "./core/testHooks";
 import { registerWarmup } from "./core/warmup";
 import { getClientGpuTier } from "./gpuTier";
@@ -131,9 +132,6 @@ export default function ConwestEditorialSection({
     };
     const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
     let lastVw = window.innerWidth || 0;
-    // Scroll offset for the frame render: refreshed by the scroll listener and by forced
-    // schedules (both outside the rAF), so the frame itself never reads `window.scrollY`.
-    let latestScrollY = window.scrollY;
 
     const reducedMotionQuery = window.matchMedia(
       "(prefers-reduced-motion: reduce)"
@@ -231,7 +229,7 @@ export default function ConwestEditorialSection({
         return;
       }
 
-      const G = computeProgress(latestScrollY);
+      const G = computeProgress(scrollOffset());
       if (!force && G === lastG) return;
       lastG = G;
 
@@ -308,7 +306,6 @@ export default function ConwestEditorialSection({
       if (force) {
         forceNextFrame = true;
         lastG = Number.NaN;
-        latestScrollY = window.scrollY;
       }
       if (rafId !== null) return;
       rafId = window.requestAnimationFrame(() => {
@@ -327,8 +324,7 @@ export default function ConwestEditorialSection({
     const onScroll = () => {
       if (!isNearViewport || prefersReducedMotion) return;
       // Early-return with 0 RAFs & 0 DOM writes when settled at G===0 or G===1 (Zone G footer)
-      latestScrollY = window.scrollY;
-      const nextG = computeProgress(latestScrollY);
+      const nextG = computeProgress(scrollOffset());
       if (nextG === lastG) return;
       scheduleRender(false);
     };

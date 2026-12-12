@@ -5,6 +5,7 @@ import { getClientGpuTier } from "./gpuTier";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
 import { loopProbe } from "./core/perfProbe";
+import { publishScrollOffset, refreshScrollOffset } from "./core/scrollOffset";
 import {
   parseScrollMode,
   visibleStep,
@@ -165,7 +166,7 @@ export default function SmoothScrollDamper() {
 
     let rafId = 0;
     const smoother = new WheelSmoother();
-    smoother.sync(window.scrollY);
+    smoother.sync(refreshScrollOffset());
 
     // Cached geometry, refreshed only in ResizeObserver / resize.
     let cachedInnerHeight = window.innerHeight;
@@ -302,6 +303,10 @@ export default function SmoothScrollDamper() {
       } finally {
         isDamperWrite = false;
       }
+      // The scroll event for this write is dispatched at the start of the NEXT frame, so the
+      // frame loops that run after this tick would otherwise draw one frame behind the page.
+      // Hand them the offset the browser keeps: the write snapped to a device pixel. No read-back.
+      publishScrollOffset(Math.round(y * cachedDpr) / cachedDpr);
     };
 
     const tickProbe = loopProbe({ id: "damper:tick", layer: "damper" });
@@ -322,6 +327,9 @@ export default function SmoothScrollDamper() {
         stopAndSync();
       }
       Reflect.apply(origScrollTo, window, args);
+      // scrollTo has just brought layout up to date, so this read is free; it keeps a
+      // programmatic jump visible to the frame loops in the same frame.
+      if (!isDamperWrite) refreshScrollOffset();
     };
     window.scrollTo = patchedScrollTo;
 
