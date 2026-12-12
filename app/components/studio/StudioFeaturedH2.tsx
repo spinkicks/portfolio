@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 import { getClientGpuTier } from "./gpuTier";
+import { lazySoftwareBitmap } from "./softwareCanvasBitmapLazy";
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled, nullDraw } from "./core/testHooks";
 import { frameDt, isFrozen, layerNull } from "./core/testHooksCore";
@@ -107,6 +108,9 @@ export default function StudioFeaturedH2() {
     const nullSky = layerNull("projects-sky");
     const isSoftware = getClientGpuTier() === "software";
     const atmosScale = isSoftware ? 0.5 : ATMOS_RENDER_SCALE;
+    // Acceleration off: the sky is painted once, so it is shown as a bitmap in the sheet
+    // (null on the other tiers).
+    const atmosBitmap = skyOn ? lazySoftwareBitmap(atmosCanvas) : null;
     // Chunked 1-sprite-per-idle-frame atmosphere & async kozo tile bake (zero Hero/scroll cost)
     let assets: AtmosphereAssets | null = getCachedAtmosphereAssets();
     let kozoTileRequested = false;
@@ -395,6 +399,7 @@ export default function StudioFeaturedH2() {
 
       atmosCtx.globalAlpha = 1;
       atmosHasPainted = true;
+      atmosBitmap?.update({ onlyIfResized: true });
     };
 
     const isAtmosAllowed = () =>
@@ -1078,6 +1083,7 @@ export default function StudioFeaturedH2() {
       if (scrollRafId) window.cancelAnimationFrame(scrollRafId);
       scrollProbe.setActive(false);
       stopAtmosLoop();
+      atmosBitmap?.dispose();
       ro.disconnect();
       preloadObserver.disconnect();
       nearObserver.disconnect();

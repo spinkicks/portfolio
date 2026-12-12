@@ -6,6 +6,7 @@ import {
   getClientGpuTier,
   type GpuTier,
 } from "./gpuTier";
+import { lazySoftwareBitmap } from "./softwareCanvasBitmapLazy";
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled, nullDraw } from "./core/testHooks";
 import { frameDt, layerNull } from "./core/testHooksCore";
@@ -742,38 +743,9 @@ export const CloudShader = ({
       canvas.style.maskImage = "none";
       canvas.style.webkitMaskImage = "none";
       const ctx2d = canvas.getContext("2d", { alpha: true });
-      // The software compositor draws a canvas as its own scaled, alpha-blended layer on
-      // every frame (about 35 ms of compositor time per frame behind the Hero). The clouds
-      // are painted once, so the finished bitmap is handed to a plain element that is
-      // rastered into the Hero plate's own tiles instead; the canvas stays as the source
-      // and as the fallback if the bitmap cannot be encoded.
-      const cloudImage = document.createElement("div");
-      cloudImage.setAttribute("aria-hidden", "true");
-      cloudImage.className =
-        "pointer-events-none absolute inset-0 h-full w-full motion-safe:transition-opacity motion-safe:duration-300";
-      cloudImage.style.opacity = "0";
-      cloudImage.style.backgroundSize = "100% 100%";
-      cloudImage.style.backgroundRepeat = "no-repeat";
-      root.insertBefore(cloudImage, canvas.nextSibling);
-      canvas.style.visibility = "hidden";
-      let cloudImageUrl: string | null = null;
-      let paintToken = 0;
-      const showCloudBitmap = (token: number) => {
-        canvas.toBlob((blob) => {
-          if (disposed || token !== paintToken) return;
-          if (!blob) {
-            canvas.style.visibility = "";
-            canvas.style.opacity = "1";
-            return;
-          }
-          const url = URL.createObjectURL(blob);
-          const previous = cloudImageUrl;
-          cloudImageUrl = url;
-          cloudImage.style.backgroundImage = `url("${url}")`;
-          cloudImage.style.opacity = "1";
-          if (previous) window.setTimeout(() => URL.revokeObjectURL(previous), 1000);
-        });
-      };
+      // The clouds are painted once; the compositor would redraw this canvas as a scaled,
+      // alpha-blended layer every frame, so the finished bitmap is shown from the plate's tiles.
+      const bitmap = lazySoftwareBitmap(canvas);
       const paintSoftwareClouds = () => {
         if (disposed || !ctx2d) return;
         const cssW = Math.max(1, Math.round(canvas.clientWidth || root.clientWidth));
@@ -789,8 +761,8 @@ export const CloudShader = ({
         } else {
           drawSoftwareCloudLayer(ctx2d, targetW, targetH, initialTime, paramsRef.current);
         }
-        paintToken += 1;
-        showCloudBitmap(paintToken);
+        canvas.style.opacity = "1";
+        bitmap?.update();
       };
 
       const stopCloudSprites = ensureSoftwareCloudSprites(paintSoftwareClouds);
@@ -807,9 +779,7 @@ export const CloudShader = ({
         controllerRef.current = null;
         stopCloudSprites();
         swResizeObserver.disconnect();
-        cloudImage.remove();
-        if (cloudImageUrl) URL.revokeObjectURL(cloudImageUrl);
-        cloudImageUrl = null;
+        bitmap?.dispose();
       };
     }
 
