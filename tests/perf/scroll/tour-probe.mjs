@@ -18,7 +18,12 @@ const L = await launch({ profile, port: Number(process.env.CDP_PORT ?? 9397), gp
 try {
   const { page, cdp } = await newPage(L.browser, PHONE ? { w: 412, h: 915, dsf: 2.625 } : {});
   await page.addInitScript(() => {
-    const R = (window.__tp = { frames: [], ys: [], shows: [], t0: performance.now() });
+    const R = (window.__tp = { frames: [], ys: [], shows: [], pics: [], t0: performance.now() });
+    {
+      const seen = new Set();
+      const watch = () => { const root = document.querySelector("[data-loader]"); if (!root || seen.has(root)) return !!root; seen.add(root); new MutationObserver((recs) => { for (const r of recs) { const el = r.target; if (el.getAttribute("data-on") === "true") R.pics.push([Math.round(performance.now() * 10) / 10, [...(el.parentElement?.children ?? [])].indexOf(el)]); } }).observe(root, { attributes: true, attributeFilter: ["data-on"], subtree: true }); return true; };
+      const iv = setInterval(() => { if (watch()) clearInterval(iv); }, 1);
+    }
     let prev = null;
     const tick = (now) => {
       if (prev !== null) R.frames.push([Math.round(prev * 10) / 10, Math.round((now - prev) * 10) / 10]);
@@ -45,7 +50,7 @@ try {
   const rec = await page.evaluate(() => ({
     origin: performance.timeOrigin,
     marks: performance.getEntriesByType("mark").filter((m) => /^(loader:|prewarm:)/.test(m.name)).map((m) => [m.name, Math.round(m.startTime)]),
-    frames: window.__tp.frames, ys: window.__tp.ys, shows: window.__tp.shows, finalY: scrollY,
+    frames: window.__tp.frames, ys: window.__tp.ys, shows: window.__tp.shows, pics: window.__tp.pics, finalY: scrollY,
   }));
   const mk = Object.fromEntries(rec.marks);
   const during = (t) => mk["prewarm:start"] !== undefined && t >= mk["prewarm:start"] && t <= (mk["prewarm:end"] ?? mk["loader:end"]);
@@ -67,6 +72,10 @@ try {
     scrollMax: Math.max(0, ...rec.ys.map((p) => p[1])),
     scrollStops: rec.ys.length,
     finalY: rec.finalY,
+    // Picture slots as shown: [picture index, start ms, how long it stayed ms]; the last one is the Hero background taking the cut.
+    pictureSlots: rec.pics.map((p, i) => [p[1], Math.round(p[0]), i + 1 < rec.pics.length ? Math.round(rec.pics[i + 1][0] - p[0]) : (mk["loader:cut"] !== undefined ? Math.round(mk["loader:cut"] - p[0]) : null)]),
+    pictureSlotsDuringTour: rec.pics.map((p, i) => [p[1], Math.round(p[0]), i + 1 < rec.pics.length ? Math.round(rec.pics[i + 1][0] - p[0]) : null]).filter((x) => during(x[1])),
+    cutMinusSixty: mk["loader:cut"] - mk["loader:sixty"], endMinusCut: mk["loader:end"] - mk["loader:cut"],
     tourRequests: tourReqs.length,
     tourBytes: tourReqs.reduce((a, r) => a + r.bytes, 0),
   };

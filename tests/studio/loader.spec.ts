@@ -186,7 +186,6 @@ test.describe("loader", () => {
 
     // Release it: the counter finishes at 60, then the reveal happens.
     await page.evaluate(() => (window as any).__loader.finish("gate"));
-    // Without a hold the cut and the start of the expansion are the same moment.
     await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
     expect((await loaderState(page)).display).toBe(60);
     const marks = await page.evaluate(() => ({
@@ -194,8 +193,10 @@ test.describe("loader", () => {
       cut: performance.getEntriesByName("loader:cut")[0]?.startTime,
       expand: performance.getEntriesByName("loader:expand-start")[0]?.startTime,
     }));
-    expect(marks.cut! - marks.sixty!).toBeLessThan(50);
-    expect(marks.expand! - marks.sixty!).toBeLessThan(100);
+    // The pictures flip on every visit, so the cut waits for the picture on screen to finish its half second: up to 500 ms
+    // after 60. Without a hold the cut and the start of the expansion are the same moment.
+    expect(marks.cut! - marks.sixty!).toBeLessThan(560);
+    expect(Math.abs(marks.expand! - marks.cut!)).toBeLessThan(50);
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
     const values = expectPacedCounter(await counterLog(page));
