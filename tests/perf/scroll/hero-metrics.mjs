@@ -1,6 +1,6 @@
 // Two numbers for the Hero cover work: (1) compositor layers that draw content with the Hero covered (scroll to Y positions below
 // the Hero, read the layer tree), (2) components React re-renders when the Hero pause flag flips (scroll across y ~ 827 to 1000).
-// Usage: REPO=<repo root> PERF_BASE_URL=http://127.0.0.1:<port> CDP_PORT=9401 node tests/perf/scroll/hero-metrics.mjs [--ys 3000,6500] [--query "?loader=skip"]
+// Usage: REPO=<repo root> PERF_BASE_URL=http://127.0.0.1:<port> CDP_PORT=9401 node tests/perf/scroll/hero-metrics.mjs [--ys 3000,6500] [--query "?loader=skip"] [--css "<rules>"] [--upfrom 3000]
 // Headless Chrome with the real GPU, 1440x844 at DPR 2. Prints one JSON line. Closes only the Chrome it started.
 import fs from "node:fs";
 import os from "node:os";
@@ -10,6 +10,8 @@ import { launch, newPage, BASE, sleep } from "./lib.mjs";
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const YS = arg("ys", "3000,6500").split(",").map(Number);
 const QUERY = arg("query", "");
+const UPFROM = Number(arg("upfrom", "0")); // also measure each y reached from this higher position (the way up), reported as "<y>up"
+const CSS = arg("css", ""); // style rules injected after the loader (for trying a variant without a rebuild)
 const PORT = Number(process.env.CDP_PORT ?? 9401);
 const PROFILE = fs.mkdtempSync(path.join(os.tmpdir(), "hero-metrics-"));
 
@@ -34,6 +36,7 @@ try {
   });
   await page.goto(BASE + "/" + QUERY, { waitUntil: "commit" });
   await page.waitForFunction(() => performance.getEntriesByName("loader:end").length > 0 || (document.querySelector("[data-zone]") && !document.querySelector("[data-loader]")), null, { timeout: 120000, polling: 100 });
+  if (CSS) await page.addStyleTag({ content: CSS });
   await sleep(3000);
   const maxY = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
   const jump = async (y) => { await page.evaluate((yy) => window.scrollTo(0, yy), y); await sleep(1800); };
@@ -59,6 +62,15 @@ try {
     await page.evaluate(() => scrollBy(0, 1)); await sleep(500); await page.evaluate(() => scrollBy(0, -1)); await sleep(900);
     const ls = tree || [];
     layers[y] = { all: ls.length, drawing: ls.filter((l) => l.drawsContent).length };
+  }
+  for (const y of YS) {
+    if (!UPFROM || y >= UPFROM || UPFROM > maxY) continue;
+    tree = null;
+    await jump(UPFROM); await jump(y);
+    await cdp.send("LayerTree.disable"); await cdp.send("LayerTree.enable");
+    await page.evaluate(() => scrollBy(0, 1)); await sleep(500); await page.evaluate(() => scrollBy(0, -1)); await sleep(900);
+    const ls = tree || [];
+    layers[y + "up"] = { all: ls.length, drawing: ls.filter((l) => l.drawsContent).length };
   }
   console.log("RESULT " + JSON.stringify({ query: QUERY, flipDown: count(down), flipUp: count(up), layers }));
 } finally { await L.close(); }
