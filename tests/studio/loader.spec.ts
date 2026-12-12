@@ -34,6 +34,20 @@ const COUNTER_LOG_SCRIPT = () => {
   mo.observe(document, { childList: true, characterData: true, subtree: true });
 };
 
+/** Records when a loader picture comes on (`data-on="true"`) and when the cut to the Hero background happens. */
+const PICTURE_LOG_SCRIPT = () => {
+  const w = window as unknown as { __picLog: { what: "picture" | "cut"; t: number }[] };
+  w.__picLog = [];
+  const mo = new MutationObserver((records) => {
+    for (const r of records) {
+      const el = r.target as HTMLElement;
+      if (r.attributeName === "data-on" && el.dataset.on === "true") w.__picLog.push({ what: "picture", t: performance.now() });
+      if (r.attributeName === "data-loader-cut" && el.hasAttribute("data-loader-cut")) w.__picLog.push({ what: "cut", t: performance.now() });
+    }
+  });
+  mo.observe(document, { attributes: true, attributeFilter: ["data-on", "data-loader-cut"], subtree: true });
+};
+
 async function open(page: Page, query = "") {
   await page.goto(`/${query}`, { waitUntil: "commit" });
   // After "commit" the document can still be empty: a wait for `[data-loader]` to be gone
@@ -188,6 +202,70 @@ test.describe("loader", () => {
     expect(values.filter((v) => v === 60).length).toBe(1);
     // Nothing failed, so nothing was logged by the loader.
     expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
+  });
+
+  test("pictures change every half second, and the Hero background takes the next slot and holds it before the expansion", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(PICTURE_LOG_SCRIPT);
+    await open(page, "?loader=full&loaderHold=koi");
+    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
+    // Everything else settles; koi keeps the loader up while the pictures flip.
+    await waitFor(
+      page,
+      () => {
+        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
+        return items.filter((i) => i.id !== "koi").every((i) => i.status !== "pending");
+      },
+      "the other items to settle",
+      60_000
+    );
+    await waitFor(
+      page,
+      () => (window as any).__picLog.filter((e: { what: string }) => e.what === "picture").length >= 4,
+      "four picture changes",
+      60_000
+    );
+    // Finish loading just after a picture has come on: the worst case for a cut that does not wait.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          const w = window as any;
+          const n = w.__picLog.length;
+          const poll = () => {
+            if (w.__picLog.length > n) {
+              setTimeout(() => {
+                w.__loader.finish("koi");
+                resolve();
+              }, 60);
+            } else requestAnimationFrame(poll);
+          };
+          poll();
+        })
+    );
+    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 20_000 });
+    const { log, sixty, end } = await page.evaluate(() => ({
+      log: (window as any).__picLog as { what: string; t: number }[],
+      sixty: performance.getEntriesByName("loader:sixty")[0]?.startTime ?? -1,
+      end: performance.getEntriesByName("loader:end")[0]?.startTime ?? -1,
+    }));
+    const pictures = log.filter((e) => e.what === "picture").map((e) => e.t);
+    const cuts = log.filter((e) => e.what === "cut").map((e) => e.t);
+    console.log(
+      `[loader] picture slots ms: ${pictures.slice(1).map((t, i) => Math.round(t - pictures[i])).join(" ")}; last slot ${Math.round(cuts[0] - pictures[pictures.length - 1])}; cut ${Math.round(cuts[0] - sixty)} after 60; end ${Math.round(end - cuts[0])} after the cut`
+    );
+    expect(cuts.length).toBe(1);
+    const cut = cuts[0];
+    // Every picture gets its full half second, the one on screen when the counter reached 60 included.
+    for (let i = 1; i < pictures.length; i++) expect(pictures[i] - pictures[i - 1]).toBeGreaterThanOrEqual(480);
+    expect(cut - pictures[pictures.length - 1]).toBeGreaterThanOrEqual(480);
+    // The cut comes on the next beat after 60, not at once and not seconds later.
+    expect(sixty).toBeLessThanOrEqual(cut);
+    expect(cut - sixty).toBeLessThan(1_500);
+    // The Hero background holds one slot (500 ms), then the expansion (1100 ms).
+    expect(end - cut).toBeGreaterThanOrEqual(1_580);
+    expect(end - cut).toBeLessThan(2_300);
   });
 
   test("koi and terrarium are readiness items: the reveal does not start while either is open", async ({ page }) => {
@@ -357,7 +435,7 @@ test.describe("loader", () => {
     expect(warnings.some((w) => w.includes('readiness item "broken" failed: simulated failure'))).toBe(true);
   });
 
-  test("a repeat visit gets the short form: one picture, the counter run, the Hero background, the expansion", async ({
+  test("a repeat visit is recognised (form short) and plays the same picture sequence, the Hero background, the expansion", async ({
     browser,
   }) => {
     test.setTimeout(120_000);
@@ -378,8 +456,8 @@ test.describe("loader", () => {
       await waitFor(page, () => Boolean((window as any).__loader), "__loader");
       expect(await page.evaluate(() => (window as any).__loader.form)).toBe("short");
       await waitPhase(page, "cut");
-      // Exactly one picture was ever used; no others were fetched.
-      expect(await page.locator(".studio-loader-pic").count()).toBe(1);
+      // The sequence plays on a repeat visit too (decision O17): more pictures than the first were brought in.
+      expect(await page.locator(".studio-loader-pic").count()).toBeGreaterThan(1);
       await page.evaluate(() => (window as any).__loader.release());
       await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
     } finally {
@@ -412,7 +490,7 @@ test.describe("loader", () => {
       expect(m["loader:sixty"]).toBeLessThanOrEqual(m["loader:cut"]);
       expect(m["loader:cut"]).toBeLessThanOrEqual(m["loader:expand-start"]); // the same task, so the same millisecond is possible
       expect(m["loader:expand-start"]).toBeLessThan(m["loader:end"]);
-      // 450 ms hold plus 1100 ms expansion after the cut.
+      // 500 ms hold (one picture slot) plus 1100 ms expansion after the cut.
       expect(m["loader:end"] - m["loader:cut"]).toBeGreaterThanOrEqual(1_500);
       expect(m["loader:end"] - m["loader:cut"]).toBeLessThan(2_200);
       // Counter run included: about two to three seconds on a fast machine; the bound only guards against padding.
@@ -640,7 +718,7 @@ test.describe("expansion", () => {
       await page.evaluate(() => {
         document.getAnimations().forEach((a) => {
           a.pause();
-          a.currentTime = 450 + 1100;
+          a.currentTime = 500 + 1100;
         });
       });
       await page.waitForTimeout(400);

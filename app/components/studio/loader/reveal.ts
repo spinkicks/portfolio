@@ -12,8 +12,13 @@
  */
 
 import type { LoaderGeometry } from "./geometry";
+import { PICTURE_DWELL_MS } from "./pictures";
 
-export const HOLD_MS = 450;
+/**
+ * How long the Hero background sits in the window before the expansion starts: one picture slot,
+ * so it reads as the last picture of the sequence (decision O17).
+ */
+export const HOLD_MS = PICTURE_DWELL_MS;
 export const EXPAND_MS = 1100;
 export const FADE_MS = 200;
 export const REDUCED_FADE_MS = 300;
