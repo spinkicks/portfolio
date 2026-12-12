@@ -17,6 +17,7 @@ import { CounterStepper, twoDigits } from "./counter";
 import { loaderGeometry } from "./geometry";
 import { beginReadinessCycle, startStage1Items } from "./items";
 import { currentLoaderParams, type LoaderParams } from "./params";
+import { startPrewarm } from "./prewarmStart";
 import {
   LOADER_PICTURES,
   PICTURE_DWELL_MS,
@@ -133,6 +134,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
   let unsubscribe: (() => void) | null = null;
   let stopItems: (() => void) | null = null;
   let stopPipelineGuard: (() => void) | null = null;
+  let stopPrewarm: (() => void) | null = null;
   let api: LoaderApi | null = null;
 
   const setPhase = (p: LoaderPhase) => {
@@ -359,6 +361,11 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     GPU_PIPELINE_REPORT_TIMEOUT_MS,
     GPU_PIPELINE_TIMEOUT_REASON
   );
+  // The prewarm tour (prewarm.ts) registers its own item, so it must come before the seal. A pinned shot
+  // (`?loader=<0..1>`) never reveals, and nothing may scroll under it.
+  if (params.pin === null) {
+    stopPrewarm = startPrewarm(readiness, { mode: params.prewarm, held: params.extraItems.includes("prewarm") });
+  }
   readiness.seal();
 
   if (params.pin !== null) {
@@ -379,6 +386,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     window.removeEventListener("resize", onResizeDuringReveal);
     stopItems?.();
     stopPipelineGuard?.();
+    stopPrewarm?.();
     expansion?.cancel();
     fade?.cancel();
     if (hero) {

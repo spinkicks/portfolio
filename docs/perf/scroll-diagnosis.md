@@ -340,6 +340,190 @@ First-use GPU work other than links, after the loader (44 allocations of 512x512
 
 Before the loader ended there were 14 such allocations (koi worker `asciiKoiPondWorker.ts:1916` images, 1280x720, 768x768 and three 512x680; terrarium worker 640x1140 render targets). The Awards arena allocations spread over 2 s of scrolling in the gallery, which is the same place where section 10.4 found the 189 ms GPU task on a first visit.
 
+## 10d. Browser-owned program links during the first scroll
+
+Measured on 2026-12-11 with Chrome 158.0.8127.108, headless with the real GPU (ANGLE D3D11, Intel Arc integrated GPU), 1440x844 CSS px at device pixel ratio 2, production build of `perf/studio-v3` plus the prototype below. Headless only: no visible window was opened, so none of this was measured on a real display.
+
+Scripts (usage header in each, all under `tests/perf/scroll/`): `gpu-trace.mjs` (one browser-wide Chrome trace of load, loader and one full touchpad-style scroll, GPU process included), `gpu-links-sum.mjs` (every program link in the GPU process, with context, scroll position, owner, late frame), `gpu-links-agg.mjs` (table of runs), `gpu-programs.mjs` (distinct programs, and which run a switch removes), `gpu-batch.mjs` (fresh and warm runs of several URL variants), `first-frame.mjs` (renderer main thread between loader end and the first scroll frame), `links.mjs` and `links-sum.mjs` (page-owned program links and large allocations), `tour-probe.mjs` (marks, frame gaps, requests and the loader's counter during the tour), `tour-state.mjs` (loop state and withheld fade-in with and without the tour), `tour-cover.mjs` (the loader against a loader without the tour, pixel by pixel), `tour-stills.mjs` (stills at N positions after a real loader run), `gap-what.mjs` (what ran during a frame gap, from a trace with `--cats timeline`), `prewarm-stills.mjs` (older, frozen stills of the first prototype). `sm.mjs` gained `NEXT_DIST_DIR`. `gpu-trace.mjs --up 1` scrolls back up after the way down.
+
+### 10d.1 What carries the program events
+
+The browser-wide trace categories `gpu.angle`, `gpu` and `viz` are enough (the 450 MB of `cc`, timeline and Skia categories add nothing for this). In the GPU process:
+
+- `Program::MainLinkLoadEvent::wait` (category `gpu.angle`, GPU main thread) is the wait. It covers a link and also a load from the GPU disk cache (a load has no `LinkTaskD3D::link` task and takes about 0.1 ms).
+- `ShaderTranslateTaskD3D::run`, `GetPixelExecutableTask::run`, `GetVertexExecutableTask::run` and `D3DCompile` (pool threads) carry the shader source in `args.source`. Skia's programs are recognisable by `sk_FragColor`, `sk_RTAdjust` and uniform names such as `uinnerRect_S1` (rounded-rect clip), `ublurRadius_S1` (rounded-rect shadow), `uthresholds_S1` and `uscale_S1` (gradient), `uedgeArray_S1` (anti-aliased polygon edge), `uoffsetsAndKernel_S1` (Gaussian blur), `uclamp_S1` (clamped texture); the page's own programs have its own names. Sources exist only on a fresh profile (a warm profile loads the binary).
+- The command-buffer context that was running is the innermost enclosing `gpu` event on the GPU main thread: `WebGL` (page and worker WebGL contexts), `RendererMainThread` (canvas 2D on the main thread), `RendererBlinkWorker` (canvas 2D in workers), `RendererRasterWorker` (tile raster of the DOM), `BrowserRasterWorker` (browser UI), or `SkiaOutputSurfaceImplOnGpu::*` (the display compositor's draw, called `viz-draw` below).
+- Scroll position comes from `sy:<y>` user-timing marks of a passive scroll listener; frames from an in-page requestAnimationFrame logger. A wait is "late" when a rAF gap over 16.7 ms overlaps it.
+
+The earlier guess in 10c is confirmed: after the loader the GPU waits are Skia programs of Chrome, in four contexts, plus the page's own WebGL links that 10c already listed (wind worker, Awards arena worker).
+
+### 10d.2 Links after the loader's end (three fresh runs, three warm runs on the same profiles)
+
+| profile | before `loader:end` (waits / ms) | after `loader:end` (waits / ms) | during the scroll (waits / ms) | waits with a late frame (n / ms) | frames over 16.7 ms | stalls of 50 ms or more |
+|---|---|---|---|---|---|---|
+| fresh, median (range of ms after) | 61 / 971 | 103 / 918 (621-953) | 80 / 674 | 30 / 356 | 22 (13-24) | 5 (2-5) |
+| warm, median | 70 / 136 | 94 / 38 | 66 / 28 | 0 / 0 | 4 (4-21) | 2 (1-6) |
+
+(Second batch, no switch, run next to the prototype. The first batch, same build without the prototype code, gave fresh after 101 / 893, 30 frames over 16.7 ms, 5 stalls; warm after 95 / 44, 8 frames, 1 stall.) The warm profile loads its programs from the GPU disk cache: the after-loader waits are about 0.1 ms each and sum to 30-80 ms, so the 366 ms of 10.4 is a fresh-GPU-cache effect in this measurement. Why the headed passes of 10.4 saw 30-40 ms waits on a profile that had been used before is not established (their profile folders may not have kept the GPU cache). The warm profile's frames over 16.7 ms (4, and 21 in one run) and its 1-6 stalls are not link waits (the late-frame column is 0): something else costs frames there.
+
+Fresh profile, after `loader:end`, by context and owner (count / ms, three runs; owner by source, Skia unless noted):
+
+| context | count | ms |
+|---|---|---|
+| `RendererMainThread` (canvas 2D) | 32 | 321-338 |
+| `viz-draw` (display compositor) | 15-19 | 100-353 |
+| `RendererRasterWorker` | 20-22 | 156-179 |
+| `RendererBlinkWorker` (worker canvas 2D) | 6 | 47-52 |
+| `WebGL`, the page's own programs (wind worker, Awards arena worker) | 14-16 | 209-223 |
+
+### 10d.3 What triggers them (fresh profile)
+
+Method: one fresh-profile run per `?without=<layer>` (19 layers) and per injected style removing one effect everywhere (`mix-blend-mode`, `filter` and `backdrop-filter`, `mask-image`, `clip-path`, `box-shadow`, `will-change`, `border-radius`, `background-image`). A program counts as removed by a switch when it was linked in all three base runs and is absent in the switch run. One run per switch: shared programs (the same program linked by two drawers) are not attributed, and several rows are not removed by any single switch. Scroll positions are headless ones; the headed ones of 10.4 (3210, 6250-6290, 6540, 6680) line up with the 3217, 6208-6214, 6543-6555 and 6627-6724 rows.
+
+| scroll y | context | programs (ms, mean of 3 runs) | what is drawn for the first time (effect) | trigger | removed by |
+|---|---|---|---|---|---|
+| none, 0.86-1.2 s after `loader:end` | main-thread canvas 2D, worker canvas 2D | about 21 + 2 (230-280 ms; the three late frames of 140, 100 and 33 ms) | gradients (linear, radial, many stops), Gaussian blur, hairlines, clamped texture draws | the gallery backdrop bakes started by the warm-up scheduler after the Hero intro: `galleryBackdrop/kozoAndSkySprites.ts`, `galleryBackdrop/watercolorMountains.ts`, `featuredH2/kozoTileWorker.ts` | `gallery-mountains` (7), `gallery-sky` (3), `gallery-fog` (1, 32 ms), rest shared |
+| none, +1.4 s | page WebGL | 9 (85-90 ms) | wind fluid solver | `CustomWindCursor.tsx` timer (10c) | `wind` |
+| 1181-1218 | main-thread canvas 2D | 5 (26 ms) | clamped and bordered texture draws | Projects sky atmosphere, `StudioFeaturedH2.tsx` with `featuredH2/skyAtmosphere.ts` | `projects-sky` |
+| 3217-3253 | raster | 7 (45-70 ms; 4-7 late frames) | rounded-rect clip with coverage, circle edge, two-stop gradients under a clip, clamped image | the Projects sheet entering: cards with `rounded-[3px]`, ring, `shadow-[0_14px_30px_-18px]`, gradient surface, `StudioFeaturedH2.tsx` lines 1121-1192 | `projects-sheet`, `border-radius`, `box-shadow`, `background-image` |
+| 3306-4955 | `viz-draw` | 15-17 (80-330 ms; late frames at 3874-3958 of 42-133 ms) | the tilted sheet drawn as 3D-transformed anti-aliased quads (`uedgeArray`, `vcoverage`), render surfaces with a rounded-corner mask (`uinnerRect`, 4953-4955) | the sheet's tilt (`will-change: transform` during `0 < pIn < 1`, `StudioFeaturedH2.tsx:737`), reacting to scroll events | `projects-sheet`, `border-radius`, `will-change` |
+| 4790-4842, 6208-6214 | raster | 1-3 (8-13 ms each) | multi-stop gradients with clamp | sheet and gallery section gradients | `projects-sheet` (4790), `background-image` (6214) |
+| 6543-6555 | raster | 4-5 (30 ms; 5 late frames) | rounded-rect blur (`ublurRadius`, `uproxyRect`): `box-shadow` on a rounded element; circle edges | gallery entry cards and rings | `box-shadow`, `border-radius` |
+| 6693-6851 | main-thread canvas 2D | 9-13 (90-120 ms; late frames of 58-75 ms) | radial and linear gradients, round-cap lines, text atlas draws, Gaussian blur | Awards medallion texture bakes, `awards/medallionTextures.ts` (`bCtx.filter = "blur(2.5px)"`) from `AwardsThrowableMedallions.tsx` | `awards-arena` |
+| 6777-6800 | page WebGL | 7 (130-190 ms; two of 40 ms) | three.js PMREM and materials | Awards arena worker (10c) | `awards-arena` |
+| 6945, 6991-7066 | raster, worker canvas 2D | 5 (40 ms) | rounded-rect blur, gradients, clamped textures | Awards arena worker 2D and cards | `awards-arena`, `box-shadow` |
+| 12158, 12258 | raster, `viz-draw` | 2-3 (10-20 ms) | polygon edge (`clip-path`), blur kernel, blend | footer ridgeline, `MonumentRidgelineFooter.tsx:374` | `footer-ridgeline`, `clip-path` |
+
+Not triggers: `?without=wave` removes no program (the wave overlay does not cause the y 3210 wait; the Projects sheet does), `koi` none, `terrarium` one, the blend-mode and CSS-filter styles none or three small ones.
+
+### 10d.4 The first scroll frame at y 0
+
+Tracing only (no in-page probe, no scroll listener; categories `devtools.timeline`, `cc` and the CPU profiler added), two fresh and two warm runs, scroll stopped at y 1300. No main-thread task of 12 ms or more lies within 300 ms of the first wheel event; the longest is 5.7-8.4 ms. The only task of 12 ms or more between `loader:end` and the first wheel (the wheel comes 1.3 s later) is a 17-22 ms frame 10-11 ms after `loader:end` (`FunctionCall` `CloudShader.tsx:912`, the cloud shader's frame, with 12-16 ms of style update), once per run. The 175 ms of 10.4 does not reproduce here: it was either specific to the headed window or an artefact of the measuring probe (the headed probe was not run again). The V8 CPU profiler produced no samples in a browser-wide trace, so no function name comes from samples; the name above comes from the timeline's `FunctionCall` event with source maps.
+
+### 10d.5 The product: the `prewarm` readiness item (the tour)
+
+Code: `loader/prewarmStart.ts` (registers the item, weight 6000, and loads the tour as its own chunk so the initial bundle stays inside its budget), `loader/prewarm.ts` (the tour), `loader/prewarmPlan.ts` (pure parts: stops, frame pacer, dwell; unit-tested in `tests/unit/prewarm-plan.test.ts`), `core/pendingImages.ts` (a registry of image loads that detached `new Image()` objects start; `StudioArchiveM3.tsx` registers its five previews), a parse of `?prewarm` in `loader/params.ts` and three lines in `loader/controller.ts`. Behaviour, the switches and the marks are in `docs/perf/loader/READINESS.md`. The tour:
+
+1. waits until every other readiness item has settled (`readiness.subscribe`), so it starts after the warm-ups, the wind effect and the Awards arena;
+2. covers nothing and hides nothing: the loader stays up, drawn at opacity 0.999 so that the display compositor still draws the page beneath it (see 10d.6);
+3. measures the page's maximum scroll once, then moves `window.scrollTo` down in steps of a quarter viewport (about 211 px, 59 stops at 844 px) and back up the same stops (353 scroll positions in all, counting the ramps), every second stop half a CSS pixel off the pixel grid; each move is a 3-frame ramp (the page's transforms and clips are drawn differently while moving), and at each stop it waits an adaptive dwell: at least 4 frames and 40 ms, then until 4 consecutive frames come on time (a pacer learns the display's frame time from the lowest median-of-5 interval, so 60, 120 and 240 Hz all work), at most 700 ms;
+4. returns to the start position (`scrollY` as it was, 0 on a normal visit) and waits at least 6 frames, quiet, with the Hero uncovered (`data-hero-covered` false, which the page's own observers set);
+5. waits until every `<img>` it brought into view (an `IntersectionObserver` over the page's images) and every image a section fetched ahead is loaded and decoded: network-bound, no time limit;
+6. reports done. The counter follows the item's progress (stops 80 percent, return 90, images to 100) and reaches 60 only then; the reveal (60, 450 ms hold, 1100 ms expansion) is unchanged: `loader:end` 1.55-1.56 s after `loader:sixty` in every run below, `sixty` 74 ms after `prewarm:end`.
+
+`?prewarm=off` runs no tour. `?loader=skip` and a pinned `?loader=<0..1>` run none. `?loaderHold=prewarm` holds the item open until `window.__loader.finish("prewarm")`. Reduced motion keeps the tour (it is a loader-time measure with no visible motion). All tiers run it, including `software` (10d.9).
+
+### 10d.6 Coverage: what the tour moves under the loader, and the cover
+
+Method (`gpu-batch.mjs`: per variant and run, a FRESH profile (empty GPU shader cache) with load, loader and one full touchpad scroll down and back up to y 40, then the same profile again (WARM); `gpu-links-agg.mjs` and `stalls.mjs`). Chrome 158, headless, real GPU (ANGLE D3D11, Intel Arc), 1440x844 CSS px, device pixel ratio 2, production build, three runs each. The headless rAF runs at about 8.3 ms, so frame-count floors take about twice as long on a 60 Hz display (not measured). "After" is after `loader:end`.
+
+| build | profile | before `loader:end` (waits / ms) | after (waits / ms) | late-frame waits | frames over 16.7 ms | stalls of 50 ms or more | `loader:end` (s) |
+|---|---|---|---|---|---|---|---|
+| `?prewarm=off` | fresh, median | 119 / 1510 | 44 / 234 | 10 / 54 | 5 (3-6) | 0 | 6.1 |
+| `?prewarm=off` | warm, median | 127 / 149 | 39 / 10 | 0 / 0 | 1 | 1 | 5.2 |
+| tour, final build | fresh, median (3 runs) | 169 / 1387 (1356-1815) | **0 / 0** (all 3) | 0 / 0 | 1 (1-2) | 1 (1-2) | 13.4 |
+| tour, final build | warm, median (3 runs) | 171 / 150 | **0 / 0** (all 3) | 0 / 0 | 1 | 1 | 13.1 |
+
+All six final runs have zero program links after `loader:end`; `links.mjs` on a fresh and a warm profile (CDP hook on `linkProgram` in the page and its workers, with and without the tour) finds 0 page-owned links and 0 large allocations after the loader in all four runs, as before the tour. The remaining stalls in the final runs are one per run, 58-67 ms at y 982-1008 on the way back up (7 frames), plus one of 50 ms at y 5054 on the way down in one run: not link waits (no wait is late). The y 1000 one was traced (renderer timeline, two runs, 75 ms rAF gaps at y 995 and 1007): the main thread sits in `Commit` for 80 ms waiting for `GpuImageDecodeCache::DecodeImage` (40-43 ms, a raster worker) when the Hero comes back into view, that is the Hero's own image re-decode after its layers were `visibility:hidden` (the pause observers); it also occurs without the tour (warm `?prewarm=off` runs: 50-58 ms at y 978-1011; the fresh `off` runs had none, why is not established). The owner's pause rules say to leave that state as it is, so it is left, and a decode-cache pin of the Hero plates is the next thing to try (not done).
+
+Before `loader:end` the waits go from 119 to 169 (about 50 more links, about 0.4 s of GPU time under the loader, the display compositor's among them), and after it from 44 to 0. The tour had to be finer than the first prototype (one 0.8-viewport jump per stop left 14 waits / 115 ms; 0.5-viewport steps with a translucent cover left 4 / 23 ms):
+
+| tour variant (fresh, 3 runs unless noted) | after (waits / ms), medians | tour (s) | frames over 16.7 / stalls |
+|---|---|---|---|
+| quarter-viewport steps, adaptive dwell, ramps, half pixels, bounce, cover 1 | 3 / 17.1 (3-3, 13.5-18.3) | 8.2 | 4 / 2 |
+| the same, fixed dwell of 8 frames, cover 1 | 4 / 17.5 (3-4) | 11.0 | 1 / 1 |
+| the same as the first row, cover 0.999 (the product) | 0 / 0 (all 3) | 8.2 | 4 / 1 |
+| cover 0.9999 and 0.99999 (2 runs each) | 0 / 0 | 8.2 | n/a |
+
+The three display-compositor programs left with an opaque cover (13-18 ms) are the ones for the tilted Projects sheet at y 4100-4130 (a texture quad with a plain colour attribute) and the rounded-rect clips at y 4416 and 6400-6490 (`uinnerRect_S1`, `uradiusPlusHalf_S1`): the compositor does not draw what an opaque cover hides, and any cover opacity below 1 (down to 0.99999) makes it draw them. An earlier measurement with a coarser tour saw no difference from the cover, because other programs were still standing; with this tour the cover is the last step.
+
+**Adaptive against fixed dwell.** At the same cover (opacity 1) the adaptive dwell leaves 3 waits (17.1 ms) against 4 (17.5 ms) for 8 fixed frames per stop: equal coverage, and the tour is 8.2 s instead of 11.0 s (the fixed dwell cannot know when a stop's links have finished; the adaptive one waits only while frames are late). The adaptive dwell is kept. I did not run the fixed dwell with the 0.999 cover.
+
+**Does the loader look the same?** `tour-cover.mjs`: one screenshot about every 250 ms of the real tour (22 shots, scroll positions 70 to 12027, down and up), against a loader held with nothing moving (`?loaderHold=gate&prewarm=off`), every pixel outside the picture window and the counter text (rectangles grown by 12 CSS px), 2880x1688 px: maximum channel difference 0 in all 22 shots, 0 differing pixels. A cover at 0.999 mixes 0.1 percent of the page in, at most 0.26 of an 8-bit level, so the page cannot show through or move behind it. While the tour runs the loader shows its first picture, the counter (38 to 55 in the probe, about one step per 0.5 s) and the same panels; at the end of the tour the counter goes to 60 and the reveal runs as before. `prewarm:end` to `loader:sixty` is 74-75 ms.
+
+Loader frame gaps (`tour-probe.mjs`, rAF, one first visit): before the tour (start-up) gaps of 58-417 ms exist as without the tour; during the tour (8.2 s, 951 frames) 9 frames over 16.7 ms, 3 over 33 ms, and exactly 3 gaps of 50 ms or more (50, 58 and 67 ms); after `loader:sixty` none over 33 ms. `loader-time.mjs`, gaps over 100 ms: none in the tour and none after `sixty` in the 10 first-visit and 5 repeat-visit desktop runs, the 2 phone runs (first and repeat) and the 2 `noParallelCompile=1` runs of the table below (the software tier was run without a tour there, see below) (the earlier 150 ms gap 0.6 s after `sixty`, which the prototype caused by starting the warm-up scheduler at tour start, is gone: the warm-ups are readiness items now and have finished before the tour starts).
+
+Loader time added (`loader-time.mjs`; `ready` is when the counter can reach 60):
+
+| visit | no tour: `loader:end` | with the tour: `loader:end` | tour |
+|---|---|---|---|
+| first visit (desktop) | 5.0-5.6 s (3 runs) | 13.2-13.8 s (5 runs) | 8.1-8.2 s |
+| repeat visit (desktop, warm HTTP cache) | 3.8-3.9 s (3 runs) | 11.5-11.7 s (5 runs) | 7.9 s |
+| phone 412x915 (first, repeat) | not measured | 11.2-11.5 s, 9.9-10.2 s (2 runs) | 6.3-6.4 s |
+| `&tier=software` (first) | 3.0-3.4 s (2 runs) | 10.8 s (probe), 11.2 s (batch median of 2) | 8.1 s |
+| `&noParallelCompile=1` (first, repeat) | not measured | 13.8-13.9 s, 11.6-11.7 s (2 runs) | 8.1-8.4 s |
+
+The owner's decision is that the loader's length is not a goal. At 60 Hz the tour would take about twice as long (frame-count floors); not measured.
+
+### 10d.7 Images
+
+The tour causes these requests (CDP network log during the tour, hardware tier; every one was already going to load on the first scroll): `/_next/image?url=/projects/{utmax,keyac,utmap,audioSLM,blazingaudio}.png&w=828&q=75`, 14,509 + 34,805 + 63,043 + 30,234 + 16,612 = 159,203 bytes, the five Archive hover previews that `StudioArchiveM3` fetches (detached `new Image()`) once its observer (1200 px margin) sees the section. All `<img>` elements of the page (4 project, 3 editorial) were already loaded by the stage 3 warm-ups, so nothing else is requested. The tour's end waits for these five to load and decode (`core/pendingImages.ts`; `img.decode()`), and for every on-page image the observer saw (`whenDecoded`), with no time limit.
+
+On the software tier the tour brings in 22 requests, 2,334,489 bytes, because that tier loads more on its first scroll: the koi pond sprites (7 webp, 653 KB), two cloud puffs (50 KB), the four project images at `w=1920&q=90` (419 KB), the three editorial JPEGs at `w=1200&q=90` (1.05 MB) and the five previews (159 KB).
+
+### 10d.8 Side effects of the tour and how each is handled
+
+| place | trips? | effect and handling |
+|---|---|---|
+| `ScrollMonolithSection.tsx` `onEarlyScroll` | yes | hardware tiers: none (`startedUnderLoader` already starts koi and terrarium). Software tier: the first scroll latches the main-thread koi pond and terrarium, so the tour creates them under the loader; after the tour their loops are registered and inactive at y 0 (`tour-state.mjs`: `koi:koi:frame` present and not active, absent without the tour). That is the same state a visitor's first scroll creates, a few seconds earlier. |
+| `SmoothScrollDamper.tsx` | yes | re-syncs on each external `scrollTo` and at the return; its state after the loader is the state after a `scrollTo(0)` (the loader itself calls one at start and in `dispose`). |
+| `core/warmup.ts` | yes | no effect: every task has run (items) before the tour starts. |
+| hero observers (`StudioSite.tsx`, `FaceParticleStage`) | yes | the Hero is covered and paused while the tour is away and uncovered at the return; the tour waits for `data-hero-covered` false before it ends. After the loader: same loops active, same `data-hero-covered` (false), same final y 0 as `?prewarm=off` (`tour-state.mjs`, base against base and tour against base: 0 differing hardware loops except the one below). |
+| koi and terrarium pause by scroll position | yes | pause and resume once; state at y 0 equals the state without the tour. |
+| experience deck physics loop (`StudioExperienceP3.tsx`) | no (found by the tour's state check) | not the tour: in the baseline (`?prewarm=off`) the loop was "active" at y 0 for the whole visit in about one visit in two (ticks 0, cards unmoved, probe stuck active). Cause: the tick was installed in a passive `useEffect`; when the first frame ran before it, the empty placeholder ran, the frame id stayed set and `wakePhysics` never scheduled again (so later card moves would not animate either). The effect is now a `useLayoutEffect` declared before the one that wakes the loop. 5 of 5 visits afterwards: inactive at y 0 with and without the tour. |
+| hero hills parallax, software tier | yes (found by stills) | the software tier has no parallax, but `resnap()` on every pause/resume wrote the current scroll position into the layer offsets, so after any visit to the paused Hero (the tour, or a visitor who scrolls down and back) the hills sat about 10 px off their rest position; the tour made this visible at the first frame. `HeroBgD02AlpineHills.tsx` `resnap()` no longer snaps the scroll position on the software tier. |
+| the withheld parts' fade-in | no | opacity series from `loader:end` for 2.5 s, 301 frames both ways: largest difference 0.001 (base against base 0.001; hardware) and 0.001 (software). |
+| wheel, keys, scrollbar, touch | blocked or ignored | the loader already stops wheel (capture listener) and makes the page `inert`; `html:has(.studio-loader){overflow:hidden}` stops scrollbar and touch scrolling. The tour re-writes its position every frame of a move and keeps no state that input can change; the spec drives `wheel`, `PageDown`, `End`, `Space` and a scrollbar drag during a held tour and checks the tour's trace and the final y. |
+| scroll restoration, hash links | no | `app/layout.tsx` sets `history.scrollRestoration = "manual"` and scrolls to 0, so a reload from mid-page or a `#hash` link ends at 0 today; the tour records `scrollY` at its start and returns to it. The spec checks the final y against the `?prewarm=off` result after a mid-page reload and a hash link. |
+| the handover to the live page | yes | the last expansion frame against the first frame after the unmount (`loader.spec.ts`, frozen Hero, DPR 1): identical to within noise without the tour (24-245 pixels off by 1); after the tour, 1 200 to 4 000 pixels of the Hero's hills differ by 1 or 2 levels of 255 (6 runs, every tour variant, also with cover 1 and down-only), nowhere else. Invisible, and the 12 frozen stills at position 0 are identical (maximum channel difference 0); the cause is open (see 10d.11: ruled out are the plates' transforms, `will-change`, the `visibility` toggle and the cover opacity). The spec's bound for the tour case is 8 000 pixels and 2 levels. |
+| frozen page at rest, tour against `loader=skip` | yes | `loader.spec.ts` (frozen Hero, DPR 1, one run each): without the tour 0 pixels differ from `loader=skip` (noise 0); after the tour 504 pixels (cover 1) to 2 463 pixels (cover 0.999, every variant between 1 138 and 2 460), never more than 1 level of 255, in rows 282-831 (the Hero's hills); a plain scroll down and back on `loader=skip` gives 26 pixels. Invisible; the cause is open (10d.11). The spec bounds the tour case at 0.5 percent of the pixels and 1 level. |
+| 60 Hz displays | n/a | the pacer reads the display's frame time; the tour is longer (not measured). |
+
+Stills (`tour-stills.mjs`, `?freeze=5000&seed=1`, after a real loader run, 12 positions evenly from 0 to the bottom, 2880x1688 px; `off` is `?prewarm=off`, `off2` is the same again as the noise floor):
+
+| tier | off2 against off: worst channel difference | tour against off: worst channel difference |
+|---|---|---|
+| hardware | 6 | 9 (one pixel over 8 at position 6) |
+| software, after the hills fix | 5 | 5 |
+
+(Before the hills fix the software tier showed a channel difference of 141 over 3.0 million pixels at position 0: that was the offset above.) Phone stills were not taken.
+
+### 10d.11 Follow-up: the tour's budget, the hills difference, the picture rhythm
+
+**Budget (owner decision: loader time does not matter, only stutter in either scroll direction).** I tried budgeted stop lists taken from the traces (about 0.5 s, 1 s and 2 s of tour, stops only where the traces show a program linking, `prewarmStops` / `prewarmUp` switches, 35 stops at most) against `?prewarm=off`, alternating, one round each (fresh / warm; after-loader waits and ms; frames over 16.7 ms and stalls of 50 ms or more over the whole scroll):
+
+| variant | tour (s) fresh / warm | after fresh | after warm | frames over 16.7 / stalls >= 50 ms, fresh | warm |
+|---|---|---|---|---|---|
+| `off` | 0 | 44 / 423 ms | 39 / 21 ms | 43 / 9 | 36 / 8 |
+| about 0.5 s | 1.3 / 1.0 | 4 / 29 ms | 0 / 0 | 94 / 10 | 42 / 7 |
+| about 1 s | 1.5 / 2.4 | 3 / 25 ms | 2 / 1 ms | 30 / 4 | 60 / 1 |
+| about 2 s | 3.4 / 2.6 | 2 / 19 ms | 2 / 1 ms | 119 / 6 | 68 / 1 |
+
+One round only (the machine was shared; the second and third round were cancelled when the owner's decision came in), so none of this is a median and the late-frame counts are noise. What it shows: every short list left a few waits (2 to 4) and stalls of 50 ms or more (1 to 10 per scroll, at the up-only positions 985, 6471, 7104-7245 and 7807 px among others), where the full tour of 10d.5 left none after the loader in its three fresh runs; none of the short lists reached zero in both directions. The product therefore keeps the full-coverage tour of 10d.5 (every quarter viewport, down and back), 8 to 9 s at 120 Hz, fresh or warm (the dwell's floor, not the cache, sets the length). No stop was dropped: the traces list programs, not the tile rasters and image decodes the quarter-viewport grid also covers. The switches were removed again.
+
+**Hills (not fixed, bound kept).** After the tour the frozen page differs from `loader=skip` by 1 level of 255 on 500 to 2 500 pixels of the Hero's hills (rows 282-831), while the stills at position 0 (tour against off, tiers high, low and software: 0 pixels) are identical. Ruled out with frozen A/B runs: the plates' inline transforms (identical strings and computed matrices after the tour), `will-change: transform` removed on the plates (worse: 3 600 pixels), the plates forced `visibility: visible` while the Hero is covered (990 pixels), both together (2 700 pixels), the cover's opacity (1 or 0.999), down-only, ramp 1 and step 1.0 (all 500 to 2 500). It needs a layer raster/tile-level explanation that page code cannot see; the spec keeps the tour case's bound (0.5 percent of the pixels, 1 level) and the strict no-tour case.
+
+**Awards backdrop in the stills (tier high and low, position 2).** Tour against off differs by up to 7 levels on about 25 percent of the pixels, all in the misty backdrop above the stones (the five stones are identical); off against off2 differs by 0 there on tier high. The backdrop is ambient (wind and fog driven by scroll), so a state that depends on the visit's scroll history is expected and a visitor's own first scroll produces the same; I did not test that explanation (a loader=skip run with a scroll down and back).
+
+**Picture rhythm (merged `perf/loader-picture-beat`).** The tour does not disturb it: one visit, fresh, 7 s tour start: the pictures changed every 500 to 511 ms through the whole tour (slots at 6917, 7418, 7928, 8431, 8937, ... 14984 ms: 502, 510, 502, 507, 508, 501, 500, 501, 500, 508, 511, 507, 501, 509, 500, 500, 505 ms), `loader:sixty` at 15695, `loader:cut` at 15997 (302 ms after sixty, on the beat) and `loader:end` at 17616 (1619 ms after the cut). `tour-probe.mjs` now lists the picture slots (`pictureSlots`, `pictureSlotsDuringTour`).
+
+### 10d.9 The software tier
+
+Measured with `?tier=software` on this machine's real GPU (so these are the software tier's code paths and canvas shaders on a hardware GPU, not a machine without a GPU; two fresh runs each):
+
+| `&tier=software` | before `loader:end` | after (waits / ms) | late waits | frames over 16.7 ms | stalls of 50 ms or more | `loader:end` (s) |
+|---|---|---|---|---|---|---|
+| no tour | 70 / 474 | 53 / 302 | 18.5 / 128 | 6.5 | 1 (117 ms at y 24-54 on the first scroll frames) | 3.1 |
+| tour (`&prewarm=on`) | 122 / 891 | 2 / 7.8 | 0 / 0 | 1 | 0 | 11.2 |
+
+The tour takes the software tier's first-scroll link waits from 53 to 2 and removes its 117 ms stall, so the tour is on for every tier; the cost is the same 8 s. Not established: a machine without a GPU (SwiftShader). Its programs link on the CPU, its frames are slower and the adaptive dwell would stretch the tour (at most 700 ms per stop).
+
+### 10d.10 Not built, and what is not established
+
+`?prewarm=effects` (replaying the paints with hand-made elements) was not built: there are 85-100 distinct programs per fresh run in four contexts defined by the exact paint structure, and the display-compositor ones depend on the sheet's tilt state; a replay of the real content is simpler and, with 10d.6, complete in these runs.
+
+Not established: anything on a real display (a visible window was never opened); 60 Hz and 240 Hz timing (the pacer is unit-tested at 60, 120 and 240 Hz, the tour was measured at the headless 120 Hz-like cadence only); phone stills; a software machine without a GPU; why `off` fresh runs show no Hero re-entry stall and warm ones do; whether a cleared GPU cache with a warm HTTP cache is common; the official-suite results are in the commit message and the run log, not here.
+
 ## 11. Limits of the evidence
 
 - **Costs** (busy ms, task lengths, thread busy, forced style, layers, listeners, long tasks, decodes, attribution deltas) are measured and valid on this machine and GPU; they come from a headless Chrome with the real GPU and the same code paths as a visitor on this laptop. Numbers are from a loaded machine and vary pass to pass; ranges are given where there were several passes.
