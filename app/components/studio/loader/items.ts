@@ -14,7 +14,12 @@
 
 import { layerEnabled } from "../core/testHooks";
 import type { WarmResult } from "../core/warmMessage";
-import { Readiness } from "./readiness";
+import { setWarmupFullSpeed, startWarmups, subscribeWarmup, whenAllWarm } from "../core/warmup";
+import {
+  GPU_PIPELINE_REPORT_TIMEOUT_MS,
+  GPU_PIPELINE_TIMEOUT_REASON,
+  Readiness,
+} from "./readiness";
 
 export interface ManifestEntry {
   id: string;
@@ -37,7 +42,16 @@ export const MANIFEST: readonly ManifestEntry[] = [
   // textures uploaded, a first draw forced to completion): see `reportPipelineWarm`.
   { id: "koi", weight: 2200 },
   { id: "terrarium", weight: 1800 },
+  // The wind fluid worker, the Awards arena (with its mineral worker) and the warm-up scheduler
+  // (watercolor pine bake, paper tile, editorial stills, Awards inlays) do their one-time work
+  // under the loader too, so nothing links, allocates or bakes after the reveal.
+  { id: "wind", weight: 900 },
+  { id: "awards-arena", weight: 3000 },
+  { id: "warmups", weight: 2000 },
 ];
+
+/** Items a worker, or the warm-up scheduler, reports through `reportPipelineWarm`. */
+export type PipelineItemId = "koi" | "terrarium" | "wind" | "awards-arena" | "warmups";
 
 let current: Readiness | null = null;
 
@@ -84,17 +98,42 @@ export function beginReadinessCycle(): Readiness {
 }
 
 /**
- * A GPU pipeline (`koi`, `terrarium`) reports that its one-time GPU work is finished, or that
+ * A GPU pipeline (`koi`, `terrarium`, `wind`, `awards-arena`) or the warm-up scheduler (`warmups`)
+ * reports that its one-time work is finished, or that
  * it failed (the failure is logged by the orchestrator and the loader goes on). Safe to call
  * more than once and before the loader exists.
  */
-export function reportPipelineWarm(id: "koi" | "terrarium", result: WarmResult): void {
+export function reportPipelineWarm(id: PipelineItemId, result: WarmResult): void {
   pipelineReports.set(id, result);
   if (!heldPipelines.has(id)) applyReport(getReadiness(), id, result);
 }
 
+const armedGuards = new WeakMap<Readiness, Set<string>>();
+
+/**
+ * Starts the 30 s guard of a pipeline whose timer does not begin with the loader (`awards-arena`):
+ * call it once everything the pipeline waits for from the network has arrived. Once per cycle and
+ * item; does nothing after the loader is ready.
+ */
+export function armPipelineGuard(id: PipelineItemId): void {
+  const r = getReadiness();
+  let armed = armedGuards.get(r);
+  if (!armed) armedGuards.set(r, (armed = new Set()));
+  if (armed.has(id)) return;
+  armed.add(id);
+  r.failIfOpenAfter([id], GPU_PIPELINE_REPORT_TIMEOUT_MS, GPU_PIPELINE_TIMEOUT_REASON);
+}
+
+/**
+ * Partial progress (0..1) of a pipeline item, so the counter moves while it works. Never lowers an
+ * item; a held (`?loaderHold=`) item takes it too: only its final report is kept back.
+ */
+export function reportPipelineProgress(id: PipelineItemId, fraction: number): void {
+  getReadiness().report(id, fraction);
+}
+
 /** The section that owns the pipeline unmounted: the next mount reports afresh. */
-export function clearPipelineWarm(id: "koi" | "terrarium"): void {
+export function clearPipelineWarm(id: PipelineItemId): void {
   pipelineReports.delete(id);
 }
 
@@ -167,7 +206,44 @@ export function startStage1Items(r: Readiness, extraItems: readonly string[]): (
     else r.register(id, 100);
   }
 
+  const stopWarmups = startWarmupItem(r);
+
   return () => {
     cancelled = true;
+    stopWarmups();
+  };
+}
+
+const OK: WarmResult = { ok: true };
+
+/**
+ * The `warmups` item: the warm-up scheduler (`core/warmup.ts`) starts at once and runs at full
+ * speed while the loader is up, and the item is done when every registered warm-up has settled.
+ * One task later than the call, so every component of the first mount has registered its warm-up
+ * (their effects run in the same flush as the loader's); the Awards arena, whose chunk loads
+ * later, reserves its name at import (`declareWarmup`). Full speed ends with the loader (ready or
+ * disposed): after it the scheduler is idle-only again.
+ */
+function startWarmupItem(r: Readiness): () => void {
+  setWarmupFullSpeed(true);
+  let cancelled = false;
+  const timer = window.setTimeout(() => {
+    if (cancelled) return;
+    startWarmups();
+    void whenAllWarm().then(() => {
+      if (!cancelled) reportPipelineWarm("warmups", OK);
+    });
+  }, 0);
+  // The counter follows the scheduler: warm-ups settled out of warm-ups known so far (never the whole
+  // until it is warm, so a warm-up that registers late cannot make the item look finished).
+  const unsubscribe = subscribeWarmup((st) => {
+    if (!cancelled && st.total > 0) r.report("warmups", Math.min(0.95, st.settled / st.total));
+  });
+  void r.whenReady().then(() => setWarmupFullSpeed(false));
+  return () => {
+    cancelled = true;
+    window.clearTimeout(timer);
+    unsubscribe();
+    setWarmupFullSpeed(false);
   };
 }

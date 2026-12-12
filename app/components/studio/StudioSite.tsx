@@ -125,7 +125,7 @@ export default function StudioSite({
         {loaderState === "active" ? "Loading" : "Loaded"}
       </p>
       <SmoothScrollDamper />
-      <CustomWindCursor />
+      <CustomWindCursor loaderUp={loaderUp} />
       {/* Hero locked 100% stationary in place while the Novapharm liquid wave rises OVER it */}
       <div ref={heroZoneRef} data-zone="hero" className="relative z-0 h-[200lvh] w-full bg-[#041315]">
         {/* 98lvh top sentinel: pauses the 90k-particle worker at 0% GPU the instant the liquid wave clears the top */}

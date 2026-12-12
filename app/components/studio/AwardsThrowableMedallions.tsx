@@ -25,11 +25,26 @@ import type {
 } from "./awardsMineralWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
+import { noParallelCompileRequested } from "./core/noParallelCompile";
 import { hooksField } from "./core/testHooksCore";
-import { registerWarmup, type WarmupContext } from "./core/warmup";
+import { isWarmupFullSpeed, registerWarmup, type WarmupContext } from "./core/warmup";
+import type { WarmResult } from "./core/warmMessage";
+import {
+  armPipelineGuard,
+  clearPipelineWarm,
+  reportPipelineProgress,
+  reportPipelineWarm,
+} from "./loader/items";
 
 /** Warm-up order: the arena is reached at about y 6560, right after the gallery backdrop bake. */
 const AWARDS_WARMUP_ORDER = 40;
+/**
+ * Under the loading screen the arena goes first: its workers take the longest (environment,
+ * programs, synthesis), so they start before the other warm-ups use the main thread.
+ */
+const AWARDS_LOADER_WARMUP_ORDER = 0;
+
+const WARM_OK: WarmResult = { ok: true };
 
 /**
  * How `streamEngravedInlays` waits between its steps. Reaching the section by
@@ -76,6 +91,8 @@ const STONE_MINERAL_SPECS: MineralWorkerSpec[] = STONE_PALETTES.map(
 type ArenaWorkerBridge = {
   worker: Worker;
   mineralWorker: Worker | null;
+  /** A second synthesis worker for the last stones: the five stones take ~3.5 s on one thread. */
+  mineralWorkerB: Worker | null;
   terminated: boolean;
   disposeTimer: ReturnType<typeof setTimeout> | null;
   sentFrontMask: number;
@@ -106,6 +123,17 @@ function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   return copy;
 }
 
+function closeMineralWorkers(bridge: ArenaWorkerBridge): void {
+  for (const key of ["mineralWorker", "mineralWorkerB"] as const) {
+    const w = bridge[key];
+    if (!w) continue;
+    w.onmessage = null;
+    w.onerror = null;
+    w.terminate();
+    bridge[key] = null;
+  }
+}
+
 function terminateArenaBridge(
   canvas: HTMLCanvasElement,
   bridge: ArenaWorkerBridge,
@@ -117,12 +145,7 @@ function terminateArenaBridge(
     clearTimeout(bridge.disposeTimer);
     bridge.disposeTimer = null;
   }
-  if (bridge.mineralWorker) {
-    bridge.mineralWorker.onmessage = null;
-    bridge.mineralWorker.onerror = null;
-    bridge.mineralWorker.terminate();
-    bridge.mineralWorker = null;
-  }
+  closeMineralWorkers(bridge);
   bridge.worker.onmessage = null;
   bridge.worker.onerror = null;
   if (sendDispose) {
@@ -187,9 +210,27 @@ function getOrCreateArenaWorker(
       mineralWorker = null;
     }
 
+    // Stones 0..2 (and the grain) on the first worker, the rest on a second one. Each stone is
+    // synthesized from its own seed, so the bytes are the same however they are split.
+    let mineralWorkerB: Worker | null = null;
+    if (mineralWorker) {
+      try {
+        mineralWorkerB = new Worker(
+          new URL("./awardsMineralWorker.ts", import.meta.url),
+          { type: "module" }
+        );
+        // Not attached to the frame registry: it keeps one entry per thread name, and this worker
+        // only computes (its tasks are not reported; it is sent no `perf` flag below).
+      } catch {
+        mineralWorkerB = null;
+      }
+    }
+    const splitAt = mineralWorkerB ? Math.ceil(STONE_MINERAL_SPECS.length * 0.6) : STONE_MINERAL_SPECS.length;
+
     const bridge: ArenaWorkerBridge = {
       worker,
       mineralWorker,
+      mineralWorkerB,
       terminated: false,
       disposeTimer: null,
       sentFrontMask: 0,
@@ -213,14 +254,14 @@ function getOrCreateArenaWorker(
       palettes: STONE_PALETTES,
       useExternalMineralWorker: mineralWorker !== null,
       gpuTier,
+      ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
       ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
 
     if (mineralWorker) {
-      mineralWorker.onmessage = (
-        event: MessageEvent<AwardsMineralWorkerOut>
-      ) => {
+      let mineralPending = mineralWorkerB ? 2 : 1;
+      const onMineralMessage = (event: MessageEvent<AwardsMineralWorkerOut>) => {
         if (bridge.terminated) return;
         const msg = event.data;
         if (!msg) return;
@@ -233,6 +274,7 @@ function getOrCreateArenaWorker(
           };
           bridge.worker.postMessage(out, [msg.data]);
         } else if (msg.type === "stone") {
+          performance.mark(`awards-arena:mineral-stone-${msg.index}`);
           const out: AwardsArenaWorkerIn = {
             type: "stoneMineral",
             index: msg.index,
@@ -253,35 +295,33 @@ function getOrCreateArenaWorker(
             msg.rearBumpBase,
           ]);
         } else if (msg.type === "done") {
+          mineralPending -= 1;
+          if (mineralPending > 0) return;
+          performance.mark("awards-arena:mineral-done");
           bridge.worker.postMessage({
             type: "mineralDone",
           } satisfies AwardsArenaWorkerIn);
-          if (bridge.mineralWorker) {
-            bridge.mineralWorker.onmessage = null;
-            bridge.mineralWorker.onerror = null;
-            bridge.mineralWorker.terminate();
-            bridge.mineralWorker = null;
-          }
+          closeMineralWorkers(bridge);
         }
       };
-
-      mineralWorker.onerror = () => {
-        if (bridge.mineralWorker) {
-          bridge.mineralWorker.onmessage = null;
-          bridge.mineralWorker.onerror = null;
-          bridge.mineralWorker.terminate();
-          bridge.mineralWorker = null;
-        }
+      const onMineralError = () => {
+        closeMineralWorkers(bridge);
         if (!bridge.terminated) {
           bridge.worker.postMessage({
             type: "fallbackMineralSynthesis",
           } satisfies AwardsArenaWorkerIn);
         }
       };
+      mineralWorker.onmessage = onMineralMessage;
+      mineralWorker.onerror = onMineralError;
+      if (mineralWorkerB) {
+        mineralWorkerB.onmessage = onMineralMessage;
+        mineralWorkerB.onerror = onMineralError;
+      }
 
       const synthMsg: AwardsMineralWorkerIn = {
         type: "synthesize",
-        specs: STONE_MINERAL_SPECS,
+        specs: STONE_MINERAL_SPECS.slice(0, splitAt),
         stoneWidth: 1024,
         stoneHeight: 384,
         rearSize: 512,
@@ -290,6 +330,18 @@ function getOrCreateArenaWorker(
         ...hooksField(),
       };
       mineralWorker.postMessage(synthMsg);
+      if (mineralWorkerB) {
+        mineralWorkerB.postMessage({
+          type: "synthesize",
+          specs: STONE_MINERAL_SPECS.slice(splitAt),
+          stoneWidth: 1024,
+          stoneHeight: 384,
+          rearSize: 512,
+          grainSize: 512,
+          skipGrain: true,
+          ...hooksField(),
+        } satisfies AwardsMineralWorkerIn);
+      }
     }
 
     arenaBridges.set(canvas, bridge);
@@ -312,6 +364,12 @@ export default function AwardsThrowableMedallions() {
     const stageEl = stageRef.current;
     const initialCanvas = canvasRef.current;
     if (!sectionEl || !stageEl || !initialCanvas) return;
+
+    // Loader readiness item "awards-arena" (loader/items.ts): done when the arena worker reports
+    // warm (see `AwardsArenaWorkerOut`). Where there is no worker arena to warm ahead of time
+    // (layer off, no Worker support) it is done at once. The software tier's main-thread arena is
+    // built and its inlays drawn under the loader (the warm-up below) and reports when that is done.
+    if (!layerEnabled("awards-arena")) reportPipelineWarm("awards-arena", WARM_OK);
 
     let disposed = false;
     let initialized = false;
@@ -461,6 +519,18 @@ export default function AwardsThrowableMedallions() {
       }
     };
 
+    /** Loader counter: the inlays sent so far (front and rear of each stone), at most 90% until the worker is warm. */
+    const reportArenaProgress = () => {
+      if (!activeBridge) return;
+      const popcount = (m: number) => {
+        let n = 0;
+        for (let b = m; b > 0; b >>= 1) n += b & 1;
+        return n;
+      };
+      const sent = popcount(activeBridge.sentFrontMask) + popcount(activeBridge.sentRearMask);
+      reportPipelineProgress("awards-arena", (0.9 * sent) / (2 * protoAwards.length));
+    };
+
     /**
      * Chunked 1-canvas-per-RAF typography & botanical engraving pipeline (~2-3ms/frame).
      * Runs after `document.fonts.ready` so Cormorant Garamond & Geist render razor-sharp
@@ -480,6 +550,21 @@ export default function AwardsThrowableMedallions() {
       if (disposed) return;
 
       const fonts = resolveLoadedFonts();
+      // The faces the canvases draw with, in the weights they use: a canvas silently draws with the
+      // fallback font for a face that has not loaded yet, and the page may not have asked for them
+      // (this runs under the loader, before the sections below the Hero have been laid out).
+      if (document.fonts?.load) {
+        const sample = "Aa0 \u00b7 \u2014";
+        await Promise.all([
+          `700 20px ${fonts.cormorant}`,
+          `600 20px ${fonts.cormorant}`,
+          `700 20px ${fonts.sans}`,
+          `700 20px ${fonts.mono}`,
+        ].map((face) => document.fonts.load(face, sample).catch(() => []))).catch(() => undefined);
+        if (disposed) return;
+      }
+      // The network steps are over: from here the arena's own 30 s guard runs (`armPipelineGuard`).
+      if (mode === "worker") armPipelineGuard("awards-arena");
       const gpuTier = getClientGpuTier();
       const isSoftware = gpuTier === "software";
       const faceSize = 1024;
@@ -553,6 +638,7 @@ export default function AwardsThrowableMedallions() {
             }
             activeBridge.sentFrontMask |= bit;
             postToWorker({ type: "frontInlay", index: i, bitmap }, [bitmap]);
+            reportArenaProgress();
           } else if (fallbackEngine) {
             const source: ArenaSurfaceSource = canBitmap
               ? await createImageBitmap(faceCanvas, {
@@ -662,6 +748,7 @@ export default function AwardsThrowableMedallions() {
             const albedoBmp = albedoSource as ImageBitmap;
             const bumpBmp = bumpSource as ImageBitmap;
             activeBridge.sentRearMask |= bit;
+            reportArenaProgress();
             postToWorker(
               {
                 type: "rearOverlay",
@@ -685,6 +772,7 @@ export default function AwardsThrowableMedallions() {
       }
     };
 
+    let fallbackStart: Promise<void> | null = null;
     const startFallbackArena = async (needsReplacementCanvas: boolean) => {
       if (disposed || fallbackStarted) return;
       fallbackStarted = true;
@@ -749,7 +837,8 @@ export default function AwardsThrowableMedallions() {
         lastVisibleSent = visible;
         syncResize();
         syncVisibility();
-        void streamEngravedInlays("fallback");
+        streamDone = streamEngravedInlays("fallback", streamPace);
+        await streamDone;
       } catch {
         // Gracefully leave screen-reader recognition list accessible if canvas is unavailable
       }
@@ -772,7 +861,7 @@ export default function AwardsThrowableMedallions() {
       }
       const gpuTier = getClientGpuTier();
       if (gpuTier === "software") {
-        void startFallbackArena(false);
+        fallbackStart = startFallbackArena(false);
         ro.observe(stageEl);
         return;
       }
@@ -807,15 +896,22 @@ export default function AwardsThrowableMedallions() {
           } else if (msg.type === "warm") {
             bridge.warm = true;
             markWarm();
+            performance.mark("awards-arena:warm");
+            reportPipelineWarm("awards-arena", WARM_OK);
           } else if (msg.type === "initError") {
+            reportPipelineWarm("awards-arena", { ok: false, reason: "arena worker could not start" });
             terminateArenaBridge(initialCanvas, bridge, false);
             activeBridge = null;
             void startFallbackArena(true);
           }
         };
 
-        bridge.worker.onerror = () => {
+        bridge.worker.onerror = (event: ErrorEvent) => {
           if (disposed || !activeBridge) return;
+          reportPipelineWarm("awards-arena", {
+            ok: false,
+            reason: `arena worker error: ${event.message || "unknown"}`,
+          });
           terminateArenaBridge(initialCanvas, bridge, false);
           activeBridge = null;
           void startFallbackArena(true);
@@ -828,11 +924,19 @@ export default function AwardsThrowableMedallions() {
             reducedMotion: reducedMotionQuery.matches,
           });
           postToWorker({ type: "setVisible", visible });
-          if (bridge.warm) markWarm();
+          if (bridge.warm) {
+            markWarm();
+            reportPipelineWarm("awards-arena", WARM_OK);
+          }
         }
 
-        streamDone = streamEngravedInlays("worker", streamPace);
+        performance.mark("awards-arena:worker-created");
+        streamDone = streamEngravedInlays("worker", streamPace).then(() => {
+          performance.mark("awards-arena:inlays-sent");
+        });
       } else {
+        // No Worker or OffscreenCanvas: the arena runs on the main thread and is not warmed ahead.
+        reportPipelineWarm("awards-arena", WARM_OK);
         void startFallbackArena(false);
       }
 
@@ -1120,11 +1224,17 @@ export default function AwardsThrowableMedallions() {
     // Scrolling here first still works as before: `initArena` is idempotent and the
     // scroll-driven triggers below stay in place. The software tier runs the arena on
     // the main thread and is left to the scroll-driven path.
+    // Under the loading screen (the scheduler runs at full speed for it) the arena starts first and
+    // lets the other warm-ups go while its inlays stream; after it, the order is the visitor's.
+    const underLoader = isWarmupFullSpeed();
     const unregisterWarmup = registerWarmup(
       "awards-arena",
       async (ctx: WarmupContext) => {
         if (disposed || !layerEnabled("awards-arena")) return;
-        if (getClientGpuTier() === "software") return;
+        const software = getClientGpuTier() === "software";
+        // The software tier's arena is main-thread work: warmed only while the loader waits for it
+        // (it used to be built when the visitor scrolled in), never in idle time afterwards.
+        if (software && !underLoader) return;
         if (!initialized) {
           // The main-thread part (the engraved inlays) runs in the scheduler's slices.
           streamPace = {
@@ -1133,13 +1243,21 @@ export default function AwardsThrowableMedallions() {
           };
           initArena();
         }
+        if (software) {
+          // Built and drawn (hidden) on the main thread, in the scheduler's slices.
+          await fallbackStart;
+          await streamDone;
+          reportPipelineWarm("awards-arena", WARM_OK);
+          return;
+        }
         if (!activeBridge) return; // main-thread fallback: nothing to wait for
+        if (underLoader) ctx.handoff();
         await streamDone;
         // From here on the work is in the arena and mineral workers and the GPU process.
         ctx.handoff();
         await warmPromise;
       },
-      AWARDS_WARMUP_ORDER
+      underLoader ? AWARDS_LOADER_WARMUP_ORDER : AWARDS_WARMUP_ORDER
     );
 
     // Reuse an already-transferred worker canvas immediately on StrictMode remount,
@@ -1189,6 +1307,7 @@ export default function AwardsThrowableMedallions() {
       disposed = true;
       unregisterWarmup();
       markWarm();
+      clearPipelineWarm("awards-arena");
       prewarmObserver?.disconnect();
       visibilityObserver.disconnect();
       ro.disconnect();

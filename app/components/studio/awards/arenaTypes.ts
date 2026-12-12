@@ -58,6 +58,8 @@ export type AwardsArenaWorkerIn =
       palettes: MineralPalette[];
       useExternalMineralWorker?: boolean;
       gpuTier?: GpuTier;
+      /** `?noParallelCompile=1`: the worker's context behaves as without `KHR_parallel_shader_compile`. */
+      noParallelCompile?: boolean;
       /** Frame registry (P0-03): sent only under `?perf`. */
       perf?: boolean;
       /** Test hooks (P0-05): sent only when a hook parameter is present. */

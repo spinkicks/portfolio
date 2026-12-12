@@ -47,6 +47,8 @@ export type AwardsMineralWorkerIn = {
   stoneHeight?: number;
   rearSize?: number;
   grainSize?: number;
+  /** Another worker makes the limestone grain: this one only synthesizes its stones. */
+  skipGrain?: boolean;
   /** Present (true) only under `?perf`. */
   perf?: boolean;
   /** Present only when a P0-05 test parameter is set. */
@@ -545,13 +547,15 @@ if (isDedicatedWorker) {
 
   const synthesize = async (msg: AwardsMineralWorkerIn & { type: "synthesize" }) => {
     let taskT0 = perf ? performance.now() : 0;
-    const grain = synthesizeLimestoneGrain(msg.grainSize ?? 512);
-    if (perf) perf.task("awards-arena:mineral:grain", performance.now() - taskT0);
-    const grainMsg: AwardsMineralWorkerOut = {
-      type: "limestoneGrain",
-      ...grain,
-    };
-    workerSelf.postMessage(grainMsg, [grain.data]);
+    if (!msg.skipGrain) {
+      const grain = synthesizeLimestoneGrain(msg.grainSize ?? 512);
+      if (perf) perf.task("awards-arena:mineral:grain", performance.now() - taskT0);
+      const grainMsg: AwardsMineralWorkerOut = {
+        type: "limestoneGrain",
+        ...grain,
+      };
+      workerSelf.postMessage(grainMsg, [grain.data]);
+    }
 
     const stoneWidth = msg.stoneWidth ?? 1024;
     const stoneHeight = msg.stoneHeight ?? 384;
