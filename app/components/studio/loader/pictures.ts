@@ -42,8 +42,11 @@ export const PICTURE_WIDTHS = [420, 840, 1260] as const;
 /** The window's CSS width (`loader.css`, `geometry.ts`). */
 export const PICTURE_SIZES =
   "(max-width: 767px) min(64vw, 320px), clamp(240px, 22vw, 420px)";
-/** Each picture stays this long (D16: about 1 to 2 seconds). */
-export const PICTURE_DWELL_MS = 1500;
+/**
+ * Each picture stays this long (decision O17: half a second; it was 1.5 s). The Hero background
+ * that ends the sequence takes one such slot too: see `HOLD_MS` in `reveal.ts`.
+ */
+export const PICTURE_DWELL_MS = 500;
 
 const url = (stem: string, width: number, ext: "avif" | "webp") =>
   `/loader/${stem}-${width}.${ext}`;
