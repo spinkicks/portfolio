@@ -106,6 +106,13 @@
       "filterBlur": 0,
       "infiniteAnimation": 0
     },
+    "app/components/studio/loader/controller.ts": {
+      "willChange": 2,
+      "mask": 0,
+      "backdrop": 0,
+      "filterBlur": 0,
+      "infiniteAnimation": 0
+    },
     "app/globals.css": {
       "willChange": 4,
       "mask": 0,

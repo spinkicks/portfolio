@@ -14,7 +14,7 @@
 import { runFrames } from "../core/frameTick";
 import { HOOKS } from "../core/testHooks";
 import { CounterStepper, twoDigits } from "./counter";
-import { loaderGeometry } from "./geometry";
+import { loaderGeometry, type LoaderGeometry } from "./geometry";
 import { beginReadinessCycle, startStage1Items } from "./items";
 import { currentLoaderParams, type LoaderParams } from "./params";
 import { startPrewarm } from "./prewarmStart";
@@ -108,6 +108,22 @@ function mark(name: string): void {
 }
 
 const WHEEL_BLOCK: AddEventListenerOptions = { capture: true, passive: false };
+
+/**
+ * Scale the live Hero down to the loader's window (the cut); the expansion grows it back.
+ *
+ * The hint is what keeps the first seconds after the loader smooth. Without it Chrome redraws the Hero's layers
+ * at the reduced scale for the hold (52 textures on a 1440 by 822 window at 2x), drops them when the expansion
+ * starts, and frees all of them in one batch five seconds later. That lands 3.95 s after the loader has gone,
+ * and a visitor who is scrolling at that moment gets one frame of 15 to 46 ms (120 Hz display, 14 of 14 runs).
+ * With the hint the layers keep the full-resolution textures they already have and the compositor scales those:
+ * nothing is drawn again, so there is nothing to free. `dispose` clears it with the transform.
+ */
+function scaleHeroToWindow(hero: HTMLElement, g: LoaderGeometry): void {
+  hero.style.willChange = "transform";
+  hero.style.transformOrigin = `${g.vw / 2}px ${g.vh / 2}px`;
+  hero.style.transform = `scale(${g.s0})`;
+}
 
 export function startLoader(env: LoaderEnv): LoaderHandle {
   const { root, gate } = env;
@@ -244,8 +260,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
       return;
     }
     const g = loaderGeometry(window.innerWidth, window.innerHeight);
-    hero.style.transformOrigin = `${g.vw / 2}px ${g.vh / 2}px`;
-    hero.style.transform = `scale(${g.s0})`;
+    scaleHeroToWindow(hero, g);
     setPhase("expanding");
     mark("loader:expand-start");
     const run = startExpansion(root, hero, g);
@@ -268,9 +283,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     hero = document.querySelector<HTMLElement>("[data-hero-stage]");
     if (hero) {
       // In one task, scale the live Hero to fit the opening and hide the picture.
-      const g = loaderGeometry(window.innerWidth, window.innerHeight);
-      hero.style.transformOrigin = `${g.vw / 2}px ${g.vh / 2}px`;
-      hero.style.transform = `scale(${g.s0})`;
+      scaleHeroToWindow(hero, loaderGeometry(window.innerWidth, window.innerHeight));
     }
     root.setAttribute("data-loader-cut", "");
     setPhase("cut");
@@ -392,6 +405,7 @@ export function startLoader(env: LoaderEnv): LoaderHandle {
     if (hero) {
       hero.style.transform = "";
       hero.style.transformOrigin = "";
+      hero.style.willChange = "";
     }
     for (const restore of restoreInert) restore();
     window.scrollTo(0, 0);
