@@ -58,7 +58,7 @@ Every rule here was paid for with a measured long frame or a lost frame rate on 
 ### Compositor (GPU tiers)
 
 - **Fade inside the layer**: draw an edge fade in the canvas or shader itself, or with a still overlay in the background colour. A CSS `mask-image`, or `opacity` below 1 on a box that holds layers, sends that box through an offscreen pass every frame (Gallery 114 to 120 fps once the masks went).
-- **Rectangular clips**: `overflow: hidden` on an upright box and `clip-path: inset()` are free. A polygon `clip-path` over layers is rastered again on every change; the pond's wave is the one accepted case and its cost is open.
+- **Rectangular clips**: `overflow: hidden` on an upright box and `clip-path: inset()` are free. A polygon `clip-path` over layers is a mask as large as the polygon's bounding box, redrawn whole on every change; the pond's wave is the one accepted case. A new curved edge gets a box only as tall as the curve.
 - **A clipped box that skews or rotates around a layer of its own** carries `filter: brightness(1)` while it moves (`PLATE_SURFACE_FILTER` in `StudioFeaturedH2.tsx`), so Chrome keeps one buffer for it instead of a new one per frame.
 - **Keep layer textures alive**: a covered section's layers stay composited, and a subtree scaled for an animation carries `will-change: transform` for that animation only (`scaleHeroToWindow` in `loader/controller.ts`). Chrome frees dropped or re-rastered textures in one batch five seconds later: one frame of 15 to 92 ms.
 - **Cover with an opaque rectangle**: the compositor skips what an opaque upright box hides; a polygon-clipped or translucent cover hides nothing from it (the block behind the pond sheet while the wave rises).
