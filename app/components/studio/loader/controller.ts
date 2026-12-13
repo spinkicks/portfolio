@@ -5,7 +5,7 @@
  * Sequence: the counter climbs with readiness; pictures flip (hard cut) in the
  * full form; when the counter reads 60 the window cuts to the live Hero
  * background (the real Hero section, scaled down behind the opening); after a
- * 450 ms hold it expands; when the expansion ends `onRelease` unmounts the
+ * hold of one picture slot (`HOLD_MS`, 500 ms) it expands; when the expansion ends `onRelease` unmounts the
  * loader. Reduced motion cross-fades instead. No timeout reveals early: the
  * only thing that starts the reveal is the counter reaching 60, which needs
  * `Readiness.isReady()`.
