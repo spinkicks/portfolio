@@ -115,7 +115,7 @@ const WHEEL_BLOCK: AddEventListenerOptions = { capture: true, passive: false };
  * The hint is what keeps the first seconds after the loader smooth. Without it Chrome redraws the Hero's layers
  * at the reduced scale for the hold (52 textures on a 1440 by 822 window at 2x), drops them when the expansion
  * starts, and frees all of them in one batch five seconds later. That lands 3.95 s after the loader has gone,
- * and a visitor who is scrolling at that moment gets one frame of 17 to 40 ms (120 Hz display, 18 of 21 runs).
+ * and a visitor who is scrolling at that moment gets one frame of 15 to 46 ms (120 Hz display, 14 of 14 runs).
  * With the hint the layers keep the full-resolution textures they already have and the compositor scales those:
  * nothing is drawn again, so there is nothing to free. `dispose` clears it with the transform.
  */
