@@ -43,6 +43,16 @@ const MAX_IMAGE_LAG_PX = 8;
 const MAX_IMAGE_BLEED_SCALE = 0.024;
 const CAPTION_LAG_FACTOR = 1.6;
 
+// Each plate skews with scroll speed and clips an image that is a layer of its
+// own. Chrome clips a layer inside a skewed box through an offscreen buffer, and
+// with no effect on the plate that buffer gets a new id on every frame the skew
+// changes: about 1,500 buffers made and freed on one trip down this section,
+// and a 25 to 42 ms frame in every traced pass on a 120 Hz display. A filter
+// that changes no pixel gives the plate one buffer that is kept between frames.
+// Set only while the card layers are warm, so the software tier and phones
+// never draw through it.
+const PLATE_SURFACE_FILTER = "brightness(1)";
+
 function quantizeStep(v: number, step: number): number {
   return Math.round(v / step) * step;
 }
@@ -229,7 +239,10 @@ export default function StudioFeaturedH2() {
         const imgLayerEl = imgLayerRefs.current[i];
         const captionEl = captionRefs.current[i];
         const whisperEl = whisperRefs.current[i];
-        if (plateEl) plateEl.style.willChange = wc;
+        if (plateEl) {
+          plateEl.style.willChange = wc;
+          plateEl.style.filter = shouldWarm ? PLATE_SURFACE_FILTER : "";
+        }
         if (imgLayerEl) imgLayerEl.style.willChange = wc;
         if (captionEl) captionEl.style.willChange = wc;
         if (whisperEl) whisperEl.style.willChange = whisperWc;
