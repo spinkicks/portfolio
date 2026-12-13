@@ -77,7 +77,7 @@ Everything a section needs for its first frame (worker start, shader programs, l
 
 - `npm run lint` holds per-file ceilings for `requestAnimationFrame` calls, scroll listeners and layout reads (`perf/ratchet`). `npm run test:unit` holds per-file counts of `will-change`, masks, `backdrop-filter`, `blur(` and infinite animations. `npm run perf:budget` holds the gzip size of the first download.
 - A ceiling rises on purpose only: regenerate the lint and CSS baselines with `node eslint-rules/collect-baseline.mjs`, raise a size budget by the `$rule` in `docs/perf/baseline/budgets.json`, and name the raised entry in the run-log row.
-- The guards count patterns; frame rate is measured. After changing a section, scroll it with `tests/perf/scroll/run.mjs` (usage in its header; method in section 9 of `docs/perf/scroll-diagnosis.md`) against the build before, runs interleaved, and compare stills when the change touches what is drawn. A headed run takes over the screen: start one only after the owner has said they are away.
+- The guards count patterns; frame rate is measured. After changing a section, scroll it with `tests/perf/scroll/run.mjs` (usage in its header; method in section 9 of `docs/perf/scroll-diagnosis.md`) against the build before, runs interleaved, and compare stills when the change touches what is drawn. A headed run takes over the screen: start one only after the owner has said they are away. A stall of 50 ms or more counts against the site only when `tests/perf/scroll/blank-control.mjs`, run in the same session, shows none: the machine itself produces 150 ms stalls on an empty page at times.
 
 ## Design & Copy Taste Contract (Studio `v3`)
 
