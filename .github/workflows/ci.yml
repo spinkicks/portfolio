@@ -39,5 +39,16 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      # Guards that keep Studio v3 fast when a section changes (AGENTS.md, "Guards and measuring"):
+      # per-file counts of will-change, masks, backdrop-filter, blur and infinite animations, and the
+      # pure-logic tests. The machine-lock tests cover the local test-server lock, spawn competing
+      # processes and time them, so they stay off shared runners.
+      - name: Unit guards
+        run: npm run test:unit -- --grep-invert "machine lock"
+
       - name: Build
         run: npm run build
+
+      # gzip size of the first download against docs/perf/baseline/budgets.json; reads the build above.
+      - name: Size budget
+        run: npm run perf:budget
