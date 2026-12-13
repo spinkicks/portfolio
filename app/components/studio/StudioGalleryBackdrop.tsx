@@ -5,6 +5,7 @@ import {
   clamp,
   createFramePaintQueue,
   createSkyCanvasController,
+  PAPER_TILE_VAR,
   paintQueueForLayer,
   type PaintQueue,
 } from "./galleryBackdrop/kozoAndSkySprites";
@@ -144,18 +145,53 @@ const TOP_SEAM_MASK =
   "linear-gradient(180deg, rgba(0,0,0,0) 0px, rgba(0,0,0,0.55) 28px, rgba(0,0,0,1) 64px, rgba(0,0,0,1) 100%)";
 const PAPER_TILE_MASK =
   "linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,1) 88%, rgba(0,0,0,0) 97%)";
-// Confines Sky2D atmosphere strictly to the open upper sky above the seam1 pine hills
-// (skySentinelRef spans 0%..38% of backdrop -> full through ~13.7%, fades to 0 by ~21.3%)
-const SKY_ZONE_MASK =
-  "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 6%, rgba(0,0,0,1) 36%, rgba(0,0,0,0) 56%, rgba(0,0,0,0) 100%)";
-const SEAM1_MASK =
-  "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 14%, rgba(0,0,0,1) 80%, rgba(0,0,0,0) 100%)";
-const EXP_MARGIN_MASK =
-  "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 15%, rgba(0,0,0,1) 82%, rgba(0,0,0,0) 100%)";
+const PAPER_TILE_STYLE: React.CSSProperties = {
+  // The baked tile's URL, set on the backdrop root by enqueueKozoAndSkySprites.
+  backgroundImage: `var(${PAPER_TILE_VAR})`,
+  backgroundRepeat: "repeat",
+  backgroundSize: "256px 256px",
+  ...maskGradientStyle(PAPER_TILE_MASK),
+};
+
+// A CSS mask over canvases costs the GPU an offscreen pass every frame, and with the sky and the
+// three ridge bands all masked the Gallery missed frames at 120 Hz. None of the four is masked now.
+//
+// Sky: the box's fade (in over its top 6%, out between 36% and 56%, confining the atmosphere to
+// the open sky above the seam1 hills) is drawn into the sky canvas by renderSkyFrame. The clip
+// keeps the rest of the canvas, which is fully transparent, off the GPU.
+const SKY_ZONE_CLIP = "inset(0 0 44% 0)";
+
+// Ridge bands (seam1, Experience margins, lower horizon): each used to fade in over its top
+// 14-15% and out over its bottom 18-20%.
+//   - Nothing is ever painted in a top fade: measured at seven window sizes over the whole parallax
+//     range, every ridge and fog band starts below it (closest: the Experience margins, fade over
+//     at 87 px, near ridge from 97 px). So that half had no effect.
+//   - The bottom fade is drawn by a BandFadeCover right after the band: a still copy of what lies
+//     under the band there (page colour, ground, paper) with alpha 1 - fade. Over an opaque still
+//     background that gives the same picture, and it is rastered once.
+// --f0 / --f1: where a band's bottom fade starts and ends, measured from the backdrop's top
+// (they restate the band's own top, height and breakpoints below; change them together).
+const BAND_COVER_CSS = `
+.sgb-cover{position:absolute;inset:0;z-index:2;background:#F7F4EC;clip-path:inset(var(--f0) 0 calc(100% - var(--f1)) 0)}
+.sgb-cover-seam1{--f0:calc(24% + 150px);--f1:calc(24% + 250px)}
+.sgb-cover-exp{display:none;--f0:calc(25% + clamp(580px,36%,780px)*.82);--f1:calc(25% + clamp(580px,36%,780px))}
+.sgb-cover-bottom{--f0:calc(98% - clamp(580px,38%,700px)*.18);--f1:98%}
+@media (min-width:40rem){.sgb-cover-seam1{--f0:calc(24% + 174px);--f1:calc(24% + 290px)}}
+@media (min-width:64rem){.sgb-cover-exp{display:block}}
+`;
+const BAND_COVER_FADE = "linear-gradient(180deg, rgba(0,0,0,0) var(--f0), rgba(0,0,0,1) var(--f1))";
+
+function BandFadeCover({ band }: { band: "seam1" | "exp" | "bottom" }) {
+  return (
+    <div className={`sgb-cover sgb-cover-${band}`} style={maskGradientStyle(BAND_COVER_FADE)}>
+      <div className="absolute inset-0" style={{ background: GROUND_BACKGROUND }} />
+      <div className="absolute inset-0 opacity-[0.84]" style={PAPER_TILE_STYLE} />
+    </div>
+  );
+}
+
 const EXP_FOG_LATERAL_MASK =
   "linear-gradient(90deg, rgba(0,0,0,0.95) 0%, rgba(0,0,0,0.7) 14%, rgba(0,0,0,0.12) 28%, rgba(0,0,0,0.12) 72%, rgba(0,0,0,0.7) 86%, rgba(0,0,0,0.95) 100%)";
-const BOTTOM_HORIZON_MASK =
-  "linear-gradient(180deg, rgba(0,0,0,0) 0%, rgba(0,0,0,1) 14%, rgba(0,0,0,1) 82%, rgba(0,0,0,0) 100%)";
 const BOTTOM_WHITE_HANDOFF_BG =
   "linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.24) 28%, rgba(255, 255, 255, 0.68) 58%, rgba(255, 255, 255, 0.94) 84%, #FFFFFF 95%, #FFFFFF 100%)";
 
@@ -180,7 +216,6 @@ export default function StudioGalleryBackdrop({
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
-  const paperTileRef = useRef<HTMLDivElement | null>(null);
   const skySentinelRef = useRef<HTMLDivElement | null>(null);
   const skyCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
@@ -310,18 +345,17 @@ export default function StudioGalleryBackdrop({
       backdropEl: backdropRef.current,
       skySentinelEl,
       canvas,
-      getPaperTileEl: () => paperTileRef.current,
+      getPaperHostEl: () => backdropRef.current,
       paintQueue,
     });
     if (!controller) return;
 
     let skyIo: IntersectionObserver | null = null;
     let rootIo: IntersectionObserver | null = null;
-    // Acceleration off: SKY_ZONE_MASK hides everything below 56% of the sky box, so the sky loop only
-    // needs to run while that upper part is on screen. A marker spanning it is observed instead of
-    // the whole box (the other tiers keep observing the box, unchanged).
+    // Nothing of the sky shows below 56% of its box (SKY_ZONE_CLIP), so the sky loop only needs to
+    // run while that upper part is on screen. A marker spanning it is observed instead of the box.
     let skyMarker: HTMLDivElement | null = null;
-    if (skySentinelEl && getClientGpuTier() === "software") {
+    if (skySentinelEl) {
       skyMarker = document.createElement("div");
       skyMarker.setAttribute("aria-hidden", "true");
       skyMarker.style.cssText =
@@ -580,7 +614,7 @@ export default function StudioGalleryBackdrop({
       data-no-nested-scroll="true"
       className="pointer-events-auto relative z-[1] w-full overflow-x-clip bg-[#F7F4EC]"
     >
-      <style>{FOG_KEYFRAMES_CSS}</style>
+      <style>{FOG_KEYFRAMES_CSS + BAND_COVER_CSS}</style>
 
       {/* Continuous multi-zone natural atmosphere backdrop (pointer-events-none) */}
       <div
@@ -595,27 +629,13 @@ export default function StudioGalleryBackdrop({
         />
 
         {/* Lazy-baked seamless 256x256 *kōzo* mulberry washi paper fiber tile (0ms/frame) */}
-        <div
-          ref={paperTileRef}
-          className="absolute inset-0 z-0 opacity-[0.84]"
-          style={{
-            backgroundRepeat: "repeat",
-            backgroundSize: "256px 256px",
-            ...maskGradientStyle(PAPER_TILE_MASK),
-          }}
-        />
+        <div className="absolute inset-0 z-0 opacity-[0.84]" style={PAPER_TILE_STYLE} />
 
         {/* Zone 2 Animated Layer: Sticky 60 Hz DPR=1.0 Upper Sky Canvas2D (strictly behind hills, pauses before Recognition) */}
         <div
           ref={skySentinelRef}
           className="pointer-events-none absolute inset-x-0 top-0 z-[1] h-[38%] overflow-x-clip"
-          style={{
-            ...maskGradientStyle(SKY_ZONE_MASK),
-            maskRepeat: "no-repeat",
-            WebkitMaskRepeat: "no-repeat",
-            maskSize: "100% 100%",
-            WebkitMaskSize: "100% 100%",
-          }}
+          style={{ clipPath: SKY_ZONE_CLIP }}
         >
           <div className="sticky top-0 h-lvh w-full overflow-hidden">
             <canvas ref={skyCanvasRef} width={1} height={1} className="block h-full w-full" />
@@ -626,7 +646,6 @@ export default function StudioGalleryBackdrop({
         <div
           ref={seam1AnchorRef}
           className="pointer-events-none absolute inset-x-0 top-[24%] z-[2] h-[500px] -translate-y-1/2 overflow-hidden sm:h-[580px]"
-          style={maskGradientStyle(SEAM1_MASK)}
         >
           <div ref={seam1FarRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[56px] h-[440px] sm:h-[480px]">
             <StaticWatercolorCanvas paint={paintSeam1FarRidge} enabled={assetsReady} paintQueue={paintQueue} />
@@ -640,12 +659,12 @@ export default function StudioGalleryBackdrop({
           </div>
           <DriftingFogBand seed={9011} density={0.94} tone="kozo" enabled={assetsReady} paintQueue={paintQueue} className="bottom-[44px] h-[205px]" />
         </div>
+        <BandFadeCover band="seam1" />
 
         {/* Zone 3B: Outer-flank misty pine margins (~25%–61%, beside Experience) */}
         <div
           ref={expAnchorRef}
           className="pointer-events-none absolute inset-x-0 top-[25%] z-[2] hidden h-[36%] min-h-[580px] max-h-[780px] overflow-hidden lg:block"
-          style={maskGradientStyle(EXP_MARGIN_MASK)}
         >
           <div ref={expFarRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[48px] h-[76%] min-h-[430px]">
             <StaticWatercolorCanvas paint={paintExperienceMarginFar} enabled={assetsReady} paintQueue={paintQueue} />
@@ -664,12 +683,12 @@ export default function StudioGalleryBackdrop({
             style={maskGradientStyle(EXP_FOG_LATERAL_MASK)}
           />
         </div>
+        <BandFadeCover band="exp" />
 
         {/* Zone 3C: Lower mountain horizon (~60%–98%, cradling Recognition) */}
         <div
           ref={bottomAnchorRef}
           className="pointer-events-none absolute inset-x-0 bottom-[2%] z-[2] h-[38%] min-h-[580px] max-h-[700px] overflow-hidden"
-          style={maskGradientStyle(BOTTOM_HORIZON_MASK)}
         >
           <div ref={bottomFarRef} data-perf-null="gallery-mountains" className="sgb-parallax-layer absolute inset-x-0 top-[60px] h-[78%] min-h-[460px]">
             <StaticWatercolorCanvas paint={paintBottomFarRidge} enabled={assetsReady} paintQueue={paintQueue} />
@@ -683,6 +702,7 @@ export default function StudioGalleryBackdrop({
           </div>
           <DriftingFogBand seed={9511} density={0.94} tone="mist" enabled={assetsReady} paintQueue={paintQueue} className="bottom-[26px] h-[220px]" />
         </div>
+        <BandFadeCover band="bottom" />
 
         {/* Zone 4: Bottom handoff into editorial section (92% -> 100%, pure #FFFFFF seam) */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-[3] h-[180px] sm:h-[210px]">
