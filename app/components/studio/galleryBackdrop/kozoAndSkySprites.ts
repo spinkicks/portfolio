@@ -769,7 +769,13 @@ export interface SkyFrameMetrics {
   containerTop: number;
   containerHeight: number;
   skyZoneHeight: number;
+  /** The sky box's own height and the sky canvas's CSS height, both in CSS px (for the box's fade). */
+  skyBoxHeight: number;
+  canvasCssHeight: number;
 }
+
+/** Custom property on the backdrop root that carries the baked paper tile, for every element showing it. */
+export const PAPER_TILE_VAR = "--sgb-paper";
 
 export function createSkySpriteBank(): SkySpriteBank {
   return {
@@ -787,12 +793,12 @@ export function createSkySpriteBank(): SkySpriteBank {
  */
 export function enqueueKozoAndSkySprites(opts: {
   paintQueue: PaintQueue;
-  getPaperTileEl: () => HTMLDivElement | null;
+  getPaperHostEl: () => HTMLDivElement | null;
   bank: SkySpriteBank;
   isDisposed: () => boolean;
   onSpritesReady: () => void;
 }): () => void {
-  const { paintQueue, getPaperTileEl, bank, isDisposed, onSpritesReady } = opts;
+  const { paintQueue, getPaperHostEl, bank, isDisposed, onSpritesReady } = opts;
 
   // The paper tile is the gallery ground seen under the sky, the mountains
   // and the fog bands, so it is baked only when one of those layers is on
@@ -802,13 +808,13 @@ export function enqueueKozoAndSkySprites(opts: {
   const cancelKozo = paperUsed
     ? paintQueue.enqueue(() => {
         if (isDisposed()) return;
-        const paperEl = getPaperTileEl();
-        if (!paperEl || paperEl.style.backgroundImage) return;
+        const hostEl = getPaperHostEl();
+        if (!hostEl || hostEl.style.getPropertyValue(PAPER_TILE_VAR)) return;
         void getSharedKozoTileUrlAsync().then((tileUrl) => {
           if (isDisposed()) return;
-          const el = getPaperTileEl();
-          if (tileUrl && el && !el.style.backgroundImage) {
-            el.style.backgroundImage = `url("${tileUrl}")`;
+          const el = getPaperHostEl();
+          if (tileUrl && el && !el.style.getPropertyValue(PAPER_TILE_VAR)) {
+            el.style.setProperty(PAPER_TILE_VAR, `url("${tileUrl}")`);
           }
         });
       }, true)
@@ -1036,6 +1042,37 @@ export function renderSkyFrame(
     );
   }
   ctx.globalAlpha = 1;
+
+  // The sky box's fade, drawn here so the box needs no CSS mask (see SKY_ZONE_CLIP in
+  // StudioGalleryBackdrop.tsx): in over the top 6% of the box, out between 36% and 56%, nothing
+  // below. `stick` is how far down the box the sticky canvas sits.
+  const { skyBoxHeight, canvasCssHeight } = metrics;
+  if (skyBoxHeight > 0) {
+    const perCssPx = vh / Math.max(1, canvasCssHeight);
+    const stick = clamp(rawScroll, 0, Math.max(0, skyBoxHeight - canvasCssHeight));
+    ctx.globalCompositeOperation = "destination-in";
+    ctx.fillStyle = skyFadeGradient(ctx, -stick * perCssPx, (SKY_FADE_END * skyBoxHeight - stick) * perCssPx);
+    ctx.fillRect(0, 0, vw, vh);
+    ctx.globalCompositeOperation = "source-over";
+  }
+}
+
+const SKY_FADE_END = 0.56;
+const skyFadeCache = new WeakMap<CanvasRenderingContext2D, { y0: number; y1: number; gradient: CanvasGradient }>();
+
+/** The sky box's fade as a canvas gradient from the box's top (y0) to 56% of its height (y1); rebuilt only when they move. */
+function skyFadeGradient(ctx: CanvasRenderingContext2D, y0: number, y1: number): CanvasGradient {
+  let entry = skyFadeCache.get(ctx);
+  if (!entry || entry.y0 !== y0 || entry.y1 !== y1) {
+    const gradient = ctx.createLinearGradient(0, y0, 0, y1);
+    gradient.addColorStop(0, "rgba(0,0,0,0)");
+    gradient.addColorStop(0.06 / SKY_FADE_END, "#000");
+    gradient.addColorStop(0.36 / SKY_FADE_END, "#000");
+    gradient.addColorStop(1, "rgba(0,0,0,0)");
+    entry = { y0, y1, gradient };
+    skyFadeCache.set(ctx, entry);
+  }
+  return entry.gradient;
 }
 
 export interface SkyCanvasController {
@@ -1054,10 +1091,10 @@ export function createSkyCanvasController(opts: {
   backdropEl: HTMLDivElement | null;
   skySentinelEl: HTMLDivElement | null;
   canvas: HTMLCanvasElement;
-  getPaperTileEl: () => HTMLDivElement | null;
+  getPaperHostEl: () => HTMLDivElement | null;
   paintQueue: PaintQueue;
 }): SkyCanvasController | null {
-  const { rootEl, backdropEl, skySentinelEl, canvas, getPaperTileEl, paintQueue } = opts;
+  const { rootEl, backdropEl, skySentinelEl, canvas, getPaperHostEl, paintQueue } = opts;
   // `?without=gallery-sky` (P0-05): no context and no sky loop; the fog pause
   // toggling and the paper tile below still run.
   const skyEnabled = layerEnabled("gallery-sky");
@@ -1078,6 +1115,8 @@ export function createSkyCanvasController(opts: {
   let lastFrameMs = 0;
   const tickProbe = loopProbe({ id: "gallery-sky:tick", layer: "gallery-sky" });
   let elapsedSec = 0;
+  // The canvas's CSS height (`h-lvh`), reported by the ResizeObserver below; 0 until its first report.
+  let canvasCssHeight = 0;
 
   // Cached layout metrics (measured only on mount, resize, & observer wake -> 0 DOM reads in RAF/scroll)
   const metrics: SkyFrameMetrics = {
@@ -1087,6 +1126,8 @@ export function createSkyCanvasController(opts: {
     containerTop: 0,
     containerHeight: 1600,
     skyZoneHeight: 900,
+    skyBoxHeight: 0,
+    canvasCssHeight: 900,
   };
 
   const syncFogPauseState = () => {
@@ -1110,9 +1151,12 @@ export function createSkyCanvasController(opts: {
     if (skySentinelEl) {
       skyRect = skySentinelEl.getBoundingClientRect();
       metrics.skyZoneHeight = Math.max(metrics.vh, skyRect.height || skySentinelEl.offsetHeight);
+      metrics.skyBoxHeight = skyRect.height;
     } else {
       metrics.skyZoneHeight = metrics.containerHeight;
+      metrics.skyBoxHeight = 0;
     }
+    metrics.canvasCssHeight = canvasCssHeight || metrics.vh;
 
     const targetW = Math.round(metrics.vw * metrics.dpr);
     const targetH = Math.round(metrics.vh * metrics.dpr);
@@ -1208,7 +1252,7 @@ export function createSkyCanvasController(opts: {
 
   const cancelAssets = enqueueKozoAndSkySprites({
     paintQueue,
-    getPaperTileEl,
+    getPaperHostEl,
     bank,
     isDisposed: () => disposed,
     onSpritesReady: () => {
@@ -1266,8 +1310,14 @@ export function createSkyCanvasController(opts: {
 
   let ro: ResizeObserver | null = null;
   if (typeof ResizeObserver !== "undefined") {
-    ro = new ResizeObserver(handleMeasureAndRepaint);
+    ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === canvas) canvasCssHeight = entry.contentRect.height;
+      }
+      handleMeasureAndRepaint();
+    });
     ro.observe(rootEl);
+    ro.observe(canvas);
   }
 
   window.addEventListener("scroll", onScroll, { passive: true });

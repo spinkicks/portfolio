@@ -3,7 +3,7 @@
   "files": {
     "app/components/studio/CloudShader.tsx": {
       "willChange": 0,
-      "mask": 4,
+      "mask": 3,
       "backdrop": 0,
       "filterBlur": 0,
       "infiniteAnimation": 0
