@@ -40,31 +40,31 @@
   },
   "js": {
     "all-static-js": {
-      "measured": 770220,
+      "measured": 805790,
       "budget": 808960
     },
     "initial": {
-      "measured": 287812,
+      "measured": 281228,
       "budget": 289792
     },
     "on-demand:perf-api": {
-      "measured": 3604,
+      "measured": 3780,
       "budget": 4096
     },
     "on-demand:perf-contexts": {
-      "measured": 6067,
+      "measured": 6346,
       "budget": 7168
     },
     "on-demand:perf-worker-api": {
-      "measured": 2463,
+      "measured": 2566,
       "budget": 3072
     },
     "on-demand:test-hooks-api": {
-      "measured": 1111,
+      "measured": 1163,
       "budget": 2048
     },
     "studio-total": {
-      "measured": 554830,
+      "measured": 566474,
       "budget": 582656
     },
     "three": {
@@ -72,35 +72,35 @@
       "budget": 153600
     },
     "worker-entry-total": {
-      "measured": 125280,
+      "measured": 128438,
       "budget": 132096
     },
     "worker:arena": {
-      "measured": 22116,
+      "measured": 23109,
       "budget": 23552
     },
     "worker:face": {
-      "measured": 13422,
+      "measured": 13065,
       "budget": 14336
     },
     "worker:face-sw": {
-      "measured": 15728,
-      "budget": 17408
+      "measured": 15376,
+      "budget": 16384
     },
     "worker:koi": {
-      "measured": 18017,
+      "measured": 19034,
       "budget": 19456
     },
     "worker:mineral": {
-      "measured": 12995,
-      "budget": 14336
+      "measured": 12644,
+      "budget": 13312
     },
     "worker:monolith": {
-      "measured": 36961,
+      "measured": 37537,
       "budget": 38912
     },
     "worker:wind": {
-      "measured": 16207,
+      "measured": 17402,
       "budget": 17408
     }
   },
@@ -122,6 +122,36 @@
       "bytes": 481280,
       "width": 1200,
       "height": 1800
+    },
+    "public/footer/alpine-day.jpg": {
+      "measured": 241291,
+      "bytes": 253952,
+      "width": 1344,
+      "height": 756
+    },
+    "public/footer/alpine-masks.png": {
+      "measured": 267908,
+      "bytes": 281600,
+      "width": 1344,
+      "height": 756
+    },
+    "public/footer/alpine-night.jpg": {
+      "measured": 255457,
+      "bytes": 268288,
+      "width": 1344,
+      "height": 756
+    },
+    "public/footer/alpine-sky-day.jpg": {
+      "measured": 126709,
+      "bytes": 133120,
+      "width": 1344,
+      "height": 756
+    },
+    "public/footer/alpine-sky-night.jpg": {
+      "measured": 135791,
+      "bytes": 143360,
+      "width": 1344,
+      "height": 756
     },
     "public/hero/d02/far-mountains.webp": {
       "measured": 36322,
@@ -156,7 +186,7 @@
       "bytes": 1024
     },
     "public/icons/linkedin.svg": {
-      "measured": 668,
+      "measured": 666,
       "bytes": 1024
     },
     "public/icons/x.svg": {

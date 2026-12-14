@@ -370,10 +370,10 @@ export default function MonumentRidgelineFooter() {
           }}
         />
 
-        {/* 1:1 monument.tv 6-vertex mountain-ridge polygonal reveal anchored to bottom half */}
+        {/* 1:1 monument.tv 6-vertex mountain-ridge polygonal reveal anchored to bottom edge */}
         <div
           ref={clipRef}
-          className="absolute inset-x-0 bottom-0 z-10 h-[50lvh] min-h-[360px] max-h-[520px] w-full border-t border-[#14211a]/10 bg-[#f3f8f5] will-change-[clip-path]"
+          className="absolute inset-x-0 bottom-0 z-10 h-[340px] sm:h-[clamp(374px,32vw,462px)] sm:min-h-[374px] max-h-[462px] w-full border-t border-[#14211a]/10 bg-[#14211a] will-change-[clip-path]"
           style={{
             clipPath: INITIAL_POLYGON,
             visibility: "hidden",
