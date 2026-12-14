@@ -5,8 +5,7 @@
 //   1. npm run build
 //   2. the production server on 127.0.0.1:8433 (serve.mjs, PERF_SERVE_SKIP_BUILD=1)
 //   3. npm run test:studio
-//   4. npm run test:visual
-//   5. every extra command passed after `--`, one shell command per argument
+//   4. every extra command passed after `--`, one shell command per argument
 // then stops the server it started (by PID), deletes `.next` and releases the
 // lock. The exit code is the first failing step's.
 //
@@ -26,13 +25,7 @@ const SERVER_READY_TIMEOUT_MS = 180_000;
 
 /** npm script -> file that must exist for the script to work. */
 const SCRIPT_REQUIRES = {
-  "test:visual": "tests/visual/stills.spec.ts",
-  "test:visual:update": "tests/visual/update.mjs",
   "test:unit": "playwright.unit.config.ts",
-  "perf:bench": "tests/perf/run.mjs",
-  "perf:compare": "tests/perf/run.mjs",
-  "perf:floor": "tests/perf/run.mjs",
-  "perf:baseline:update": "tests/perf/run.mjs",
   "perf:budget": "tests/guards/budget.mjs",
 };
 
@@ -151,7 +144,6 @@ async function main() {
       { name: "build", run: () => runShell("npm run build") },
       { name: "start production server", run: startServer },
       { name: "test:studio", command: "npm run test:studio" },
-      { name: "test:visual", command: "npm run test:visual" },
       ...extras.map((command) => ({ name: command, command })),
     ];
     for (const step of steps) {

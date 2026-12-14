@@ -24,10 +24,10 @@ import {
   type TestHooks,
 } from "./testHooksCore";
 
-/** Matches when any hook parameter is in the query string. */
-// The switches' state, for readers outside the studio layers (`perfReport.ts`).
+// The switches' state, for readers outside the studio layers.
 export { HOOKS };
 
+/** Matches when any hook parameter is in the query string. */
 const HOOK_PARAM_RE = /[?&](freeze|seed|only|without|null|tier)=/;
 
 const layers = (raw: string | null): Set<string> | null =>

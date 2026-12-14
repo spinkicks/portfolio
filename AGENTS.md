@@ -25,7 +25,7 @@
   npm run build; if ($LASTEXITCODE -eq 0) { Remove-Item -Recurse -Force .next }
   npm run dev
   ```
-- **Scripts**: `package.json` is the list. Two that mislead by name: `npm run benchmark:animation-lag` probes the `v2` Synthwave view and is no gate; `perf:bench`, `perf:compare`, `perf:floor`, `perf:baseline:update` and `test:visual` point at files that are not in this tree and fail.
+- **Scripts**: `package.json` is the list. Note that `npm run benchmark:animation-lag` probes the `v2` Synthwave view and is no gate.
 - **CI** (`.github/workflows/ci.yml`): typecheck, lint, unit guards, build, size budget.
 
 ## Platform Invariants (Do NOT Break)

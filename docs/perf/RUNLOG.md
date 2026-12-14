@@ -1,6 +1,6 @@
 # Run log
 
-Where the run stands. The orchestrator keeps this current; proofs for each task are in [`proofs/`](proofs/), held items in `held/`.
+Where the run stands. Each row records the cause, numbers before and after, checks run, and what remains open.
 
 "Verified" means a second agent re-ran the checks from a clean checkout and tried to break the work.
 
