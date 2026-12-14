@@ -1,34 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="David Ordonez Editorial Monogram">
-  <defs>
-    <linearGradient id="obs" x1="8" y1="4" x2="58" y2="62" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#19202C"/>
-      <stop offset="50%" stop-color="#0F131A"/>
-      <stop offset="100%" stop-color="#090C12"/>
-    </linearGradient>
-  </defs>
-
-  <!-- Full-bleed edge-to-edge obsidian architectural tile -->
-  <rect x="0" y="0" width="64" height="64" rx="14" fill="url(#obs)"/>
-
-  <!-- Optically centered calligraphic editorial D in warm alabaster (#F8F6F0) -->
-  <path fill="#F8F6F0" fill-rule="evenodd" d="
-    M 17.2 14.2
-    L 30.8 14.2
-    C 41.8 14.2 47.6 21.1 47.6 32.0
-    C 47.6 42.9 41.8 49.8 30.8 49.8
-    L 17.2 49.8
-    L 17.2 48.3
-    C 20.6 48.0 21.8 46.6 21.8 43.0
-    L 21.8 21.0
-    C 21.8 17.4 20.6 16.0 17.2 15.7
-    Z
-
-    M 26.8 17.2
-    L 26.8 46.8
-    C 27.8 47.1 29.1 47.2 30.5 47.2
-    C 37.4 47.2 40.6 41.4 40.6 32.0
-    C 40.6 22.6 37.4 16.8 30.5 16.8
-    C 29.1 16.8 27.8 16.9 26.8 17.2
-    Z
-  "/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="David Ordonez">
+  <rect width="64" height="64" fill="#0F0E0D"/>
+  <path fill="#FAFAF9" d="M14.95 51.00L14.95 50.42L16.16 49.96Q18.01 49.22 18.01 47.03L18.01 16.97Q18.01 14.67 16.16 14.04L14.95 13.58L14.95 13.00L30.15 13.00Q36.26 13.00 40.66 15.27Q45.07 17.55 47.46 21.78Q49.85 26.01 49.85 31.94Q49.85 37.99 47.25 42.25Q44.66 46.51 40.03 48.75Q35.39 51.00 29.12 51.00ZM26.64 49.85L29.12 49.85Q33.26 49.85 35.80 48.21Q38.33 46.57 39.51 42.68Q40.69 38.79 40.69 32.00Q40.69 25.21 39.51 21.32Q38.33 17.43 35.85 15.79Q33.38 14.15 29.35 14.15L26.64 14.15Z"/>
 </svg>
