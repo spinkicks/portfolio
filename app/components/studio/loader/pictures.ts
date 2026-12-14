@@ -43,10 +43,10 @@ export const PICTURE_WIDTHS = [420, 840, 1260] as const;
 export const PICTURE_SIZES =
   "(max-width: 767px) min(64vw, 320px), clamp(240px, 22vw, 420px)";
 /**
- * Each picture stays this long (decision O17: half a second; it was 1.5 s). The Hero background
+ * Each picture stays this long (0.75 s; updated from 0.5 s in O17). The Hero background
  * that ends the sequence takes one such slot too: see `HOLD_MS` in `reveal.ts`.
  */
-export const PICTURE_DWELL_MS = 500;
+export const PICTURE_DWELL_MS = 750;
 
 const url = (stem: string, width: number, ext: "avif" | "webp") =>
   `/loader/${stem}-${width}.${ext}`;

@@ -193,9 +193,9 @@ test.describe("loader", () => {
       cut: performance.getEntriesByName("loader:cut")[0]?.startTime,
       expand: performance.getEntriesByName("loader:expand-start")[0]?.startTime,
     }));
-    // The pictures flip on every visit, so the cut waits for the picture on screen to finish its half second: up to 500 ms
+    // The pictures flip on every visit, so the cut waits for the picture on screen to finish its 750 ms slot: up to 750 ms
     // after 60. Without a hold the cut and the start of the expansion are the same moment.
-    expect(marks.cut! - marks.sixty!).toBeLessThan(560);
+    expect(marks.cut! - marks.sixty!).toBeLessThan(820);
     expect(Math.abs(marks.expand! - marks.cut!)).toBeLessThan(50);
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
@@ -206,7 +206,7 @@ test.describe("loader", () => {
     expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
   });
 
-  test("pictures change every half second, and the Hero background takes the next slot and holds it before the expansion", async ({
+  test("pictures change every 0.75 s, and the Hero background takes the next slot and holds it before the expansion", async ({
     page,
   }) => {
     test.setTimeout(120_000);
@@ -259,15 +259,15 @@ test.describe("loader", () => {
     );
     expect(cuts.length).toBe(1);
     const cut = cuts[0];
-    // Every picture gets its full half second, the one on screen when the counter reached 60 included.
-    for (let i = 1; i < pictures.length; i++) expect(pictures[i] - pictures[i - 1]).toBeGreaterThanOrEqual(480);
-    expect(cut - pictures[pictures.length - 1]).toBeGreaterThanOrEqual(480);
+    // Every picture gets its full 750 ms slot, the one on screen when the counter reached 60 included.
+    for (let i = 1; i < pictures.length; i++) expect(pictures[i] - pictures[i - 1]).toBeGreaterThanOrEqual(720);
+    expect(cut - pictures[pictures.length - 1]).toBeGreaterThanOrEqual(720);
     // The cut comes on the next beat after 60, not at once and not seconds later.
     expect(sixty).toBeLessThanOrEqual(cut);
     expect(cut - sixty).toBeLessThan(1_500);
-    // The Hero background holds one slot (500 ms), then the expansion (1100 ms).
-    expect(end - cut).toBeGreaterThanOrEqual(1_580);
-    expect(end - cut).toBeLessThan(2_300);
+    // The Hero background holds one slot (750 ms), then the expansion (1100 ms).
+    expect(end - cut).toBeGreaterThanOrEqual(1_820);
+    expect(end - cut).toBeLessThan(2_600);
   });
 
   test("koi and terrarium are readiness items: the reveal does not start while either is open", async ({ page }) => {
@@ -494,10 +494,10 @@ test.describe("loader", () => {
       expect(m["loader:sixty"]).toBeLessThanOrEqual(m["loader:cut"]);
       expect(m["loader:cut"]).toBeLessThanOrEqual(m["loader:expand-start"]); // the same task, so the same millisecond is possible
       expect(m["loader:expand-start"]).toBeLessThan(m["loader:end"]);
-      // 500 ms hold (one picture slot) plus 1100 ms expansion after the cut.
-      expect(m["loader:end"] - m["loader:cut"]).toBeGreaterThanOrEqual(1_500);
-      expect(m["loader:end"] - m["loader:cut"]).toBeLessThan(2_200);
-      // The cut waits for the picture on screen to finish its half second, never longer.
+      // 750 ms hold (one picture slot) plus 1100 ms expansion after the cut.
+      expect(m["loader:end"] - m["loader:cut"]).toBeGreaterThanOrEqual(1_750);
+      expect(m["loader:end"] - m["loader:cut"]).toBeLessThan(2_500);
+      // The cut waits for the picture on screen to finish its 750 ms slot, never longer.
       expect(m["loader:cut"] - m["loader:sixty"]).toBeLessThan(1_500);
       // The loader's length is not a goal (decision O15): this bound only catches a loader that hangs.
       expect(m["loader:end"] - m["loader:start"]).toBeLessThan(20_000);
@@ -739,7 +739,7 @@ test.describe("expansion", () => {
       await page.evaluate(() => {
         document.getAnimations().forEach((a) => {
           a.pause();
-          a.currentTime = 500 + 1100;
+          a.currentTime = 750 + 1100;
         });
       });
       await page.waitForTimeout(400);
