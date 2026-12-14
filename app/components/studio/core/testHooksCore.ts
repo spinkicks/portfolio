@@ -33,7 +33,7 @@ export const NULL_FILL = "#808080";
 /** `NULL_FILL` as normalized RGB, for `gl.clearColor`. */
 export const NULL_RGB = 128 / 255;
 
-/** Inert until `setHooks` (read by `perfReport.ts` through `testHooks.ts`). */
+/** Inert until `setHooks`. */
 export let HOOKS: TestHooks = {
   freezeMs: null,
   seed: null,

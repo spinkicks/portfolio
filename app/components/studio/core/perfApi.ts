@@ -19,15 +19,6 @@ const S = perfState;
 let tracker: ContextTracker;
 let syncMissing: Thread[] = [];
 const loaf = { count: 0, maxMs: 0 };
-/** Overlay mode only: [end, duration] of long animation frames, for the panel's "last 5 s" figure. */
-let loafRecent: [number, number][] | null = PERF_MODE === "overlay" ? [] : null;
-/** Worst long animation frame that ended within the last `windowMs`, or null (overlay mode). */
-function recentLoafMs(windowMs: number): number | null {
-  const now = performance.now();
-  if (!loafRecent) return null;
-  loafRecent = loafRecent.filter(([end]) => now - end <= windowMs);
-  return loafRecent.length ? Math.max(...loafRecent.map(([, ms]) => ms)) : null;
-}
 /** Live listeners by `"<type>|<passive>|<target>"` (added − removed). */
 const listenerCounts: Record<string, number> = {};
 const listenerIds = new WeakMap<object, number>();
@@ -245,7 +236,6 @@ function reset(): void {
   S.tasks = [];
   loaf.count = 0;
   loaf.maxMs = 0;
-  if (loafRecent) loafRecent = [];
   for (const record of S.workers) {
     record.latest = null;
     record.timerSentAt = [];
@@ -372,8 +362,7 @@ function snapshot() {
     loaf: { ...loaf },
     /**
      * Read when accessed: `document.getAnimations()` brings style up to date,
-     * which costs a style recalculation while the page is still loading. The
-     * overlay's 1 Hz snapshot never reads it (P0-04 follow-up).
+     * which costs a style recalculation while the page is still loading.
      */
     get cssAnimations() {
       return cssAnimationStats();
@@ -396,11 +385,6 @@ function observeLoaf() {
       for (const entry of list.getEntries()) {
         loaf.count++;
         if (entry.duration > loaf.maxMs) loaf.maxMs = entry.duration;
-        if (loafRecent) {
-          const end = entry.startTime + entry.duration;
-          loafRecent = loafRecent.filter(([e]) => end - e <= 60_000);
-          loafRecent.push([end, entry.duration]);
-        }
       }
     }).observe({ type: "long-animation-frame", buffered: true });
   } catch {
@@ -431,14 +415,4 @@ export function startPerfApi(api: Record<string, unknown>): void {
   S.emit = handle;
   observeLoaf(); // buffered: entries from before this point are included
   Object.assign(api, { snapshot, reset, sync, debug });
-  // P0-04: the diagnostics overlay, only with `?perf` (never `?perf=headless`), after DOMContentLoaded.
-  if (PERF_MODE === "overlay") {
-    const mount = () =>
-      void import("./perfOverlay").then(
-        (m) => m.mountPerfOverlay(api as unknown as PerfApi, recentLoafMs),
-        (cause) => console.warn("[perf] perfOverlay failed to load", cause)
-      );
-    if (document.readyState === "loading") listenNative(document, "DOMContentLoaded", mount);
-    else mount();
-  }
 }
