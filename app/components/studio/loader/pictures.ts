@@ -1,7 +1,7 @@
 /**
  * Loader pictures (DESIGN "Pictures", task P3-03).
  *
- * The eight generated landscape pictures, in loop order, served as
+ * The eight landscape photographs (Unsplash License), in loop order, served as
  * `public/loader/<nn>-<slug>-<width>.avif` and `.webp` at 420, 840 and 1260 px
  * wide (already encoded at the served sizes by `tools/loader-pictures.mjs`).
  * `LOADER_PICTURE_STEMS` is the one list that decides which manifest pictures the

@@ -96,36 +96,39 @@
         "width": 1920,
         "height": 1080
       },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
+      "unsplash": {
+        "id": "1527pjeb6jg",
+        "photographer": "Sam Ferrara",
+        "url": "https://unsplash.com/photos/aerial-photo-of-foggy-mountains-1527pjeb6jg",
+        "license": "Unsplash License"
       },
       "avif": {
-        "quality": 88,
-        "bitdepth": 8
+        "quality": 81,
+        "bitdepth": 8,
+        "budget840Bytes": 37500
       },
       "webp": {
-        "quality": 90,
+        "quality": 86,
         "budget840Bytes": 37500
       },
       "files": {
         "420": {
           "width": 420,
           "height": 236,
-          "avifBytes": 11366,
-          "webpBytes": 11736
+          "avifBytes": 12477,
+          "webpBytes": 11840
         },
         "840": {
           "width": 840,
           "height": 473,
-          "avifBytes": 36016,
-          "webpBytes": 37262
+          "avifBytes": 37239,
+          "webpBytes": 35110
         },
         "1260": {
           "width": 1260,
           "height": 709,
-          "avifBytes": 65975,
-          "webpBytes": 72242
+          "avifBytes": 71732,
+          "webpBytes": 66526
         }
       }
     },
@@ -337,140 +340,60 @@
     {
       "order": 9,
       "slug": "forest-tall-trees",
-      "source": "09-forest-tall-trees.webp",
+      "source": "09-forest-tall-trees.png",
       "sourceSize": {
         "width": 1920,
         "height": 1080
       },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
+      "unsplash": {
+        "id": "SrASYZZpyjw",
+        "photographer": "Kyle Glenn",
+        "url": "https://unsplash.com/photos/green-leafed-pine-trees-SrASYZZpyjw",
+        "license": "Unsplash License"
       },
       "avif": {
-        "quality": 50,
+        "quality": 86,
         "bitdepth": 8,
         "budget840Bytes": 60000
       },
       "webp": {
-        "quality": 57,
+        "quality": 92,
         "budget840Bytes": 60000
       },
       "files": {
         "420": {
           "width": 420,
           "height": 236,
-          "avifBytes": 15515,
-          "webpBytes": 16296
+          "avifBytes": 15020,
+          "webpBytes": 16498
         },
         "840": {
           "width": 840,
           "height": 473,
-          "avifBytes": 58472,
-          "webpBytes": 59626
+          "avifBytes": 55364,
+          "webpBytes": 57668
         },
         "1260": {
           "width": 1260,
           "height": 709,
-          "avifBytes": 109538,
-          "webpBytes": 116934
+          "avifBytes": 136551,
+          "webpBytes": 135832
         }
       }
     },
     {
       "order": 10,
       "slug": "mossy-rocks",
-      "source": "10-mossy-rocks.webp",
+      "source": "10-mossy-rocks.png",
       "sourceSize": {
         "width": 1920,
         "height": 1080
       },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
-      },
-      "avif": {
-        "quality": 40,
-        "bitdepth": 8,
-        "budget840Bytes": 60000
-      },
-      "webp": {
-        "quality": 28,
-        "budget840Bytes": 60000
-      },
-      "files": {
-        "420": {
-          "width": 420,
-          "height": 236,
-          "avifBytes": 16748,
-          "webpBytes": 16488
-        },
-        "840": {
-          "width": 840,
-          "height": 473,
-          "avifBytes": 59976,
-          "webpBytes": 59572
-        },
-        "1260": {
-          "width": 1260,
-          "height": 709,
-          "avifBytes": 109396,
-          "webpBytes": 113666
-        }
-      }
-    },
-    {
-      "order": 11,
-      "slug": "birch-grove",
-      "source": "11-birch-grove.webp",
-      "sourceSize": {
-        "width": 1920,
-        "height": 1080
-      },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
-      },
-      "avif": {
-        "quality": 42,
-        "bitdepth": 8,
-        "budget840Bytes": 60000
-      },
-      "webp": {
-        "quality": 36,
-        "budget840Bytes": 60000
-      },
-      "files": {
-        "420": {
-          "width": 420,
-          "height": 236,
-          "avifBytes": 15823,
-          "webpBytes": 15612
-        },
-        "840": {
-          "width": 840,
-          "height": 473,
-          "avifBytes": 57900,
-          "webpBytes": 59522
-        },
-        "1260": {
-          "width": 1260,
-          "height": 709,
-          "avifBytes": 108685,
-          "webpBytes": 115342
-        }
-      }
-    },
-    {
-      "order": 12,
-      "slug": "waterfall-ravine",
-      "source": "12-waterfall-ravine.webp",
-      "sourceSize": {
-        "width": 1920,
-        "height": 1080
-      },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
+      "unsplash": {
+        "id": "A4W3EwylWZo",
+        "photographer": "Griffin Quinn",
+        "url": "https://unsplash.com/photos/a-forest-with-trees-A4W3EwylWZo",
+        "license": "Unsplash License"
       },
       "avif": {
         "quality": 40,
@@ -485,104 +408,196 @@
         "420": {
           "width": 420,
           "height": 236,
-          "avifBytes": 15016,
-          "webpBytes": 15758
+          "avifBytes": 15528,
+          "webpBytes": 15760
         },
         "840": {
           "width": 840,
           "height": 473,
-          "avifBytes": 57822,
-          "webpBytes": 59386
+          "avifBytes": 58586,
+          "webpBytes": 59438
         },
         "1260": {
           "width": 1260,
           "height": 709,
-          "avifBytes": 106927,
-          "webpBytes": 116226
+          "avifBytes": 120650,
+          "webpBytes": 120744
+        }
+      }
+    },
+    {
+      "order": 11,
+      "slug": "birch-grove",
+      "source": "11-birch-grove.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "unsplash": {
+        "id": "d1m1OSxhDCw",
+        "photographer": "Annie Spratt",
+        "url": "https://unsplash.com/photos/a-forest-filled-with-lots-of-tall-trees-d1m1OSxhDCw",
+        "license": "Unsplash License"
+      },
+      "avif": {
+        "quality": 43,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 39,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 19451,
+          "webpBytes": 19482
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 56789,
+          "webpBytes": 59184
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 95361,
+          "webpBytes": 105838
+        }
+      }
+    },
+    {
+      "order": 12,
+      "slug": "waterfall-ravine",
+      "source": "12-waterfall-ravine.png",
+      "sourceSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "unsplash": {
+        "id": "SqrZCO21V-Y",
+        "photographer": "John Thomas",
+        "url": "https://unsplash.com/photos/a-small-waterfall-in-the-middle-of-a-forest-SqrZCO21V-Y",
+        "license": "Unsplash License"
+      },
+      "avif": {
+        "quality": 45,
+        "bitdepth": 8,
+        "budget840Bytes": 60000
+      },
+      "webp": {
+        "quality": 48,
+        "budget840Bytes": 60000
+      },
+      "files": {
+        "420": {
+          "width": 420,
+          "height": 236,
+          "avifBytes": 13762,
+          "webpBytes": 14452
+        },
+        "840": {
+          "width": 840,
+          "height": 473,
+          "avifBytes": 57554,
+          "webpBytes": 59736
+        },
+        "1260": {
+          "width": 1260,
+          "height": 709,
+          "avifBytes": 127114,
+          "webpBytes": 131540
         }
       }
     },
     {
       "order": 13,
       "slug": "alpine-wildflowers",
-      "source": "13-alpine-wildflowers.webp",
+      "source": "13-alpine-wildflowers.png",
       "sourceSize": {
         "width": 1920,
         "height": 1080
       },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
+      "unsplash": {
+        "id": "h6AB1VJm1yU",
+        "photographer": "Wojciech Wyszkowski",
+        "url": "https://unsplash.com/photos/majestic-mountains-rise-above-a-vibrant-field-of-yellow-flowers-h6AB1VJm1yU",
+        "license": "Unsplash License"
       },
       "avif": {
-        "quality": 40,
+        "quality": 64,
         "bitdepth": 8,
         "budget840Bytes": 60000
       },
       "webp": {
-        "quality": 37,
+        "quality": 77,
         "budget840Bytes": 60000
       },
       "files": {
         "420": {
           "width": 420,
           "height": 236,
-          "avifBytes": 14501,
-          "webpBytes": 15678
+          "avifBytes": 19229,
+          "webpBytes": 20102
         },
         "840": {
           "width": 840,
           "height": 473,
-          "avifBytes": 56464,
-          "webpBytes": 58632
+          "avifBytes": 58676,
+          "webpBytes": 58920
         },
         "1260": {
           "width": 1260,
           "height": 709,
-          "avifBytes": 103770,
-          "webpBytes": 114698
+          "avifBytes": 109230,
+          "webpBytes": 106424
         }
       }
     },
     {
       "order": 14,
       "slug": "rocky-coast",
-      "source": "14-rocky-coast.webp",
+      "source": "14-rocky-coast.png",
       "sourceSize": {
         "width": 1920,
         "height": 1080
       },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
+      "unsplash": {
+        "id": "XJfHMPJ0e-g",
+        "photographer": "Ian Schneider",
+        "url": "https://unsplash.com/photos/rocky-coastline-with-blue-ocean-XJfHMPJ0e-g",
+        "license": "Unsplash License"
       },
       "avif": {
-        "quality": 65,
+        "quality": 69,
         "bitdepth": 8,
         "budget840Bytes": 60000
       },
       "webp": {
-        "quality": 81,
+        "quality": 80,
         "budget840Bytes": 60000
       },
       "files": {
         "420": {
           "width": 420,
           "height": 236,
-          "avifBytes": 17383,
-          "webpBytes": 17394
+          "avifBytes": 17282,
+          "webpBytes": 17096
         },
         "840": {
           "width": 840,
           "height": 473,
-          "avifBytes": 58795,
-          "webpBytes": 59060
+          "avifBytes": 57842,
+          "webpBytes": 58838
         },
         "1260": {
           "width": 1260,
           "height": 709,
-          "avifBytes": 105158,
-          "webpBytes": 110500
+          "avifBytes": 112123,
+          "webpBytes": 117010
         }
       }
     },
@@ -631,42 +646,44 @@
     {
       "order": 16,
       "slug": "snow-pines",
-      "source": "16-snow-pines.webp",
+      "source": "16-snow-pines.png",
       "sourceSize": {
         "width": 1920,
         "height": 1080
       },
-      "generatorNativeSize": {
-        "width": 1672,
-        "height": 941
+      "unsplash": {
+        "id": "z8OA6hXYg10",
+        "photographer": "iuliu illes",
+        "url": "https://unsplash.com/photos/a-snowy-landscape-with-trees-and-snow-covered-ground-z8OA6hXYg10",
+        "license": "Unsplash License"
       },
       "avif": {
-        "quality": 51,
+        "quality": 76,
         "bitdepth": 8,
         "budget840Bytes": 60000
       },
       "webp": {
-        "quality": 67,
+        "quality": 87,
         "budget840Bytes": 60000
       },
       "files": {
         "420": {
           "width": 420,
           "height": 236,
-          "avifBytes": 18150,
-          "webpBytes": 18292
+          "avifBytes": 15614,
+          "webpBytes": 15438
         },
         "840": {
           "width": 840,
           "height": 473,
-          "avifBytes": 57203,
-          "webpBytes": 59726
+          "avifBytes": 58182,
+          "webpBytes": 59134
         },
         "1260": {
           "width": 1260,
           "height": 709,
-          "avifBytes": 95349,
-          "webpBytes": 108002
+          "avifBytes": 123884,
+          "webpBytes": 126980
         }
       }
     }
