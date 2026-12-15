@@ -1,18 +1,25 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import StudioSite from "./components/studio/StudioSite";
+import {
+  startSecretAudio,
+  useSecretTrigger,
+  type SecretAudioHandle,
+} from "./components/secret/useSecretTrigger";
 
 const loadMainSite = () => import("./components/MainSite");
 const loadTerminalSite = () => import("./components/terminal/TerminalSite");
 const loadV0Site = () => import("./components/v0/V0Site");
+const loadSecretStage = () => import("./components/secret/MlgGubbyStage");
 
 const MainSite = dynamic(loadMainSite, { ssr: false });
 const TerminalSite = dynamic(loadTerminalSite, { ssr: false });
 const V0Site = dynamic(loadV0Site, { ssr: false });
+const SecretStage = dynamic(loadSecretStage, { ssr: false });
 
-type PortfolioView = "studio" | "synthwave" | "terminal" | "v0";
+type PortfolioView = "studio" | "synthwave" | "terminal" | "v0" | "secret";
 
 function resetWindowScroll() {
   window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -24,14 +31,27 @@ function resetWindowScroll() {
  */
 export default function Home() {
   const [view, setView] = useState<PortfolioView>("studio");
+  const [studioCurtainOpen, setStudioCurtainOpen] = useState(false);
+  const [skipStudioLoader, setSkipStudioLoader] = useState(false);
   const [loadingView, setLoadingView] = useState<
-    Exclude<PortfolioView, "studio"> | null
+    Exclude<PortfolioView, "studio" | "secret"> | null
   >(null);
+  const secretAudioRef = useRef<SecretAudioHandle | null>(null);
+
+  const disposeSecretAudio = useCallback(() => {
+    secretAudioRef.current?.dispose();
+    secretAudioRef.current = null;
+  }, []);
+
+  useEffect(() => disposeSecretAudio, [disposeSecretAudio]);
 
   const openSynthwave = useCallback(async () => {
+    disposeSecretAudio();
     setLoadingView("synthwave");
     try {
       await loadMainSite();
+      setStudioCurtainOpen(false);
+      setSkipStudioLoader(false);
       setView("synthwave");
       resetWindowScroll();
     } catch {
@@ -39,12 +59,15 @@ export default function Home() {
     } finally {
       setLoadingView(null);
     }
-  }, []);
+  }, [disposeSecretAudio]);
 
   const openTerminal = useCallback(async () => {
+    disposeSecretAudio();
     setLoadingView("terminal");
     try {
       await loadTerminalSite();
+      setStudioCurtainOpen(false);
+      setSkipStudioLoader(false);
       setView("terminal");
       resetWindowScroll();
     } catch {
@@ -52,12 +75,15 @@ export default function Home() {
     } finally {
       setLoadingView(null);
     }
-  }, []);
+  }, [disposeSecretAudio]);
 
   const openV0 = useCallback(async () => {
+    disposeSecretAudio();
     setLoadingView("v0");
     try {
       await loadV0Site();
+      setStudioCurtainOpen(false);
+      setSkipStudioLoader(false);
       setView("v0");
       resetWindowScroll();
     } catch {
@@ -65,12 +91,43 @@ export default function Home() {
     } finally {
       setLoadingView(null);
     }
-  }, []);
+  }, [disposeSecretAudio]);
 
   const openStudio = useCallback(() => {
+    disposeSecretAudio();
+    setStudioCurtainOpen(false);
+    setSkipStudioLoader(false);
     setView("studio");
     resetWindowScroll();
+  }, [disposeSecretAudio]);
+
+  const exitSecretToHero = useCallback(() => {
+    disposeSecretAudio();
+    setSkipStudioLoader(true);
+    setStudioCurtainOpen(true);
+    setView("studio");
+    resetWindowScroll();
+  }, [disposeSecretAudio]);
+
+  const handleStudioLoaderOpen = useCallback(() => {
+    setStudioCurtainOpen(true);
   }, []);
+
+  const openSecret = useCallback(() => {
+    disposeSecretAudio();
+    secretAudioRef.current = startSecretAudio();
+    setStudioCurtainOpen(false);
+    setView("secret");
+    resetWindowScroll();
+    void loadSecretStage();
+  }, [disposeSecretAudio]);
+
+  const getSecretAudio = useCallback(() => secretAudioRef.current, []);
+
+  useSecretTrigger({
+    armed: view === "studio" && studioCurtainOpen,
+    onTrigger: openSecret,
+  });
 
   return (
     <>
@@ -79,7 +136,9 @@ export default function Home() {
           Loading {loadingView}
         </p>
       ) : null}
-      {view === "terminal" ? (
+      {view === "secret" ? (
+        <SecretStage getAudio={getSecretAudio} onExit={exitSecretToHero} />
+      ) : view === "terminal" ? (
         <div className="theme-terminal">
           <TerminalSite
             onSwitch={openSynthwave}
@@ -107,6 +166,8 @@ export default function Home() {
             onToSynthwave={openSynthwave}
             onToTerminal={openTerminal}
             onToV0={openV0}
+            onLoaderOpen={handleStudioLoaderOpen}
+            skipLoader={skipStudioLoader}
           />
         </div>
       )}

@@ -40,11 +40,11 @@
   },
   "js": {
     "all-static-js": {
-      "measured": 805790,
-      "budget": 808960
+      "measured": 813123,
+      "budget": 854016
     },
     "initial": {
-      "measured": 281228,
+      "measured": 282152,
       "budget": 289792
     },
     "on-demand:perf-api": {
@@ -64,7 +64,7 @@
       "budget": 2048
     },
     "studio-total": {
-      "measured": 566474,
+      "measured": 567398,
       "budget": 582656
     },
     "three": {

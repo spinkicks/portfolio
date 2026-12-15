@@ -44,19 +44,35 @@ export default function StudioSite({
   onToSynthwave,
   onToTerminal,
   onToV0,
+  onLoaderOpen,
+  skipLoader = false,
 }: {
   onToSynthwave: () => void;
   onToTerminal: () => void;
   onToV0: () => void;
+  onLoaderOpen?: () => void;
+  skipLoader?: boolean;
 }) {
   // Hero pause and settle live in a per-mount store (not state): a flip re-renders only the
   // bindings that read it, never this component or the sections below.
   const [hero] = useState(createHeroSignals);
   // Loader: "active" until its expansion ends, then "released" while the withheld Hero parts
   // fade in, then "settled" (no loader state left on the page).
-  const [loaderState, setLoaderState] = useState<"active" | "released" | "settled">("active");
+  const [loaderState, setLoaderState] = useState<"active" | "released" | "settled">(
+    skipLoader ? "released" : "active"
+  );
+  const onLoaderOpenRef = useRef(onLoaderOpen);
+  useEffect(() => {
+    onLoaderOpenRef.current = onLoaderOpen;
+  }, [onLoaderOpen]);
+  useEffect(() => {
+    if (skipLoader) onLoaderOpenRef.current?.();
+  }, [skipLoader]);
   const handleHeroReady = useCallback(() => reportHeroParticlesReady(), []);
-  const handleLoaderRelease = useCallback(() => setLoaderState("released"), []);
+  const handleLoaderRelease = useCallback(() => {
+    setLoaderState("released");
+    onLoaderOpenRef.current?.();
+  }, []);
   const handleSettled = useCallback(() => {
     hero.set("settled", true);
     if (PERF) markReady();
