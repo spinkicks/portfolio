@@ -2,17 +2,45 @@
 
 import { useEffect, useRef } from "react";
 
-const SECRET_TRACK_SRC = "/secret/back-from-the-dead.mp3";
-const SECRET_TRACK_START_SEC = 1.5;
-const SECRET_SEQUENCE_LEN = 5;
-const SECRET_SEQUENCE_HASH = 0x3a142990;
+export type SecretId = "gubby" | "petina";
+
+export interface SecretTriggerTarget {
+  id: SecretId;
+  length: number;
+  hash: number;
+}
+
+export const SECRET_TRIGGERS: readonly SecretTriggerTarget[] = [
+  { id: "gubby", length: 5, hash: 0x3a142990 },
+  { id: "petina", length: 6, hash: 0xd0b78160 },
+];
+
+export const PETINA_TRACK_SRC = "/secret/tommys-party.mp3";
+export const PETINA_START_SEC = 52.0;
+export const PETINA_LOOP_END_SEC = 357.8;
+
+const DEFAULT_TRACK_SRC = "/secret/back-from-the-dead.mp3";
+const DEFAULT_TRACK_START_SEC = 1.5;
 const KEY_IDLE_RESET_MS = 1400;
+const MAX_SEQUENCE_LEN = 6;
+
+export interface SecretAudioOptions {
+  src?: string;
+  startSec?: number;
+  loopStartSec?: number;
+  loopEndSec?: number;
+  volume?: number;
+}
 
 export interface SecretAudioHandle {
   audio: HTMLAudioElement;
   ctx: AudioContext | null;
   analyser: AnalyserNode | null;
   ensurePlaying: () => void;
+  togglePlay: () => boolean;
+  toggleMute: () => boolean;
+  isMuted: () => boolean;
+  syncLoop: () => void;
   dispose: () => void;
 }
 
@@ -33,30 +61,30 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Starts the secret track synchronously inside the triggering keydown gesture
+ * Starts a secret track synchronously inside the triggering keydown gesture
  * so browsers allow immediate playback while returning an AnalyserNode for
  * real-time beat reactivity. Never touches the network until invoked.
  */
-export function startSecretAudio(): SecretAudioHandle {
-  const audio = new Audio(SECRET_TRACK_SRC);
-  audio.loop = true;
-  audio.preload = "auto";
-  audio.volume = 0.88;
+export function startSecretAudio(
+  options: SecretAudioOptions = {}
+): SecretAudioHandle {
+  const src = options.src ?? DEFAULT_TRACK_SRC;
+  const startSec = options.startSec ?? DEFAULT_TRACK_START_SEC;
+  const loopStartSec = options.loopStartSec ?? 0;
+  const loopEndSec = options.loopEndSec ?? 0;
+  const targetVolume = options.volume ?? 0.88;
+  const customLoop = loopStartSec > 0 || loopEndSec > 0;
 
-  const seekToStart = () => {
-    try {
-      if (audio.currentTime < SECRET_TRACK_START_SEC) {
-        audio.currentTime = SECRET_TRACK_START_SEC;
-      }
-    } catch {
-      // wait for metadata if browser disallows pre-metadata seek
-    }
-  };
-  audio.addEventListener("loadedmetadata", seekToStart, { once: true });
-  seekToStart();
+  const audio = new Audio(src);
+  audio.loop = !customLoop;
+  audio.preload = "auto";
+  audio.volume = targetVolume;
 
   let ctx: AudioContext | null = null;
   let analyser: AnalyserNode | null = null;
+  let gainNode: GainNode | null = null;
+  let userMuted = false;
+  let seekSettled = startSec <= 0;
 
   const AudioCtx =
     typeof window !== "undefined"
@@ -72,13 +100,85 @@ export function startSecretAudio(): SecretAudioHandle {
       analyser = ctx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.68;
+      gainNode = ctx.createGain();
+      // Hold output silent while seeking past 0:00 (e.g. 52.0s) so 0:00 never blips.
+      gainNode.gain.value = seekSettled ? 1 : 0;
       source.connect(analyser);
-      analyser.connect(ctx.destination);
+      analyser.connect(gainNode);
+      gainNode.connect(ctx.destination);
       void ctx.resume().catch(() => {});
     } catch {
       ctx = null;
       analyser = null;
+      gainNode = null;
     }
+  }
+
+  // Fallback mute while seeking when Web Audio is unavailable
+  if (!gainNode && !seekSettled) {
+    audio.muted = true;
+  }
+
+  const revealAudio = () => {
+    if (seekSettled) return;
+    seekSettled = true;
+    if (gainNode && ctx) {
+      const now = ctx.currentTime;
+      gainNode.gain.cancelScheduledValues(now);
+      gainNode.gain.setValueAtTime(gainNode.gain.value, now);
+      gainNode.gain.linearRampToValueAtTime(userMuted ? 0 : 1, now + 0.025);
+    } else {
+      audio.muted = userMuted;
+    }
+  };
+
+  const seekToStart = () => {
+    try {
+      if (audio.currentTime < startSec - 0.25) {
+        audio.currentTime = startSec;
+      } else {
+        revealAudio();
+      }
+    } catch {
+      // Wait for loadedmetadata if pre-metadata seek throws
+    }
+  };
+
+  const onSeeked = () => {
+    if (audio.currentTime >= startSec - 0.5) {
+      revealAudio();
+    }
+  };
+
+  const safetyTimer = window.setTimeout(revealAudio, 750);
+  audio.addEventListener("loadedmetadata", seekToStart, { once: true });
+  audio.addEventListener("seeked", onSeeked);
+  seekToStart();
+
+  const syncLoop = () => {
+    if (!customLoop) return;
+    if (loopEndSec > 0 && audio.currentTime >= loopEndSec) {
+      try {
+        audio.currentTime = loopStartSec;
+      } catch {
+        // ignore seek error before metadata
+      }
+    }
+  };
+
+  const onEnded = () => {
+    if (!customLoop) return;
+    try {
+      audio.currentTime = loopStartSec;
+      void audio.play().catch(() => {});
+    } catch {
+      // ignore replay errors
+    }
+  };
+
+  if (customLoop) {
+    audio.addEventListener("timeupdate", syncLoop);
+    audio.addEventListener("ended", onEnded);
   }
 
   const ensurePlaying = () => {
@@ -90,11 +190,38 @@ export function startSecretAudio(): SecretAudioHandle {
     }
   };
 
+  const togglePlay = (): boolean => {
+    if (audio.paused) {
+      ensurePlaying();
+      return true;
+    }
+    audio.pause();
+    return false;
+  };
+
+  const toggleMute = (): boolean => {
+    userMuted = !userMuted;
+    if (gainNode && ctx) {
+      const now = ctx.currentTime;
+      gainNode.gain.cancelScheduledValues(now);
+      gainNode.gain.setValueAtTime(userMuted ? 0 : 1, now);
+    } else {
+      audio.muted = userMuted;
+    }
+    return userMuted;
+  };
+
+  const isMuted = (): boolean => userMuted;
+
   ensurePlaying();
 
   const dispose = () => {
+    window.clearTimeout(safetyTimer);
     try {
       audio.removeEventListener("loadedmetadata", seekToStart);
+      audio.removeEventListener("seeked", onSeeked);
+      audio.removeEventListener("timeupdate", syncLoop);
+      audio.removeEventListener("ended", onEnded);
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -107,19 +234,29 @@ export function startSecretAudio(): SecretAudioHandle {
     }
   };
 
-  return { audio, ctx, analyser, ensurePlaying, dispose };
+  return {
+    audio,
+    ctx,
+    analyser,
+    ensurePlaying,
+    togglePlay,
+    toggleMute,
+    isMuted,
+    syncLoop,
+    dispose,
+  };
 }
 
 /**
  * Passive global key-sequence hook active only while `armed` is true.
- * Compares via FNV-1a so the trigger string does not sit in plain text.
+ * Compares via FNV-1a so trigger strings do not sit in plain text.
  */
 export function useSecretTrigger({
   armed,
   onTrigger,
 }: {
   armed: boolean;
-  onTrigger: () => void;
+  onTrigger: (id: SecretId) => void;
 }): void {
   const onTriggerRef = useRef(onTrigger);
 
@@ -147,13 +284,16 @@ export function useSecretTrigger({
       }
       lastKeyAt = now;
 
-      buffer = (buffer + ch).slice(-SECRET_SEQUENCE_LEN);
-      if (
-        buffer.length === SECRET_SEQUENCE_LEN &&
-        fnv1a32(buffer) === SECRET_SEQUENCE_HASH
-      ) {
-        buffer = "";
-        onTriggerRef.current();
+      buffer = (buffer + ch).slice(-MAX_SEQUENCE_LEN);
+      for (const target of SECRET_TRIGGERS) {
+        if (buffer.length >= target.length) {
+          const slice = buffer.slice(-target.length);
+          if (fnv1a32(slice) === target.hash) {
+            buffer = "";
+            onTriggerRef.current(target.id);
+            return;
+          }
+        }
       }
     };
 

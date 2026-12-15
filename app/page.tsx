@@ -4,22 +4,34 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import StudioSite from "./components/studio/StudioSite";
 import {
+  PETINA_LOOP_END_SEC,
+  PETINA_START_SEC,
+  PETINA_TRACK_SRC,
   startSecretAudio,
   useSecretTrigger,
   type SecretAudioHandle,
+  type SecretId,
 } from "./components/secret/useSecretTrigger";
 
 const loadMainSite = () => import("./components/MainSite");
 const loadTerminalSite = () => import("./components/terminal/TerminalSite");
 const loadV0Site = () => import("./components/v0/V0Site");
 const loadSecretStage = () => import("./components/secret/MlgGubbyStage");
+const loadPetinaStage = () => import("./components/secret/PetinaStage");
 
 const MainSite = dynamic(loadMainSite, { ssr: false });
 const TerminalSite = dynamic(loadTerminalSite, { ssr: false });
 const V0Site = dynamic(loadV0Site, { ssr: false });
 const SecretStage = dynamic(loadSecretStage, { ssr: false });
+const PetinaStage = dynamic(loadPetinaStage, { ssr: false });
 
-type PortfolioView = "studio" | "synthwave" | "terminal" | "v0" | "secret";
+type PortfolioView =
+  | "studio"
+  | "synthwave"
+  | "terminal"
+  | "v0"
+  | "secret"
+  | "petina";
 
 function resetWindowScroll() {
   window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
@@ -34,7 +46,7 @@ export default function Home() {
   const [studioCurtainOpen, setStudioCurtainOpen] = useState(false);
   const [skipStudioLoader, setSkipStudioLoader] = useState(false);
   const [loadingView, setLoadingView] = useState<
-    Exclude<PortfolioView, "studio" | "secret"> | null
+    Exclude<PortfolioView, "studio" | "secret" | "petina"> | null
   >(null);
   const secretAudioRef = useRef<SecretAudioHandle | null>(null);
 
@@ -113,14 +125,31 @@ export default function Home() {
     setStudioCurtainOpen(true);
   }, []);
 
-  const openSecret = useCallback(() => {
-    disposeSecretAudio();
-    secretAudioRef.current = startSecretAudio();
-    setStudioCurtainOpen(false);
-    setView("secret");
-    resetWindowScroll();
-    void loadSecretStage();
-  }, [disposeSecretAudio]);
+  const openSecret = useCallback(
+    (id: SecretId) => {
+      disposeSecretAudio();
+      if (id === "petina") {
+        secretAudioRef.current = startSecretAudio({
+          src: PETINA_TRACK_SRC,
+          startSec: PETINA_START_SEC,
+          loopStartSec: PETINA_START_SEC,
+          loopEndSec: PETINA_LOOP_END_SEC,
+        });
+        setStudioCurtainOpen(false);
+        setView("petina");
+        resetWindowScroll();
+        void loadPetinaStage();
+        return;
+      }
+
+      secretAudioRef.current = startSecretAudio();
+      setStudioCurtainOpen(false);
+      setView("secret");
+      resetWindowScroll();
+      void loadSecretStage();
+    },
+    [disposeSecretAudio]
+  );
 
   const getSecretAudio = useCallback(() => secretAudioRef.current, []);
 
@@ -138,6 +167,8 @@ export default function Home() {
       ) : null}
       {view === "secret" ? (
         <SecretStage getAudio={getSecretAudio} onExit={exitSecretToHero} />
+      ) : view === "petina" ? (
+        <PetinaStage getAudio={getSecretAudio} onExit={exitSecretToHero} />
       ) : view === "terminal" ? (
         <div className="theme-terminal">
           <TerminalSite
