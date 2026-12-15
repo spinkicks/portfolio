@@ -36,8 +36,8 @@ function resolveDisplaySerif(): string {
 
 /**
  * Tactile Japanese cotton-washi crest framing a one-shot baked 8x8 Bayer
- * ordered-dither "petina" serif wordmark in deep pine (#14211A) with pastel
- * sky/sakura stipple fringes, miniature Hachiware cat-ear emblem, and subtitle.
+ * ordered-dither "petina" serif wordmark in deep violet-plum ink (#311A4A)
+ * with lavender/sky/sakura stipple fringes and the "in hopes of a forever good lovina" caption.
  */
 export default function PetinaDitherHeader({
   reducedMotion,
@@ -81,13 +81,13 @@ export default function PetinaDitherHeader({
       const cy = gridH * 0.52;
 
       maskCtx.save();
-      maskCtx.shadowColor = "rgba(20, 33, 26, 0.9)";
-      maskCtx.shadowBlur = Math.max(2.5, gridH * 0.12);
-      maskCtx.fillStyle = "rgba(20, 33, 26, 0.54)";
+      maskCtx.shadowColor = "rgba(86, 48, 134, 0.92)";
+      maskCtx.shadowBlur = Math.max(2.5, gridH * 0.13);
+      maskCtx.fillStyle = "rgba(74, 40, 118, 0.56)";
       maskCtx.fillText("petina", cx, cy);
       maskCtx.restore();
 
-      maskCtx.fillStyle = "#14211a";
+      maskCtx.fillStyle = "#311a4a";
       maskCtx.fillText("petina", cx, cy);
 
       const raw = maskCtx.getImageData(0, 0, gridW, gridH).data;
@@ -105,21 +105,39 @@ export default function PetinaDitherHeader({
             dst[p + 3] = 0;
             continue;
           }
-          if (cov >= 0.74) {
-            dst[p] = 20;
-            dst[p + 1] = 33;
-            dst[p + 2] = 26;
+          if (cov >= 0.72) {
+            dst[p] = 54;
+            dst[p + 1] = 28;
+            dst[p + 2] = 84;
             dst[p + 3] = 255;
             continue;
           }
           const threshold = BAYER_8X8[bayerRow | (x & 7)]!;
           if (cov > threshold) {
-            const isSkyTip = cov < 0.25 && (x + y) % 5 === 0;
-            const isPinkTip = cov < 0.22 && (x + y) % 7 === 0;
-            dst[p] = isPinkTip ? 220 : isSkyTip ? 78 : 20;
-            dst[p + 1] = isPinkTip ? 126 : isSkyTip ? 158 : 33;
-            dst[p + 2] = isPinkTip ? 154 : isSkyTip ? 201 : 26;
-            dst[p + 3] = isPinkTip || isSkyTip ? 225 : 246;
+            const isVioletFringe = cov < 0.48;
+            const isSkyTip = cov < 0.22 && (x + y) % 5 === 0;
+            const isPinkTip = cov < 0.2 && (x + y) % 7 === 0;
+            if (isPinkTip) {
+              dst[p] = 216;
+              dst[p + 1] = 118;
+              dst[p + 2] = 162;
+              dst[p + 3] = 228;
+            } else if (isSkyTip) {
+              dst[p] = 86;
+              dst[p + 1] = 152;
+              dst[p + 2] = 208;
+              dst[p + 3] = 228;
+            } else if (isVioletFringe) {
+              dst[p] = 122;
+              dst[p + 1] = 76;
+              dst[p + 2] = 184;
+              dst[p + 3] = 238;
+            } else {
+              dst[p] = 58;
+              dst[p + 1] = 31;
+              dst[p + 2] = 92;
+              dst[p + 3] = 250;
+            }
           } else {
             dst[p + 3] = 0;
           }
@@ -168,12 +186,12 @@ export default function PetinaDitherHeader({
           100% { transform: translate(-50%, -50%) translateY(-4px) scale(1.12); opacity: 0.96; }
         }
       `}</style>
-      <div className="relative border border-[#14211A]/20 bg-[#F7F4EC]/94 px-6 pb-2 pt-2.5 shadow-[0_14px_34px_-12px_rgba(20,33,26,0.34)] sm:px-8 sm:pb-2.5 sm:pt-3">
+      <div className="relative border border-[#311A4A]/22 bg-[#F7F4EC]/[0.97] px-4 pb-2 pt-2.5 shadow-[0_14px_34px_-12px_rgba(20,33,26,0.34)] sm:px-8 sm:pb-2.5 sm:pt-3">
         {/* Stepped corner ticks matching washi stationery craft */}
         <span aria-hidden="true" className="absolute -left-px -top-px h-1.5 w-1.5 bg-[#4E9EC9]" />
         <span aria-hidden="true" className="absolute -right-px -top-px h-1.5 w-1.5 bg-[#DC7E9A]" />
         <span aria-hidden="true" className="absolute -bottom-px -left-px h-1.5 w-1.5 bg-[#C7A32E]" />
-        <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 bg-[#54B689]" />
+        <span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 bg-[#9678D3]" />
 
         <div
           ref={wrapRef}
@@ -203,11 +221,11 @@ export default function PetinaDitherHeader({
             ))}
         </div>
 
-        <div className="mt-0.5 flex items-center justify-center gap-2 font-mono text-[9.5px] tracking-[0.2em] text-[#14211A]/68 uppercase sm:text-[10px]">
+        <div className="mt-0.5 flex items-center justify-center gap-1.5 whitespace-nowrap font-mono text-[8.5px] tracking-[0.11em] text-[#311A4A]/72 uppercase sm:gap-2 sm:text-[10px] sm:tracking-[0.18em]">
           <span className="text-[#4E9EC9]" aria-hidden="true">
             ₍˄·͈༝·͈˄₎
           </span>
-          <span>hachiware &amp; pajama parties</span>
+          <span>in hopes of a forever good lovina</span>
           <span className="text-[#DC7E9A]" aria-hidden="true">
             ♪
           </span>

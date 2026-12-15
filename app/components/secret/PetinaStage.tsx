@@ -482,24 +482,19 @@ export default function PetinaStage({
         <span className="absolute -bottom-px -right-px h-3 w-3 border-b-2 border-r-2 border-[#54B689]" />
       </div>
 
-      {/* Combined ambient pastel confetti + 50% larger cursor notes & click cheers */}
+      {/* Combined ambient pastel confetti + 50% larger cursor notes & click cheers (under UI cards) */}
       <canvas
         ref={overlayCanvasRef}
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-30 h-full w-full"
+        className="pointer-events-none fixed inset-0 z-[15] h-full w-full"
       />
 
-      {/* Top corner editorial tags (desktop) + dead-center Bayer "petina" crest */}
+      {/* Centered Bayer "petina" crest + top-right return keycap */}
       <div
         className={`pointer-events-none fixed inset-x-0 top-4 z-20 flex justify-center px-5 transition-opacity duration-700 sm:top-6 sm:px-7 ${
           chromeRevealed ? "opacity-100" : "opacity-0"
         }`}
       >
-        <div className="absolute left-7 top-0 hidden items-center gap-2 border border-[#14211A]/18 bg-[#F7F4EC]/92 px-3 py-1.5 font-mono text-[10px] tracking-[0.14em] text-[#14211A]/75 shadow-[0_8px_20px_-8px_rgba(20,33,26,0.22)] uppercase md:flex">
-          <span className="h-1.5 w-1.5 bg-[#4E9EC9]" aria-hidden="true" />
-          <span>ch. 149 · 0:52</span>
-        </div>
-
         <header>
           <PetinaDitherHeader reducedMotion={reducedMotion} />
         </header>
@@ -513,7 +508,7 @@ export default function PetinaStage({
           aria-label="Return to studio (Escape)"
           title="Return (Escape)"
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute right-7 top-0 hidden cursor-pointer items-center gap-1.5 border border-[#14211A]/18 bg-[#F7F4EC]/92 px-3 py-1.5 font-mono text-[10px] tracking-[0.14em] text-[#14211A]/75 shadow-[0_8px_20px_-8px_rgba(20,33,26,0.22)] transition-colors hover:bg-[#F7F4EC] hover:text-[#14211A] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#14211A] md:inline-flex"
+          className="pointer-events-auto absolute right-7 top-0 hidden cursor-pointer items-center gap-1.5 border border-[#14211A]/18 bg-[#F7F4EC]/[0.97] px-3 py-1.5 font-mono text-[10px] tracking-[0.14em] text-[#14211A]/75 shadow-[0_8px_20px_-8px_rgba(20,33,26,0.22)] transition-colors hover:bg-[#F7F4EC] hover:text-[#14211A] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#14211A] md:inline-flex"
         >
           <span>esc</span>
           <span className="text-[#14211A]/45">·</span>
@@ -561,7 +556,7 @@ export default function PetinaStage({
       >
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto relative flex items-center gap-3 border border-[#14211A]/20 bg-[#F7F4EC]/94 px-4 py-2 font-mono text-[11px] tracking-tight text-[#14211A] shadow-[0_14px_34px_-12px_rgba(20,33,26,0.34)] sm:gap-4 sm:px-5 sm:text-xs"
+          className="pointer-events-auto relative flex items-center gap-3 border border-[#14211A]/20 bg-[#F7F4EC]/[0.97] px-4 py-2 font-mono text-[11px] tracking-tight text-[#14211A] shadow-[0_14px_34px_-12px_rgba(20,33,26,0.34)] sm:gap-4 sm:px-5 sm:text-xs"
         >
           <span aria-hidden="true" className="absolute -left-px -top-px h-1 w-1 bg-[#4E9EC9]" />
           <span aria-hidden="true" className="absolute -right-px -bottom-px h-1 w-1 bg-[#DC7E9A]" />
