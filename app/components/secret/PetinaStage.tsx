@@ -140,6 +140,15 @@ export default function PetinaStage({
     setIsMuted(handle.toggleMute());
   }, [getAudio]);
 
+  // Sync browser tab title to "petina's corner" while secret view is mounted
+  useEffect(() => {
+    const prevTitle = document.title;
+    document.title = "petina's corner";
+    return () => {
+      document.title = prevTitle;
+    };
+  }, []);
+
   // Phase 1: Face bust -> "i love you" -> dissolve particle intro
   useEffect(() => {
     const introCanvas = introCanvasRef.current;
@@ -489,9 +498,9 @@ export default function PetinaStage({
         className="pointer-events-none fixed inset-0 z-[15] h-full w-full"
       />
 
-      {/* Centered Bayer "petina" crest + top-right return keycap */}
+      {/* Centered botanical "petina's corner" crest + top-right return keycap */}
       <div
-        className={`pointer-events-none fixed inset-x-0 top-4 z-20 flex justify-center px-5 transition-opacity duration-700 sm:top-6 sm:px-7 ${
+        className={`pointer-events-none fixed inset-x-0 top-4 z-20 flex justify-center px-3 transition-opacity duration-700 sm:top-5 sm:px-7 ${
           chromeRevealed ? "opacity-100" : "opacity-0"
         }`}
       >
@@ -508,7 +517,7 @@ export default function PetinaStage({
           aria-label="Return to studio (Escape)"
           title="Return (Escape)"
           onPointerDown={(e) => e.stopPropagation()}
-          className="pointer-events-auto absolute right-7 top-0 hidden cursor-pointer items-center gap-1.5 border border-[#14211A]/18 bg-[#F7F4EC]/[0.97] px-3 py-1.5 font-mono text-[10px] tracking-[0.14em] text-[#14211A]/75 shadow-[0_8px_20px_-8px_rgba(20,33,26,0.22)] transition-colors hover:bg-[#F7F4EC] hover:text-[#14211A] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#14211A] md:inline-flex"
+          className="pointer-events-auto absolute right-7 top-0 hidden cursor-pointer items-center gap-1.5 border border-[#14211A]/18 bg-[#F7F4EC]/[0.97] px-3 py-1.5 font-mono text-[10px] tracking-[0.14em] text-[#14211A]/75 shadow-[0_8px_20px_-8px_rgba(20,33,26,0.22)] transition-colors hover:bg-[#F7F4EC] hover:text-[#14211A] focus-visible:outline focus-visible:outline-1 focus-visible:outline-[#14211A] lg:inline-flex"
         >
           <span>esc</span>
           <span className="text-[#14211A]/45">·</span>
