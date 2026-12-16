@@ -335,7 +335,6 @@ export function createAlpineDaylightEnvironment(
   renderer: THREE.WebGLRenderer
 ): THREE.WebGLRenderTarget {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const envScene = new RoomEnvironment();
   const softboxGeo = new THREE.PlaneGeometry(1, 1);

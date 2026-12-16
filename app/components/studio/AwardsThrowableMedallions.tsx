@@ -18,11 +18,6 @@ import {
   drawStoneRearBumpOverlaySteps,
   resolveLoadedFonts,
 } from "./awards/medallionTextures";
-import type {
-  AwardsMineralWorkerIn,
-  AwardsMineralWorkerOut,
-  MineralWorkerSpec,
-} from "./awardsMineralWorker";
 import { attachWorker, loopProbe, PERF, task } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { noParallelCompileRequested } from "./core/noParallelCompile";
@@ -76,23 +71,8 @@ const STONE_PALETTES: MineralPalette[] = protoAwards.map(
   (_, idx) => MINERAL_PALETTES[idx % MINERAL_PALETTES.length]
 );
 
-const STONE_MINERAL_SPECS: MineralWorkerSpec[] = STONE_PALETTES.map(
-  (palette, idx) => ({
-    index: idx,
-    pattern: palette.pattern,
-    seed: palette.seed,
-    stoneBase: palette.stoneBase,
-    stoneDeep: palette.stoneDeep,
-    stoneVein: palette.stoneVein,
-    stoneHighlight: palette.stoneHighlight,
-  })
-);
-
 type ArenaWorkerBridge = {
   worker: Worker;
-  mineralWorker: Worker | null;
-  /** A second synthesis worker for the last stones: the five stones take ~3.5 s on one thread. */
-  mineralWorkerB: Worker | null;
   terminated: boolean;
   disposeTimer: ReturnType<typeof setTimeout> | null;
   sentFrontMask: number;
@@ -123,17 +103,6 @@ function cloneCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
   return copy;
 }
 
-function closeMineralWorkers(bridge: ArenaWorkerBridge): void {
-  for (const key of ["mineralWorker", "mineralWorkerB"] as const) {
-    const w = bridge[key];
-    if (!w) continue;
-    w.onmessage = null;
-    w.onerror = null;
-    w.terminate();
-    bridge[key] = null;
-  }
-}
-
 function terminateArenaBridge(
   canvas: HTMLCanvasElement,
   bridge: ArenaWorkerBridge,
@@ -145,7 +114,6 @@ function terminateArenaBridge(
     clearTimeout(bridge.disposeTimer);
     bridge.disposeTimer = null;
   }
-  closeMineralWorkers(bridge);
   bridge.worker.onmessage = null;
   bridge.worker.onerror = null;
   if (sendDispose) {
@@ -197,40 +165,8 @@ function getOrCreateArenaWorker(
     );
     attachWorker(worker, "arena", "awards-arena");
 
-    // Spawn dedicated zero-dependency mineral PBR synthesis worker in parallel so
-    // awardsArenaWorker stays 100% free for instant raycasting, physics, and 120Hz WebGL.
-    let mineralWorker: Worker | null = null;
-    try {
-      mineralWorker = new Worker(
-        new URL("./awardsMineralWorker.ts", import.meta.url),
-        { type: "module" }
-      );
-      attachWorker(mineralWorker, "mineral", "awards-arena");
-    } catch {
-      mineralWorker = null;
-    }
-
-    // Stones 0..2 (and the grain) on the first worker, the rest on a second one. Each stone is
-    // synthesized from its own seed, so the bytes are the same however they are split.
-    let mineralWorkerB: Worker | null = null;
-    if (mineralWorker) {
-      try {
-        mineralWorkerB = new Worker(
-          new URL("./awardsMineralWorker.ts", import.meta.url),
-          { type: "module" }
-        );
-        // Not attached to the frame registry: it keeps one entry per thread name, and this worker
-        // only computes (its tasks are not reported; it is sent no `perf` flag below).
-      } catch {
-        mineralWorkerB = null;
-      }
-    }
-    const splitAt = mineralWorkerB ? Math.ceil(STONE_MINERAL_SPECS.length * 0.6) : STONE_MINERAL_SPECS.length;
-
     const bridge: ArenaWorkerBridge = {
       worker,
-      mineralWorker,
-      mineralWorkerB,
       terminated: false,
       disposeTimer: null,
       sentFrontMask: 0,
@@ -242,6 +178,7 @@ function getOrCreateArenaWorker(
     };
 
     // `hooks` (P0-05) is sent only when a test parameter is set.
+    // Mineral PBR maps are synthesized directly on the GPU inside `awardsArenaWorker.ts` (~5 ms).
     const initMsg: AwardsArenaWorkerIn = {
       ...hooksField(),
       type: "init",
@@ -252,97 +189,12 @@ function getOrCreateArenaWorker(
       reducedMotion,
       visible,
       palettes: STONE_PALETTES,
-      useExternalMineralWorker: mineralWorker !== null,
+      useExternalMineralWorker: false,
       gpuTier,
       ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
       ...(PERF ? { perf: true } : null),
     };
     worker.postMessage(initMsg, [offscreen]);
-
-    if (mineralWorker) {
-      let mineralPending = mineralWorkerB ? 2 : 1;
-      const onMineralMessage = (event: MessageEvent<AwardsMineralWorkerOut>) => {
-        if (bridge.terminated) return;
-        const msg = event.data;
-        if (!msg) return;
-        if (msg.type === "limestoneGrain") {
-          const out: AwardsArenaWorkerIn = {
-            type: "limestoneGrain",
-            width: msg.width,
-            height: msg.height,
-            data: msg.data,
-          };
-          bridge.worker.postMessage(out, [msg.data]);
-        } else if (msg.type === "stone") {
-          performance.mark(`awards-arena:mineral-stone-${msg.index}`);
-          const out: AwardsArenaWorkerIn = {
-            type: "stoneMineral",
-            index: msg.index,
-            stoneWidth: msg.stoneWidth,
-            stoneHeight: msg.stoneHeight,
-            albedo: msg.albedo,
-            normal: msg.normal,
-            roughness: msg.roughness,
-            rearSize: msg.rearSize,
-            rearBase: msg.rearBase,
-            rearBumpBase: msg.rearBumpBase,
-          };
-          bridge.worker.postMessage(out, [
-            msg.albedo,
-            msg.normal,
-            msg.roughness,
-            msg.rearBase,
-            msg.rearBumpBase,
-          ]);
-        } else if (msg.type === "done") {
-          mineralPending -= 1;
-          if (mineralPending > 0) return;
-          performance.mark("awards-arena:mineral-done");
-          bridge.worker.postMessage({
-            type: "mineralDone",
-          } satisfies AwardsArenaWorkerIn);
-          closeMineralWorkers(bridge);
-        }
-      };
-      const onMineralError = () => {
-        closeMineralWorkers(bridge);
-        if (!bridge.terminated) {
-          bridge.worker.postMessage({
-            type: "fallbackMineralSynthesis",
-          } satisfies AwardsArenaWorkerIn);
-        }
-      };
-      mineralWorker.onmessage = onMineralMessage;
-      mineralWorker.onerror = onMineralError;
-      if (mineralWorkerB) {
-        mineralWorkerB.onmessage = onMineralMessage;
-        mineralWorkerB.onerror = onMineralError;
-      }
-
-      const synthMsg: AwardsMineralWorkerIn = {
-        type: "synthesize",
-        specs: STONE_MINERAL_SPECS.slice(0, splitAt),
-        stoneWidth: 1024,
-        stoneHeight: 384,
-        rearSize: 512,
-        grainSize: 512,
-        ...(PERF ? { perf: true } : null),
-        ...hooksField(),
-      };
-      mineralWorker.postMessage(synthMsg);
-      if (mineralWorkerB) {
-        mineralWorkerB.postMessage({
-          type: "synthesize",
-          specs: STONE_MINERAL_SPECS.slice(splitAt),
-          stoneWidth: 1024,
-          stoneHeight: 384,
-          rearSize: 512,
-          grainSize: 512,
-          skipGrain: true,
-          ...hooksField(),
-        } satisfies AwardsMineralWorkerIn);
-      }
-    }
 
     arenaBridges.set(canvas, bridge);
     return { bridge, reused: false };

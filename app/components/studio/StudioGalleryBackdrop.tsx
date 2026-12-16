@@ -24,11 +24,16 @@ import {
   type FogTone,
   type WatercolorCanvasPainter,
 } from "./galleryBackdrop/watercolorMountains";
+import {
+  canUseGalleryPaintPool,
+  hasGalleryPoolPending,
+  whenGalleryPoolIdle,
+} from "./galleryBackdrop/galleryPaintPool";
 import { getClientGpuTier } from "./gpuTier";
 import { loopProbe } from "./core/perfProbe";
 import { layerEnabled } from "./core/testHooks";
 import { isFrozen } from "./core/testHooksCore";
-import { registerWarmup } from "./core/warmup";
+import { isWarmupFullSpeed, registerWarmup } from "./core/warmup";
 
 /** Warm-up order (the order the visitor reaches the pipelines): the backdrop bake is at about y 6500. */
 const GALLERY_BACKDROP_WARMUP_ORDER = 30;
@@ -279,24 +284,34 @@ export default function StudioGalleryBackdrop({
     return registerWarmup(
       "gallery-backdrop",
       async (ctx) => {
+        const offThread = getClientGpuTier() !== "software" && canUseGalleryPaintPool();
         if (!approachedRef.current) paintQueue.setDriven(true);
-        // A transition: React renders the 20 canvases in interruptible 5 ms pieces.
-        startTransition(() => setAssetsReady(true));
-        // React commits the state and the effects enqueue the bake jobs within a few frames.
-        for (let i = 0; i < 40 && !paintQueue.hasPending(); i++) {
-          await ctx.checkpoint();
+        // Under the loader, mount immediately without transition deferral; during live browsing keep interruptible transition.
+        if (isWarmupFullSpeed()) {
+          setAssetsReady(true);
+        } else {
+          startTransition(() => setAssetsReady(true));
+        }
+        // On GPU tiers, the 20 mountain/fog canvases paint in parallel OffscreenCanvas workers,
+        // so hand off immediately instead of blocking downstream warm-ups.
+        if (offThread) ctx.handoff();
+        // React commits the state and the effects enqueue the worker / sky-sprite bake jobs.
+        for (let i = 0; i < 40 && !paintQueue.hasPending() && !hasGalleryPoolPending(); i++) {
+          if (!offThread) await ctx.checkpoint();
           await new Promise<void>((resolve) => window.setTimeout(resolve, 16));
         }
+        const poolDone = offThread ? whenGalleryPoolIdle() : Promise.resolve();
         while (paintQueue.hasPending() && !approachedRef.current) {
           await ctx.checkpoint();
           if (approachedRef.current) break;
           paintQueue.runStep();
         }
         if (!approachedRef.current) paintQueue.setDriven(false);
-        // Arrived mid-bake: the queue now runs itself; the warm-up is done when it empties.
+        // Arrived mid-bake: the queue now runs itself; wait for both sky queue and worker pool.
         while (paintQueue.hasPending()) {
           await new Promise<void>((resolve) => window.setTimeout(resolve, 50));
         }
+        await poolDone;
       },
       GALLERY_BACKDROP_WARMUP_ORDER
     );

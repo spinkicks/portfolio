@@ -17,6 +17,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Preserved non-runtime experiments and standalone manual CDP profiling scripts:
+    "app/components/studio/archive/**",
+    "tests/perf/**",
   ]),
   {
     files: ["app/components/studio/**/*.{ts,tsx}"],

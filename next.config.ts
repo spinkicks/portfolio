@@ -14,6 +14,28 @@ const nextConfig: NextConfig = {
     // retina laptop would still ask for 3840.
     deviceSizes: [640, 750, 828, 1080, 1200, 1920, 2048, 2560],
   },
+  async headers() {
+    return [
+      {
+        source: "/loader/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+      {
+        source: "/studio/:path*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

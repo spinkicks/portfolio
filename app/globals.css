@@ -1,4 +1,8 @@
 @import "tailwindcss";
+@source not "../tests";
+@source not "../docs";
+@source not "../eslint-rules";
+@source not "../app/components/studio/archive";
 
 /* ============================================================
    Design tokens

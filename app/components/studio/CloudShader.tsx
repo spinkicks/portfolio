@@ -602,6 +602,7 @@ function finalizeLinkedResources(
   gl: WebGLRenderingContext,
   skyPending: PendingProgram,
   cloudPending: PendingProgram,
+  fadePending: PendingProgram | null,
 ): ShaderResources | null {
   const skyOk = gl.getProgramParameter(skyPending.program, gl.LINK_STATUS);
   const cloudOk = gl.getProgramParameter(cloudPending.program, gl.LINK_STATUS);
@@ -610,9 +611,21 @@ function finalizeLinkedResources(
   gl.deleteShader(cloudPending.vs);
   gl.deleteShader(cloudPending.fs);
 
+  let fadeProgram: WebGLProgram | null = null;
+  if (fadePending) {
+    gl.deleteShader(fadePending.vs);
+    gl.deleteShader(fadePending.fs);
+    if (gl.getProgramParameter(fadePending.program, gl.LINK_STATUS)) {
+      fadeProgram = fadePending.program;
+    } else {
+      gl.deleteProgram(fadePending.program);
+    }
+  }
+
   if (!skyOk || !cloudOk) {
     gl.deleteProgram(skyPending.program);
     gl.deleteProgram(cloudPending.program);
+    if (fadeProgram) gl.deleteProgram(fadeProgram);
     return null;
   }
 
@@ -620,6 +633,7 @@ function finalizeLinkedResources(
   if (!buffer) {
     gl.deleteProgram(skyPending.program);
     gl.deleteProgram(cloudPending.program);
+    if (fadeProgram) gl.deleteProgram(fadeProgram);
     return null;
   }
 
@@ -631,15 +645,6 @@ function finalizeLinkedResources(
   );
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-  const fade = startProgramLink(gl, FADE_FRAG);
-  let fadeProgram: WebGLProgram | null = null;
-  if (fade) {
-    gl.deleteShader(fade.vs);
-    gl.deleteShader(fade.fs);
-    if (gl.getProgramParameter(fade.program, gl.LINK_STATUS)) fadeProgram = fade.program;
-    else gl.deleteProgram(fade.program);
-  }
 
   return {
     skyProgram: skyPending.program,
@@ -763,6 +768,7 @@ export const CloudShader = ({
     let parallelExt: KHRParallelShaderCompile | null = null;
     let pendingSky: PendingProgram | null = null;
     let pendingCloud: PendingProgram | null = null;
+    let pendingFade: PendingProgram | null = null;
     let res: ShaderResources | null = null;
 
     // Every tier draws the horizon fade in the canvas (Canvas2D alpha without a GPU, FADE_FRAG with one),
@@ -842,8 +848,10 @@ export const CloudShader = ({
       if (!gl) return;
       deletePendingProgram(gl, pendingSky);
       deletePendingProgram(gl, pendingCloud);
+      deletePendingProgram(gl, pendingFade);
       pendingSky = null;
       pendingCloud = null;
+      pendingFade = null;
     };
 
     const loopProbeHandle = loopProbe({ id: "hero-clouds:loop", layer: "hero-clouds" });
@@ -1002,10 +1010,12 @@ export const CloudShader = ({
       if (disposed || !gl || !pendingSky || !pendingCloud) return;
       const skyP = pendingSky;
       const cloudP = pendingCloud;
+      const fadeP = pendingFade;
       pendingSky = null;
       pendingCloud = null;
+      pendingFade = null;
 
-      res = finalizeLinkedResources(gl, skyP, cloudP);
+      res = finalizeLinkedResources(gl, skyP, cloudP, fadeP);
       if (!res) return;
       if (res.fadeProgram) dropCssMask();
 
@@ -1034,6 +1044,7 @@ export const CloudShader = ({
 
       pendingSky = startProgramLink(gl, SKY_FRAG);
       pendingCloud = startProgramLink(gl, SINGLE_CLOUD_FRAG);
+      pendingFade = startProgramLink(gl, FADE_FRAG);
       if (!pendingSky || !pendingCloud) {
         clearPendingPrograms();
         return;
@@ -1062,7 +1073,14 @@ export const CloudShader = ({
               pendingCloud.program,
               ext.COMPLETION_STATUS_KHR,
             ),
-          );
+          ) &&
+          (!pendingFade ||
+            Boolean(
+              gl.getProgramParameter(
+                pendingFade.program,
+                ext.COMPLETION_STATUS_KHR,
+              ),
+            ));
 
         if (done) {
           completeProgramSetup(now);

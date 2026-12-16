@@ -58,7 +58,7 @@ test("each pattern counts what it names", () => {
 });
 
 test("no file exceeds its CSS cost baseline", () => {
-  const { increases, decreases } = compare(collectCssCost(REPO_ROOT), readBaseline());
+  const { increases, decreases } = compare(collectCssCost(REPO_ROOT) as Record<string, Counts>, readBaseline());
   if (decreases.length > 0) {
     const note = `CSS cost went down; lower the baseline in the same commit (node eslint-rules/collect-baseline.mjs):\n  ${decreases.join("\n  ")}`;
     console.log(note);

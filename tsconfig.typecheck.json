@@ -1,4 +1,7 @@
 {
   "extends": "./tsconfig.json",
-  "exclude": ["node_modules", "tests"]
+  "compilerOptions": {
+    "incremental": false
+  },
+  "exclude": ["node_modules", "tests", "app/components/studio/archive"]
 }

@@ -249,6 +249,7 @@ export default function StudioSite({
             onReady={handleHeroReady}
             onSettled={handleSettled}
             visibilityTargetRef={heroSentinelRef}
+            morphHeld={loaderUp}
           />
         </section>
       </div>

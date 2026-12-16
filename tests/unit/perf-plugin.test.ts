@@ -54,7 +54,7 @@ const exceeds = (category: string, count: number, ceiling: number) => ({
   data: { category, count: String(count), ceiling: String(ceiling) },
 });
 
-ruleTester.run("perf/ratchet", ratchet, {
+ruleTester.run("perf/ratchet", ratchet as Parameters<typeof ruleTester.run>[1], {
   valid: [
     { name: "cancelAnimationFrame is not a loop", code: "cancelAnimationFrame(id);" },
     { name: "non-scroll listener", code: 'window.addEventListener("resize", onResize);' },
@@ -145,7 +145,7 @@ const hotError = (name: string, kind: string, count = 1, ceiling = 0) => ({
   data: { name, kind, count: String(count), ceiling: String(ceiling) },
 });
 
-ruleTester.run("perf/no-layout-read-in-hot-path", hot, {
+ruleTester.run("perf/no-layout-read-in-hot-path", hot as Parameters<typeof ruleTester.run>[1], {
   valid: [
     {
       name: "read outside any callback, rAF uses the cached value",
@@ -262,56 +262,84 @@ test.describe("project ESLint config (eslint.config.mjs)", () => {
   // The project config is loaded by ESLint in a plain Node child process: inside
   // the Playwright worker its module loader would hand ESLint a CommonJS copy
   // of perf-plugin.mjs.
-  const LINT_SCRIPT = [
+  const LINT_BATCH_SCRIPT = [
     'import { ESLint } from "eslint";',
     'import fs from "node:fs";',
-    "const [root, file, textFile] = process.argv.slice(1);",
+    'import path from "node:path";',
+    "const [root, inputFile] = process.argv.slice(1);",
+    'const cases = JSON.parse(fs.readFileSync(inputFile, "utf8"));',
     "const eslint = new ESLint({ cwd: root });",
-    'const [result] = await eslint.lintText(fs.readFileSync(textFile, "utf8"), { filePath: file });',
-    "process.stdout.write(JSON.stringify(result.messages));",
+    "const out = {};",
+    "for (const c of cases) {",
+    "  const [result] = await eslint.lintText(c.text, { filePath: path.join(root, c.relPath) });",
+    "  out[c.id] = result.messages;",
+    "}",
+    "process.stdout.write(JSON.stringify(out));",
   ].join("\n");
 
-  function lintAs(relPath: string, text: string) {
-    const textFile = path.join(os.tmpdir(), `perf-plugin-lint-${process.pid}-${Date.now()}.txt`);
-    fs.writeFileSync(textFile, text);
+  type LintMsg = { ruleId: string | null; message: string; fatal?: boolean };
+  let batchResults: Record<string, LintMsg[]> | null = null;
+
+  function getBatchResults(): Record<string, LintMsg[]> {
+    if (batchResults) return batchResults;
+    const studioRel = "app/components/studio/StudioSite.tsx";
+    const studioSource = fs.readFileSync(path.join(REPO_ROOT, studioRel), "utf8");
+    const cases = [
+      { id: "studio-clean", relPath: studioRel, text: studioSource },
+      { id: "studio-extra-raf", relPath: studioRel, text: `${studioSource}\nrequestAnimationFrame(() => {});\n` },
+      {
+        id: "core-loop-only",
+        relPath: "app/components/studio/core/__fixture__.ts",
+        text: 'requestAnimationFrame(() => {});\nwindow.addEventListener("scroll", () => {});\n',
+      },
+      {
+        id: "core-hot-read",
+        relPath: "app/components/studio/core/__fixture__.ts",
+        text: 'declare const el: HTMLElement;\nwindow.addEventListener("scroll", () => { el.getBoundingClientRect(); });\n',
+      },
+      {
+        id: "archive-ignored",
+        relPath: "app/components/studio/archive/__fixture__.tsx",
+        text: "requestAnimationFrame(() => document.body.offsetWidth);\n",
+      },
+    ];
+    const inputFile = path.join(os.tmpdir(), `perf-plugin-lint-batch-${process.pid}-${Date.now()}.json`);
+    fs.writeFileSync(inputFile, JSON.stringify(cases));
     try {
       const run = spawnSync(
         process.execPath,
-        ["--input-type=module", "-e", LINT_SCRIPT, REPO_ROOT, path.join(REPO_ROOT, relPath), textFile],
+        ["--input-type=module", "-e", LINT_BATCH_SCRIPT, REPO_ROOT, inputFile],
         { cwd: REPO_ROOT, encoding: "utf8" }
       );
       if (run.status !== 0) throw new Error(`eslint child failed (${run.status}): ${run.stderr}`);
-      const messages = JSON.parse(run.stdout) as { ruleId: string | null; message: string; fatal?: boolean }[];
-      expect(messages.filter((m) => m.fatal)).toEqual([]);
-      return messages.filter((m) => m.ruleId?.startsWith("perf/"));
+      batchResults = JSON.parse(run.stdout) as Record<string, LintMsg[]>;
+      return batchResults;
     } finally {
-      fs.rmSync(textFile, { force: true });
+      fs.rmSync(inputFile, { force: true });
     }
   }
 
+  function perfMessagesFor(id: string) {
+    const messages = getBatchResults()[id] ?? [];
+    expect(messages.filter((m) => m.fatal)).toEqual([]);
+    return messages.filter((m) => m.ruleId?.startsWith("perf/"));
+  }
+
   test("StudioSite.tsx is at its ceilings and one more requestAnimationFrame fails", () => {
-    const rel = "app/components/studio/StudioSite.tsx";
-    const source = fs.readFileSync(path.join(REPO_ROOT, rel), "utf8");
-    expect(lintAs(rel, source)).toEqual([]);
-    const extra = lintAs(rel, `${source}\nrequestAnimationFrame(() => {});\n`);
+    expect(perfMessagesFor("studio-clean")).toEqual([]);
+    const extra = perfMessagesFor("studio-extra-raf");
     expect(extra.map((m) => m.ruleId)).toEqual(["perf/ratchet"]);
     expect(extra[0].message).toContain("raf count");
     expect(extra[0].message).toContain("PERFORMANCE_MASTER_PLAN.md R4/G7");
   });
 
   test("core/ gets only the hot-path rule, at ceiling 0", () => {
-    const rel = "app/components/studio/core/__fixture__.ts";
-    const loopOnly = lintAs(rel, 'requestAnimationFrame(() => {});\nwindow.addEventListener("scroll", () => {});\n');
-    expect(loopOnly).toEqual([]);
-    const hotRead = lintAs(rel, 'declare const el: HTMLElement;\nwindow.addEventListener("scroll", () => { el.getBoundingClientRect(); });\n');
+    expect(perfMessagesFor("core-loop-only")).toEqual([]);
+    const hotRead = perfMessagesFor("core-hot-read");
     expect(hotRead.map((m) => m.ruleId)).toEqual(["perf/no-layout-read-in-hot-path"]);
   });
 
   test("archive/ is not checked", () => {
-    const messages = lintAs(
-      "app/components/studio/archive/__fixture__.tsx",
-      "requestAnimationFrame(() => document.body.offsetWidth);\n"
-    );
-    expect(messages).toEqual([]);
+    expect(perfMessagesFor("archive-ignored")).toEqual([]);
   });
 });

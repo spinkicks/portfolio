@@ -47,7 +47,8 @@ function getOrCreateWorkerBridge(
   canvas: HTMLCanvasElement,
   reduceMotion: boolean,
   maxCount: number,
-  gpuTier: GpuTier
+  gpuTier: GpuTier,
+  morphHeld: boolean
 ): WorkerBridge | null {
   const existing = canvasWorkerBridges.get(canvas);
   if (existing) {
@@ -126,6 +127,7 @@ function getOrCreateWorkerBridge(
       reduceMotion,
       maxCount,
       gpuTier,
+      ...(morphHeld && !isFrozen() ? { morphHeld: true } : null),
       ...(PERF ? { perf: true } : null),
       ...hooksField(),
     };
@@ -259,14 +261,25 @@ export default function FaceParticleStage({
   onReady,
   onSettled,
   visibilityTargetRef,
+  morphHeld = false,
 }: {
   onReady?: () => void;
   onSettled?: () => void;
   visibilityTargetRef?: React.RefObject<HTMLElement | null>;
+  /** Hold the "Hi." -> portrait morph while the opaque loader covers the Hero. */
+  morphHeld?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const bridgeRef = useRef<WorkerBridge | null>(null);
+  const morphHeldRef = useRef(morphHeld);
   const readyCbRef = useRef(onReady);
   const settledCbRef = useRef(onSettled);
+  useEffect(() => {
+    morphHeldRef.current = morphHeld;
+    if (!morphHeld && bridgeRef.current) {
+      bridgeRef.current.worker.postMessage({ type: "releaseMorph" } satisfies StudioWorkerInMessage);
+    }
+  }, [morphHeld]);
   useEffect(() => {
     readyCbRef.current = onReady;
   }, [onReady]);
@@ -299,9 +312,13 @@ export default function FaceParticleStage({
     }
 
     // Preferred path: dedicated OffscreenCanvas Web Worker (100% immune to main-thread React/Next jank)
-    const bridge = getOrCreateWorkerBridge(canvas, reduceMotion, maxCount, gpuTier);
+    const bridge = getOrCreateWorkerBridge(canvas, reduceMotion, maxCount, gpuTier, morphHeldRef.current);
+    bridgeRef.current = bridge;
     if (bridge) {
       const post = (msg: StudioWorkerInMessage) => bridge.worker.postMessage(msg);
+      if (!morphHeldRef.current) {
+        post({ type: "releaseMorph" });
+      }
 
       if (bridge.ready) readyCbRef.current?.();
       if (bridge.settled) settledCbRef.current?.();

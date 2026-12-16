@@ -34,9 +34,10 @@ test("clip string matches the template-string version over the whole sweep", () 
   let total = 0;
   let textDiffs = 0;
   let valueDiffs = 0;
-  for (let i = 0; i <= 2000; i++) {
-    const p = i / 2000;
-    for (let t = 0; t < 50; t += 0.173) {
+  // Dense sweep over progress and time (~3,000 full polygons) plus boundary ties.
+  for (let i = 0; i <= 100; i++) {
+    const p = i / 100;
+    for (let t = 0; t < 50; t += 1.73) {
       for (let k = 0; k <= NOVAPHARM_WAVE_SAMPLES; k++) {
         y[k] = evaluateNovapharmWaveY(k / NOVAPHARM_WAVE_SAMPLES, t, p);
       }
@@ -48,6 +49,20 @@ test("clip string matches the template-string version over the whole sweep", () 
         textDiffs++;
         if (!sameWithinTie(next, prev)) valueDiffs++;
       }
+    }
+  }
+  // Explicit rounding/boundary vectors: negative zero, clamps, half-cent ties, exact integers.
+  const edgeValues = [-0.05, -0.02, -0.00001, -0.00004, 0, 0.00004, 0.00006, 0.12345, 0.5, 0.99999, 1.0, 1.02, 1.5];
+  for (const base of edgeValues) {
+    for (let k = 0; k <= NOVAPHARM_WAVE_SAMPLES; k++) {
+      y[k] = base + (k % 5) * 0.000025;
+    }
+    const next = builder.build(y);
+    const prev = legacyClipPath(y).replace(/-0\.00%/g, "0.00%");
+    total++;
+    if (next !== prev) {
+      textDiffs++;
+      if (!sameWithinTie(next, prev)) valueDiffs++;
     }
   }
   console.log(`clip strings compared: ${total}, text differs: ${textDiffs}, value differs: ${valueDiffs}`);

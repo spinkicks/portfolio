@@ -518,23 +518,36 @@ export default function RidgelineDitherFooter({
     };
 
     // Cooperative warm-up registered with Studio's loader scheduler (`core/warmup.ts`):
-    // loads the split footer chunk, fetches & decodes all 5 plates, bakes DM Serif Display lettering,
-    // compiles the WebGL2 shader, uploads textures, and forces 1 warm draw under the loader!
+    // hands off immediately so chunk import + 5 plate fetches + parallel WebGL2 shader compile
+    // run concurrently from boot instead of waiting behind CPU bakes.
     const unregisterWarmup = registerWarmup(
       "footer-alpine",
       async (ctx) => {
+        ctx.handoff();
         const ok = await ensureReadyAsync();
-        if (!ok || disposed) return;
-        await ctx.checkpoint();
-        if (disposed) return;
+        if (!ok || disposed || !runtime) return;
         updateCachedLayout();
-        ensureRenderer();
-        await ctx.checkpoint();
+        if (!isSoftware && !glState) {
+          const t0 = PERF ? performance.now() : 0;
+          const asyncState = await runtime.engine.initAlpineFooterWebGL2Async(
+            canvas,
+            false,
+            () => disposed
+          );
+          if (disposed) {
+            if (asyncState) runtime.engine.disposeAlpineFooterWebGL2(asyncState);
+            return;
+          }
+          if (!glState && asyncState) glState = asyncState;
+          else if (asyncState) runtime.engine.disposeAlpineFooterWebGL2(asyncState);
+          if (PERF) perfTask("footer-ridgeline:gl-init", performance.now() - t0);
+        }
         if (disposed) return;
+        ensureRenderer();
         drawFrame(performance.now(), true);
         if (canRun()) wake();
       },
-      50
+      16
     );
 
     const onPointerMove = (e: PointerEvent) => {

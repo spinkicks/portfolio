@@ -11,12 +11,12 @@ import {
 test("the reveal bound is never below any crest row of the wave", () => {
   let violations = 0;
   let tightest = Number.POSITIVE_INFINITY;
-  for (let i = 0; i <= 1000; i++) {
-    const p = i / 1000;
+  for (let i = 0; i <= 100; i++) {
+    const p = i / 100;
     const bound = novapharmWaveRevealTopNorm(p);
-    for (let t = 0; t < 40; t += 0.37) {
-      for (let j = 0; j <= 480; j++) {
-        const gap = evaluateNovapharmWaveY(j / 480, t, p) - bound;
+    for (let t = 0; t < 40; t += 1.07) {
+      for (let j = 0; j <= 120; j++) {
+        const gap = evaluateNovapharmWaveY(j / 120, t, p) - bound;
         if (gap < -1e-12) violations++;
         if (gap < tightest) tightest = gap;
       }

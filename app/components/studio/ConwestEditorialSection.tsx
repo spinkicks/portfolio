@@ -8,8 +8,8 @@ import { layerEnabled } from "./core/testHooks";
 import { registerWarmup } from "./core/warmup";
 import { getClientGpuTier } from "./gpuTier";
 
-/** Warm-up order: the three film stills are decoded when the section is 800 px away, at about y 7600. */
-const EDITORIAL_IMAGES_WARMUP_ORDER = 50;
+/** Warm-up order: network/background-decode only; hands off immediately so it overlaps CPU bakes. */
+const EDITORIAL_IMAGES_WARMUP_ORDER = 14;
 
 const HEADLINE_WORDS = [
   "Real",
@@ -103,15 +103,16 @@ export default function ConwestEditorialSection({
       async (ctx) => {
         const imgs = Array.from(rowEl.querySelectorAll("img"));
         for (const img of imgs) {
-          await ctx.checkpoint();
           if (img.loading === "lazy") img.loading = "eager";
-          ctx.handoff();
-          try {
-            await img.decode();
-          } catch {
-            // A failed decode only means the browser decodes it later, as before.
-          }
         }
+        ctx.handoff();
+        await Promise.all(
+          imgs.map((img) =>
+            img.decode().catch(() => {
+              // A failed decode only means the browser decodes it later, as before.
+            })
+          )
+        );
       },
       EDITORIAL_IMAGES_WARMUP_ORDER
     );

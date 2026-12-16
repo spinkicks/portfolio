@@ -1,10 +1,8 @@
 import { seedMix } from "../core/testHooksCore";
-import { getClientGpuTier } from "../gpuTier";
 import {
   createRandomFromState,
   paintKozoPaper,
 } from "./kozoPaper";
-import type { KozoTileWorkerIn, KozoTileWorkerOut } from "./kozoTileWorker";
 
 /* ============================================================================
    B6 UPPER SKY ATMOSPHERE — SHARED KOZO WASHI TILE, PRE-BAKED SPRITES & TYPES
@@ -255,49 +253,33 @@ function paintKozoPaperCanvas(): HTMLCanvasElement | null {
   return canvas;
 }
 
-/**
- * Bakes the tile on an OffscreenCanvas in a short-lived worker (draw and PNG
- * encode both off the main thread, the same ops as the page canvas). Resolves to
- * null when the platform has no worker or OffscreenCanvas, or the worker fails;
- * the caller then bakes on the page.
- */
-function bakeKozoTileInWorker(): Promise<string | null> {
-  if (typeof Worker === "undefined" || typeof OffscreenCanvas === "undefined") {
-    return Promise.resolve(null);
+const STATIC_KOZO_TILE_URL = "/studio/kozo-tile.png";
+const KOZO_BASE_SEED = 0x6b6f7a6f;
+
+function preloadStaticKozoTile(): Promise<string | null> {
+  if (typeof window === "undefined") {
+    return Promise.resolve(STATIC_KOZO_TILE_URL);
   }
   return new Promise<string | null>((resolve) => {
-    let worker: Worker;
-    try {
-      worker = new Worker(new URL("./kozoTileWorker.ts", import.meta.url), {
-        type: "module",
-      });
-    } catch {
-      resolve(null);
+    const img = new window.Image();
+    img.decoding = "async";
+    img.src = STATIC_KOZO_TILE_URL;
+    const finishOk = () => {
+      if (typeof img.decode === "function") {
+        img.decode().then(
+          () => resolve(STATIC_KOZO_TILE_URL),
+          () => resolve(STATIC_KOZO_TILE_URL),
+        );
+      } else {
+        resolve(STATIC_KOZO_TILE_URL);
+      }
+    };
+    if (img.complete && img.naturalWidth > 0) {
+      finishOk();
       return;
     }
-    let settled = false;
-    const finish = (url: string | null) => {
-      if (settled) return;
-      settled = true;
-      window.clearTimeout(timer);
-      worker.onmessage = null;
-      worker.onerror = null;
-      worker.terminate();
-      resolve(url);
-    };
-    const timer = window.setTimeout(() => finish(null), 8000);
-    worker.onmessage = (event: MessageEvent<KozoTileWorkerOut>) => {
-      const msg = event.data;
-      finish(msg && msg.type === "tile" ? URL.createObjectURL(msg.blob) : null);
-    };
-    worker.onerror = () => finish(null);
-    const request: KozoTileWorkerIn = {
-      type: "bake",
-      size: KOZO_TILE_SIZE,
-      // Already seed-mixed (`?seed`): the worker never loads the test hooks.
-      state: seedMix(0x6b6f7a6f) >>> 0,
-    };
-    worker.postMessage(request);
+    img.onload = finishOk;
+    img.onerror = () => resolve(null);
   });
 }
 
@@ -331,11 +313,10 @@ function bakeKozoTileOnMainThread(): Promise<string | null> {
 }
 
 /**
- * Generates and caches a single seamless 256x256 handmade *kōzo* washi tile.
- * The bake runs in a worker (OffscreenCanvas, `convertToBlob`) so the page pays
- * no draw and no PNG readback; a page canvas with `toBlob` is the fallback. The
- * PNG is encoded at most once per session and shared (`URL.createObjectURL`).
- * Called by the warm-up (`warmKozoTile`) long before any section needs it.
+ * Returns the shared 256x256 handmade *kōzo* washi tile URL.
+ * Uses the pre-baked lossless PNG (`/studio/kozo-tile.png`, bit-for-bit identical to
+ * `paintKozoPaper` at its default seed) to avoid spawning a worker and encoding a PNG on
+ * every visit. When `?seed=` overrides the seed, falls back to the procedural bake.
  */
 export function getSharedKozoTileUrlAsync(): Promise<string | null> {
   if (sharedKozoTileUrl !== null) {
@@ -345,10 +326,8 @@ export function getSharedKozoTileUrlAsync(): Promise<string | null> {
     return sharedKozoTilePromise;
   }
 
-  // The software tier keeps the main-thread bake: a worker's software canvas does not
-  // rasterize this paper bit-for-bit like the page's, and the picture must not change.
-  const firstTry =
-    getClientGpuTier() === "software" ? Promise.resolve(null) : bakeKozoTileInWorker();
+  const useStaticTile = (seedMix(KOZO_BASE_SEED) >>> 0) === KOZO_BASE_SEED;
+  const firstTry = useStaticTile ? preloadStaticKozoTile() : Promise.resolve(null);
   sharedKozoTilePromise = firstTry
     .then((url) => url ?? bakeKozoTileOnMainThread())
     .then((url) => {

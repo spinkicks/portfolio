@@ -1885,6 +1885,17 @@ export class AsciiKoiPondEngine {
     ) {
       return;
     }
+    // While warming offscreen under the loader, upload all decoded textures immediately
+    // instead of sleeping 20 ms per texture (saves ~120 ms+ on startup).
+    if (!this.warmReported) {
+      while (this.pendingUploads.length > 0) {
+        this.drainOneUpload();
+      }
+      if (this.settledLoads >= ASSET_MANIFEST.length) {
+        this.renderPass(0);
+      }
+      return;
+    }
     // Stagger 1 GPU texture upload + mipmap generation every 20ms while pre-warming offscreen
     this.idleUploadTimer = setTimeout(() => {
       this.idleUploadTimer = null;

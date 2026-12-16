@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
   DEFAULT_DWELL,
   Dwell,
+  FAST_REPEAT_DWELL,
   FixedDwell,
   FramePacer,
   planStops,
@@ -90,22 +91,41 @@ test.describe("prewarm plan: dwell", () => {
       t += 16.7;
       if (d.frame(t, true)) left.push(i);
     }
-    // frame 1 only shows the new position; frames 2..5 are the four quiet ones
-    expect(left[0]).toBe(5);
+    // frame 1 only shows the new position; frames 2..3 are the two quiet ones
+    expect(left[0]).toBe(3);
+    expect(d.hadStall).toBe(false);
   });
 
-  test("a late frame restarts the count of quiet frames", () => {
+  test("a late frame marks hadStall and requires quietAfterStallFrames in a row", () => {
     const d = new Dwell(DEFAULT_DWELL);
     d.begin(0);
     let t = 0;
-    const verdicts = [true, true, true, false, true, true, true, true, true];
+    const verdicts = [true, true, false, true, true, true, true];
     let leftAt = -1;
     verdicts.forEach((onTime, i) => {
       t += 16.7;
       if (leftAt < 0 && d.frame(t, onTime)) leftAt = i + 1;
     });
-    // frames 2 and 3 quiet (2), frame 4 late (zero), frames 5 to 8 quiet (4): leaves at frame 8
-    expect(leftAt).toBe(8);
+    // frame 2 quiet (1), frame 3 late (stall -> needs 3 quiet), frames 4..6 quiet (3): leaves at frame 6
+    expect(leftAt).toBe(6);
+    expect(d.hadStall).toBe(true);
+  });
+
+  test("FAST_REPEAT_DWELL leaves in 2 frames when quiet and escalates on a stall", () => {
+    const quiet = new Dwell(FAST_REPEAT_DWELL);
+    quiet.begin(0);
+    expect(quiet.frame(8.3, true)).toBe(false);
+    expect(quiet.frame(16.6, true)).toBe(true);
+    expect(quiet.hadStall).toBe(false);
+
+    const stalled = new Dwell(FAST_REPEAT_DWELL);
+    stalled.begin(0);
+    expect(stalled.frame(8.3, true)).toBe(false);
+    expect(stalled.frame(60, false)).toBe(false);
+    expect(stalled.hadStall).toBe(true);
+    expect(stalled.frame(68.3, true)).toBe(false);
+    expect(stalled.frame(76.6, true)).toBe(false);
+    expect(stalled.frame(85.0, true)).toBe(true);
   });
 
   test("the ceiling ends a stay even when every frame is late", () => {

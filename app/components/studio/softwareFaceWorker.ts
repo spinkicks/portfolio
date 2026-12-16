@@ -73,6 +73,7 @@ let reduceMotion = false;
 let hidden = false;
 let disposed = false;
 let fontsReady = false;
+let morphHeld = false;
 let readyPosted = false;
 let settledPosted = false;
 let rafId = 0;
@@ -491,6 +492,15 @@ function buildParticles(data: PointCloudData) {
     post({ type: "ready" });
   }
 
+  if (isFrozen()) {
+    startLoop();
+    return;
+  }
+
+  if (morphHeld) {
+    return;
+  }
+
   if (fontsReady) {
     startLoop();
   } else if (fontFallbackTimer === null) {
@@ -767,7 +777,7 @@ function tick(now: number) {
 }
 
 function startLoop() {
-  if (disposed || hidden || reduceMotion || rafId || count === 0) return;
+  if (disposed || hidden || reduceMotion || rafId || count === 0 || (morphHeld && !isFrozen())) return;
   lastTickMs = 0;
   lastDrawMs = 0;
   morphOriginMs = null;
@@ -820,6 +830,7 @@ if (isDedicatedWorker) {
       cssWidth = msg.cssWidth;
       cssHeight = msg.cssHeight;
       reduceMotion = msg.reduceMotion;
+      morphHeld = msg.morphHeld === true && !isFrozen();
       disposed = false;
       readyPosted = false;
       settledPosted = false;
@@ -857,6 +868,13 @@ if (isDedicatedWorker) {
         clearTimeout(fontFallbackTimer);
         fontFallbackTimer = null;
       }
+      if (count > 0 && !hidden && !reduceMotion && !rafId && !morphHeld) {
+        startLoop();
+      }
+    } else if (msg.type === "releaseMorph") {
+      if (!morphHeld) return;
+      morphHeld = false;
+      fontsReady = true;
       if (count > 0 && !hidden && !reduceMotion && !rafId) {
         startLoop();
       }

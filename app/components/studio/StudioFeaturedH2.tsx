@@ -118,13 +118,13 @@ export default function StudioFeaturedH2() {
     if (!sectionEl || !viewportEl || !sheetEl || !atmosCanvas || !(sheetOn || skyOn)) {
       return;
     }
-    if (sheetOn) {
+    const isSoftware = getClientGpuTier() === "software";
+    if (sheetOn && (!isSoftware || layerNull("projects-sheet"))) {
       declareWarmup("projects-helix");
     }
 
     const atmosCtx = skyOn ? atmosCanvas.getContext("2d", { alpha: true }) : null;
     const nullSky = layerNull("projects-sky");
-    const isSoftware = getClientGpuTier() === "software";
     const atmosScale = isSoftware ? 0.5 : ATMOS_RENDER_SCALE;
     const atmosBitmap = skyOn ? lazySoftwareBitmap(atmosCanvas) : null;
 

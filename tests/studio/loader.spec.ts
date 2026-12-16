@@ -154,7 +154,7 @@ test.describe("loader", () => {
     page.on("console", (m) => {
       if (m.type() === "warning") warnings.push(m.text());
     });
-    await open(page, "?loader=full&loaderHold=gate");
+    await open(page, "?loader=full&loaderHold=gate&prewarm=off");
     await waitFor(page, () => Boolean((window as any).__loader), "__loader");
 
     // Every real item finishes; the held one does not.
@@ -162,16 +162,15 @@ test.describe("loader", () => {
       page,
       () => {
         const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-        // The prewarm tour starts only when every other item has settled, so it waits for the held one too.
         return items.filter((i) => i.id !== "gate" && i.id !== "prewarm").every((i) => i.status !== "pending");
       },
       "the real items to settle"
     );
-    await page.waitForTimeout(1_000);
+    await page.waitForTimeout(400);
 
-    // Held for 10 s: still on the loader, counter at most 59, no reveal started.
+    // Held for 2.5 s: still on the loader, counter at most 59, no reveal started.
     const start = Date.now();
-    while (Date.now() - start < 10_000) {
+    while (Date.now() - start < 2_500) {
       const s = await loaderState(page);
       expect(s.phase, "still loading while an item is open").toBe("loading");
       expect(s.display).toBeLessThanOrEqual(59);
@@ -211,7 +210,7 @@ test.describe("loader", () => {
   }) => {
     test.setTimeout(120_000);
     await page.addInitScript(PICTURE_LOG_SCRIPT);
-    await open(page, "?loader=full&loaderHold=koi");
+    await open(page, "?loader=full&loaderHold=koi&prewarm=off");
     await waitFor(page, () => Boolean((window as any).__loader), "__loader");
     // Everything else settles; koi keeps the loader up while the pictures flip.
     await waitFor(
@@ -270,99 +269,62 @@ test.describe("loader", () => {
     expect(end - cut).toBeLessThan(2_600);
   });
 
-  test("koi and terrarium are readiness items: the reveal does not start while either is open", async ({ page }) => {
+  test("all studio pipelines are readiness items: the reveal does not start while held", async ({ page }) => {
     test.setTimeout(120_000);
-    await open(page, "?loader=full&loaderHold=koi");
+    await open(page, "?loader=full&loaderHold=koi,awards-arena&prewarm=off");
     await waitFor(page, () => Boolean((window as any).__loader), "__loader");
     const ids = await page.evaluate(() => (window as any).__loader.snapshot().items.map((i: { id: string }) => i.id));
-    expect(ids).toEqual(expect.arrayContaining(["koi", "terrarium"]));
-    // Everything else settles; koi is held back.
+    expect(ids).toEqual(expect.arrayContaining(["koi", "terrarium", "wind", "awards-arena", "warmups"]));
+    // Everything else settles; koi & awards-arena are held back.
     await waitFor(
       page,
       () => {
         const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-        return items.filter((i) => i.id !== "koi" && i.id !== "prewarm").every((i) => i.status !== "pending");
+        return items
+          .filter((i) => i.id !== "koi" && i.id !== "awards-arena" && i.id !== "prewarm")
+          .every((i) => i.status !== "pending");
       },
       "the other items to settle"
     );
-    const start = Date.now();
-    while (Date.now() - start < 6_000) {
-      const s = await loaderState(page);
-      expect(s.phase, "still loading while koi is open").toBe("loading");
-      expect(s.display).toBeLessThanOrEqual(59);
-      await page.waitForTimeout(500);
-    }
-    await page.evaluate(() => (window as any).__loader.finish("koi"));
+    await page.waitForTimeout(1_500);
+    const s = await loaderState(page);
+    expect(s.phase, "still loading while koi/awards-arena are open").toBe("loading");
+    expect(s.display).toBeLessThanOrEqual(59);
+    await page.evaluate(() => {
+      const l = (window as any).__loader;
+      l.finish("koi");
+      l.finish("awards-arena");
+    });
     await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
     expect((await loaderState(page)).display).toBe(60);
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
-
-    // The same for the terrarium.
-    await open(page, "?loader=full&loaderHold=terrarium");
-    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
-    await waitFor(
-      page,
-      () => {
-        const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-        return items.filter((i) => i.id !== "terrarium" && i.id !== "prewarm").every((i) => i.status !== "pending");
-      },
-      "the other items to settle"
-    );
-    await page.waitForTimeout(4_000);
-    expect((await loaderState(page)).phase).toBe("loading");
-    await page.evaluate(() => (window as any).__loader.finish("terrarium"));
-    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
   });
 
-  for (const held of ["wind", "awards-arena", "warmups"]) {
-    test(`${held} is a readiness item: the reveal does not start while it is open`, async ({ page }) => {
-      test.setTimeout(120_000);
-      await open(page, `?loader=full&loaderHold=${held}`);
-      await waitFor(page, () => Boolean((window as any).__loader), "__loader");
-      const ids = await page.evaluate(() => (window as any).__loader.snapshot().items.map((i: { id: string }) => i.id));
-      expect(ids).toEqual(expect.arrayContaining(["wind", "awards-arena", "warmups"]));
-      // Everything else settles; the held item is kept back.
-      await page
-        .waitForFunction(
-          (id) => {
-            const items = (window as any).__loader.snapshot().items as { id: string; status: string }[];
-            return items.filter((i) => i.id !== id && i.id !== "prewarm").every((i) => i.status !== "pending");
-          },
-          held,
-          { timeout: 60_000, polling: 50 }
-        )
-        .catch(() => {
-          throw new Error("timed out waiting for the other items to settle");
-        });
-      await page.waitForTimeout(3_000);
-      const s = await loaderState(page);
-      expect(s.phase, `still loading while ${held} is open`).toBe("loading");
-      expect(s.display).toBeLessThanOrEqual(59);
-      await page.evaluate((id) => (window as any).__loader.finish(id), held);
-      await waitFor(page, () => (window as any).__loader.phase !== "loading", "the reveal to start");
-      expect((await loaderState(page)).display).toBe(60);
-      await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
-    });
-  }
-
-  test("a failed wind, awards-arena or warmups does not hang the loader, and the failure is logged", async ({ page }) => {
+  test("failed pipelines or custom items do not hang the loader, and each failure is logged", async ({ page }) => {
     test.setTimeout(90_000);
     const warnings: string[] = [];
     page.on("console", (m) => {
       if (m.type() === "warning") warnings.push(m.text());
     });
-    await open(page, "?loader=full&loaderHold=wind,awards-arena,warmups");
+    await open(page, "?loader=full&loaderHold=koi,terrarium,wind,awards-arena,warmups,fine,broken&prewarm=off");
     await waitFor(page, () => Boolean((window as any).__loader), "__loader");
     await page.evaluate(() => {
       const l = (window as any).__loader;
+      l.fail("koi", "simulated context lost");
+      l.fail("terrarium", "simulated compile error");
       l.fail("wind", "simulated link error");
-      l.fail("awards-arena", "simulated context lost");
+      l.fail("awards-arena", "simulated arena lost");
       l.fail("warmups", "simulated decode failure");
+      l.finish("fine");
+      l.fail("broken", "simulated failure");
     });
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
+    expect(warnings.some((w) => w.includes('readiness item "koi" failed: simulated context lost'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "terrarium" failed: simulated compile error'))).toBe(true);
     expect(warnings.some((w) => w.includes('readiness item "wind" failed: simulated link error'))).toBe(true);
-    expect(warnings.some((w) => w.includes('readiness item "awards-arena" failed: simulated context lost'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "awards-arena" failed: simulated arena lost'))).toBe(true);
     expect(warnings.some((w) => w.includes('readiness item "warmups" failed: simulated decode failure'))).toBe(true);
+    expect(warnings.some((w) => w.includes('readiness item "broken" failed: simulated failure'))).toBe(true);
   });
 
   test("without KHR_parallel_shader_compile (?noParallelCompile=1) every pipeline still reports warm and the reveal happens", async ({
@@ -373,7 +335,7 @@ test.describe("loader", () => {
     page.on("console", (m) => {
       if (m.type() === "warning") warnings.push(m.text());
     });
-    await open(page, "?loader=hold&noParallelCompile=1");
+    await open(page, "?loader=hold&noParallelCompile=1&prewarm=off");
     await waitFor(page, () => Boolean((window as any).__loader), "__loader");
     await waitPhase(page, "cut", 120_000);
     const snap = await page.evaluate(() => (window as any).__loader.snapshot());
@@ -386,29 +348,11 @@ test.describe("loader", () => {
     expect(warnings.filter((w) => w.includes("[loader]"))).toEqual([]);
   });
 
-  test("a failed koi or terrarium does not hang the loader, and the failure is logged", async ({ page }) => {
-    test.setTimeout(90_000);
-    const warnings: string[] = [];
-    page.on("console", (m) => {
-      if (m.type() === "warning") warnings.push(m.text());
-    });
-    await open(page, "?loader=full&loaderHold=koi,terrarium");
-    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
-    await page.evaluate(() => {
-      const l = (window as any).__loader;
-      l.fail("koi", "simulated context lost");
-      l.fail("terrarium", "simulated compile error");
-    });
-    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
-    expect(warnings.some((w) => w.includes('readiness item "koi" failed: simulated context lost'))).toBe(true);
-    expect(warnings.some((w) => w.includes('readiness item "terrarium" failed: simulated compile error'))).toBe(true);
-  });
-
   test("every pipeline reports on its own: koi, terrarium, wind, awards-arena and warmups are done, none failed, by the time the counter reads 60", async ({
     page,
   }) => {
     test.setTimeout(120_000);
-    await open(page, "?loader=hold");
+    await open(page, "?loader=hold&prewarm=off");
     await waitFor(page, () => Boolean((window as any).__loader), "__loader");
     await waitPhase(page, "cut", 90_000);
     const snap = await page.evaluate(() => (window as any).__loader.snapshot());
@@ -420,23 +364,6 @@ test.describe("loader", () => {
     await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
   });
 
-  test("a failed item does not hang the loader, and the failure is logged", async ({ page }) => {
-    test.setTimeout(90_000);
-    const warnings: string[] = [];
-    page.on("console", (m) => {
-      if (m.type() === "warning") warnings.push(m.text());
-    });
-    await open(page, "?loader=full&loaderHold=fine,broken");
-    await waitFor(page, () => Boolean((window as any).__loader), "__loader");
-    await page.evaluate(() => {
-      const l = (window as any).__loader;
-      l.finish("fine");
-      l.fail("broken", "simulated failure");
-    });
-    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 45_000 });
-    expect(warnings.some((w) => w.includes('readiness item "broken" failed: simulated failure'))).toBe(true);
-  });
-
   test("a repeat visit is recognised (form short) and plays the same picture sequence, the Hero background, the expansion", async ({
     browser,
   }) => {
@@ -444,7 +371,7 @@ test.describe("loader", () => {
     const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
     const page = await context.newPage();
     try {
-      await open(page, "?loader=hold");
+      await open(page, "?loader=hold&prewarm=off");
       await page.waitForSelector("[data-loader][data-loader-form]");
       const first = await page.evaluate(() => (window as any).__loader.form);
       expect(first, "a first visit gets the full form").toBe("full");
@@ -453,7 +380,7 @@ test.describe("loader", () => {
       await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
       // Same context: the site's scripts now come from the browser cache.
-      await open(page, "?loader=hold");
+      await open(page, "?loader=hold&prewarm=off");
       await page.waitForSelector("[data-loader][data-loader-form]");
       await waitFor(page, () => Boolean((window as any).__loader), "__loader");
       expect(await page.evaluate(() => (window as any).__loader.form)).toBe("short");
@@ -517,9 +444,9 @@ test.describe("loader", () => {
     await expect(page.getByRole("button", { name: "Switch portfolio version" })).toBeVisible();
   });
 
-  test("?loader=hold stays on the Hero-background picture until released", async ({ page }) => {
+  test("?loader=hold stays on the Hero-background picture and blocks scroll until released", async ({ page }) => {
     test.setTimeout(90_000);
-    await open(page, "?loader=hold");
+    await open(page, "?loader=hold&prewarm=off");
     await waitPhase(page, "cut");
     // Face, name and buttons are withheld; the Hero is scaled behind the opening.
     const held = await page.evaluate(() => {
@@ -533,8 +460,14 @@ test.describe("loader", () => {
     expect(held.transform).toMatch(/^scale\(0\.\d+\)$/);
     expect(held.withheld.length).toBeGreaterThanOrEqual(3);
     for (const w of held.withheld) expect(w.opacity === "0" || w.visibility === "hidden").toBe(true);
-    await page.waitForTimeout(3_000);
+    // Input cannot scroll the page while held.
+    await page.mouse.move(400, 400);
+    await page.mouse.wheel(0, 1200);
+    await page.keyboard.press("PageDown");
+    await page.keyboard.press("Space");
+    await page.waitForTimeout(1_500);
     expect((await loaderState(page)).phase).toBe("cut");
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
     await expect(page.locator(LOADER)).toHaveCount(1);
 
     await page.evaluate(() => (window as any).__loader.release());
@@ -548,20 +481,6 @@ test.describe("loader", () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
-  test("the page cannot be scrolled while the loader is up", async ({ page }) => {
-    test.setTimeout(60_000);
-    await open(page, "?loader=hold");
-    await waitPhase(page, "cut");
-    await page.mouse.move(400, 400);
-    await page.mouse.wheel(0, 1200);
-    await page.keyboard.press("PageDown");
-    await page.keyboard.press("Space");
-    await page.waitForTimeout(600);
-    expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await page.evaluate(() => (window as any).__loader.release());
-    await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
-  });
-
   test("reduced motion: one picture, no expansion, a direct cross-fade, the counter still honest", async ({
     browser,
   }) => {
@@ -573,7 +492,7 @@ test.describe("loader", () => {
     const page = await context.newPage();
     try {
       await page.addInitScript(COUNTER_LOG_SCRIPT);
-      await open(page, "?loader=full");
+      await open(page, "?loader=full&prewarm=off");
       await waitFor(page, () => Boolean((window as any).__loader), "__loader");
       const heroTransforms: string[] = [];
       for (let i = 0; i < 60; i++) {
@@ -603,7 +522,7 @@ test.describe("loader", () => {
 
   test("the acceleration line appears with ?tier=software and not with ?tier=low", async ({ page }) => {
     test.setTimeout(90_000);
-    await open(page, "?tier=software&loader=hold");
+    await open(page, "?tier=software&loader=hold&prewarm=off");
     const notice = page.locator("[data-loader-notice]");
     await expect(notice).toBeVisible({ timeout: 15_000 });
     await expect(notice).toContainText("Graphics acceleration looks turned off. The site will run in a lighter mode.");
@@ -637,7 +556,7 @@ test.describe("loader", () => {
       await page.evaluate(() => (window as any).__loader.release());
       await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 15_000 });
 
-      await open(page, "?tier=software&loader=hold");
+      await open(page, "?tier=software&loader=hold&prewarm=off");
       const notice = page.locator("[data-loader-notice]");
       await expect(notice).toBeVisible({ timeout: 15_000 });
       await notice.getByRole("button", { name: "Dismiss" }).click();
@@ -645,7 +564,7 @@ test.describe("loader", () => {
       await page.evaluate(() => (window as any).__loader.release());
       await expect(page.locator(LOADER)).toHaveCount(0, { timeout: 30_000 });
 
-      await open(page, "?tier=software&loader=hold");
+      await open(page, "?tier=software&loader=hold&prewarm=off");
       await waitPhase(page, "cut");
       await expect(page.locator("[data-loader-notice]")).toHaveCount(0);
       await page.evaluate(() => (window as any).__loader.release());

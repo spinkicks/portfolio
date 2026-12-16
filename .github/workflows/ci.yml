@@ -3,7 +3,15 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - "tools/*.py"
   pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "LICENSE"
+      - "tools/*.py"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -22,32 +30,49 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Cache Next.js build artifacts
+      - name: Cache ESLint
         uses: actions/cache@v4
         with:
-          path: .next/cache
-          key: ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-${{ hashFiles('app/**', 'public/**') }}
+          path: .eslintcache
+          key: ${{ runner.os }}-eslint-${{ hashFiles('package-lock.json', 'eslint.config.mjs', 'eslint-rules/**') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-nextjs-${{ hashFiles('package-lock.json') }}-
+            ${{ runner.os }}-eslint-${{ hashFiles('package-lock.json', 'eslint.config.mjs', 'eslint-rules/**') }}-
+            ${{ runner.os }}-eslint-
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
+      # Run lint, pure-Node unit guards, and production build (which runs TypeScript against
+      # tsconfig.json + generated .next/types) concurrently after a single `npm ci`.
+      # The machine-lock tests time competing local processes so they stay off shared runners.
+      - name: Lint, Unit guards, and Build (parallel)
+        shell: bash
+        run: |
+          set +e
+          npm run lint > /tmp/ci-lint.log 2>&1 &
+          PID_LINT=$!
+          npm run test:unit -- --grep-invert "machine lock" > /tmp/ci-unit.log 2>&1 &
+          PID_UNIT=$!
+          npm run build > /tmp/ci-build.log 2>&1 &
+          PID_BUILD=$!
 
-      - name: Lint
-        run: npm run lint
+          wait "$PID_LINT"; EC_LINT=$?
+          wait "$PID_UNIT"; EC_UNIT=$?
+          wait "$PID_BUILD"; EC_BUILD=$?
 
-      # Guards that keep Studio v3 fast when a section changes (AGENTS.md, "Guards and measuring"):
-      # per-file counts of will-change, masks, backdrop-filter, blur and infinite animations, and the
-      # pure-logic tests. The machine-lock tests cover the local test-server lock, spawn competing
-      # processes and time them, so they stay off shared runners.
-      - name: Unit guards
-        run: npm run test:unit -- --grep-invert "machine lock"
+          echo "::group::Lint (exit $EC_LINT)"
+          cat /tmp/ci-lint.log
+          echo "::endgroup::"
+          echo "::group::Unit guards (exit $EC_UNIT)"
+          cat /tmp/ci-unit.log
+          echo "::endgroup::"
+          echo "::group::Build + TypeScript (exit $EC_BUILD)"
+          cat /tmp/ci-build.log
+          echo "::endgroup::"
 
-      - name: Build
-        run: npm run build
+          if [ "$EC_LINT" -ne 0 ] || [ "$EC_UNIT" -ne 0 ] || [ "$EC_BUILD" -ne 0 ]; then
+            exit 1
+          fi
 
       # gzip size of the first download against docs/perf/baseline/budgets.json; reads the build above.
       - name: Size budget

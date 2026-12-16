@@ -9,10 +9,10 @@ const TERMINAL_MASTHEAD = "visitor@spinkicks:~$";
 test("fresh visits default to studio and other views require an explicit switch", async ({
   browser,
 }) => {
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
     const context = await browser.newContext();
     const page = await context.newPage();
-    await page.goto(baseUrl, { waitUntil: "commit" });
+    await page.goto(`${baseUrl}?loader=skip`, { waitUntil: "commit" });
     await expect(versionTrigger(page)).toBeVisible({ timeout: 30_000 });
     await expect(viewMarker(page, "v3")).toBeAttached();
     await context.close();

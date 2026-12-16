@@ -32,6 +32,8 @@ export type StudioWorkerInMessage =
       reduceMotion: boolean;
       maxCount: number;
       gpuTier: GpuTier;
+      /** When true, prewarm GPU and report ready, then pause on "Hi." until `releaseMorph`. */
+      morphHeld?: boolean;
       /** Present (true) only under `?perf`. */
       perf?: boolean;
       /** Present only when a P0-05 test parameter is set. */
@@ -39,6 +41,7 @@ export type StudioWorkerInMessage =
     }
   | { type: "resize"; cssWidth: number; cssHeight: number; dpr: number }
   | { type: "fontsReady" }
+  | { type: "releaseMorph" }
   | { type: "pointer"; ndcX: number; ndcY: number; active: boolean }
   | { type: "held"; held: boolean }
   | { type: "visibility"; hidden: boolean }
@@ -59,6 +62,8 @@ let lastDrawMs = 0;
 let morphOriginMs: number | null = null;
 let pausedMorphSec = 0;
 let fontsReady = false;
+let morphHeld = false;
+let readyPosted = false;
 let engineReady = false;
 let loopStarted = false;
 let fontFallbackTimer: ReturnType<typeof setTimeout> | null = null;
@@ -158,7 +163,7 @@ function tick(now: number) {
 }
 
 function startLoop() {
-  if (disposed || !engine || hidden || rafId || reduceMotion) return;
+  if (disposed || !engine || hidden || rafId || reduceMotion || morphHeld) return;
   lastTime = 0;
   lastDrawMs = 0;
   morphOriginMs = null;
@@ -173,15 +178,14 @@ function startLoop() {
  * before anchoring the monotonic wall-clock morph origin.
  */
 function maybeBeginAlignedMorph() {
-  if (disposed || !engine || !engineReady || !fontsReady || loopStarted) return;
-  loopStarted = true;
-  if (fontFallbackTimer !== null) {
-    clearTimeout(fontFallbackTimer);
-    fontFallbackTimer = null;
-  }
+  if (disposed || !engine || !engineReady || loopStarted) return;
 
-  post({ type: "ready" });
   if (isFrozen() && !reduceMotion) {
+    loopStarted = true;
+    if (!readyPosted) {
+      readyPosted = true;
+      post({ type: "ready" });
+    }
     engine.freezeSettle(FREEZE_SETTLE_SEC);
     if (!settledPosted) {
       settledPosted = true;
@@ -190,13 +194,43 @@ function maybeBeginAlignedMorph() {
     startLoop();
     return;
   }
+
   if (reduceMotion) {
+    loopStarted = true;
+    if (!readyPosted) {
+      readyPosted = true;
+      post({ type: "ready" });
+    }
     engine.step(0.016);
     if (!settledPosted && engine.isMorphComplete) {
       settledPosted = true;
       post({ type: "settled" });
     }
     return;
+  }
+
+  // While the opaque loader covers the Hero: prewarm is already done, paint 1 static "Hi."
+  // frame, report ready immediately (no waiting on main-thread rAFs), and stay at 0% GPU
+  // until `releaseMorph` arrives as the loader opens.
+  if (morphHeld) {
+    engine.renderStaticFrame();
+    if (!readyPosted) {
+      readyPosted = true;
+      post({ type: "ready" });
+    }
+    return;
+  }
+
+  if (!fontsReady) return;
+  loopStarted = true;
+  if (fontFallbackTimer !== null) {
+    clearTimeout(fontFallbackTimer);
+    fontFallbackTimer = null;
+  }
+
+  if (!readyPosted) {
+    readyPosted = true;
+    post({ type: "ready" });
   }
 
   let warmCount = 0;
@@ -304,6 +338,8 @@ if (isDedicatedWorker) {
       reduceMotion = msg.reduceMotion;
       maxCount = msg.maxCount;
       gpuTier = msg.gpuTier;
+      morphHeld = msg.morphHeld === true && !isFrozen();
+      readyPosted = false;
       disposed = false;
 
       canvasRef.addEventListener("webglcontextlost", (e) => {
@@ -339,6 +375,11 @@ if (isDedicatedWorker) {
         else if (loopStarted && !rafId && !hidden) startLoop();
       }
     } else if (msg.type === "fontsReady") {
+      fontsReady = true;
+      maybeBeginAlignedMorph();
+    } else if (msg.type === "releaseMorph") {
+      if (!morphHeld) return;
+      morphHeld = false;
       fontsReady = true;
       maybeBeginAlignedMorph();
     } else if (msg.type === "pointer") {

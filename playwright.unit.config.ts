@@ -22,9 +22,9 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./tests",
   testMatch: ["unit/**/*.test.ts", "*.test.ts"],
-  // The lock tests spawn competing processes and time them; run files one at a
-  // time so they never compete with each other.
-  workers: 1,
+  // Only machine-lock.test.ts spawns competing lock processes; Playwright runs
+  // tests within a single file serially when fullyParallel is false, so other
+  // pure-Node unit files can safely run across parallel workers.
   fullyParallel: false,
   retries: 0,
   reporter: "list",

@@ -119,7 +119,7 @@ async function readKeyframeTransforms(page: Page, animationName: string) {
           }
         }
         if ("cssRules" in rule && rule.cssRules) {
-          walkRules(rule.cssRules);
+          walkRules((rule as CSSGroupingRule).cssRules);
         }
       }
     };
@@ -152,7 +152,7 @@ async function readKeyframePropertyNames(page: Page, animationName: string) {
           }
         }
         if ("cssRules" in rule && rule.cssRules) {
-          walkRules(rule.cssRules);
+          walkRules((rule as CSSGroupingRule).cssRules);
         }
       }
     };

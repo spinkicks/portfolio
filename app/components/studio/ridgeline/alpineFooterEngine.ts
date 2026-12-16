@@ -5,6 +5,7 @@
  * loader before the visitor ever scrolls to the footer.
  */
 
+import { noParallelCompileRequested } from "../core/noParallelCompile";
 import { trackImageLoad } from "../core/pendingImages";
 
 export const FOOTER_ASSET_URLS = {
@@ -751,44 +752,14 @@ function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLSh
   return sh;
 }
 
-export function initAlpineFooterWebGL2(
-  canvas: HTMLCanvasElement,
-  preserveDrawingBuffer = false
-): AlpineFooterGLState | null {
-  const gl = canvas.getContext("webgl2", {
-    alpha: false,
-    antialias: false,
-    depth: false,
-    stencil: false,
-    powerPreference: "high-performance",
-    preserveDrawingBuffer,
-  });
-  if (!gl) return null;
+interface KHRParallelShaderCompile {
+  readonly COMPLETION_STATUS_KHR: number;
+}
 
-  const vs = compile(gl, gl.VERTEX_SHADER, VERT_SRC);
-  const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-  if (!vs || !fs) {
-    if (vs) gl.deleteShader(vs);
-    if (fs) gl.deleteShader(fs);
-    return null;
-  }
-
-  const program = gl.createProgram();
-  if (!program) {
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    return null;
-  }
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    gl.deleteProgram(program);
-    return null;
-  }
-
+function createFooterGLState(
+  gl: WebGL2RenderingContext,
+  program: WebGLProgram
+): AlpineFooterGLState {
   const vao = gl.createVertexArray();
   const noise = buildNoiseTexture(gl);
 
@@ -832,6 +803,103 @@ export function initAlpineFooterWebGL2(
     imgAspect: 1344 / 756,
     texturesUploaded: false,
   };
+}
+
+export async function initAlpineFooterWebGL2Async(
+  canvas: HTMLCanvasElement,
+  preserveDrawingBuffer = false,
+  isCancelled?: () => boolean
+): Promise<AlpineFooterGLState | null> {
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    powerPreference: "high-performance",
+    preserveDrawingBuffer,
+  });
+  if (!gl) return null;
+
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
+  const program = gl.createProgram();
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
+    return null;
+  }
+  gl.shaderSource(vs, VERT_SRC);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, FRAG_SRC);
+  gl.compileShader(fs);
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+
+  const parallelExt = noParallelCompileRequested()
+    ? null
+    : (gl.getExtension("KHR_parallel_shader_compile") as KHRParallelShaderCompile | null);
+
+  if (parallelExt) {
+    while (
+      !isCancelled?.() &&
+      !gl.isContextLost() &&
+      !gl.getProgramParameter(program, parallelExt.COMPLETION_STATUS_KHR)
+    ) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 4));
+    }
+  }
+
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (isCancelled?.() || gl.isContextLost() || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  return createFooterGLState(gl, program);
+}
+
+export function initAlpineFooterWebGL2(
+  canvas: HTMLCanvasElement,
+  preserveDrawingBuffer = false
+): AlpineFooterGLState | null {
+  const gl = canvas.getContext("webgl2", {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    powerPreference: "high-performance",
+    preserveDrawingBuffer,
+  });
+  if (!gl) return null;
+
+  const vs = compile(gl, gl.VERTEX_SHADER, VERT_SRC);
+  const fs = compile(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    gl.deleteProgram(program);
+    return null;
+  }
+
+  return createFooterGLState(gl, program);
 }
 
 export function uploadAlpineFooterTextures(

@@ -928,8 +928,10 @@ export class FaceParticleEngine {
     this.runGpuFrame(0.016, 0.0, 0.0, 0, 0, 0, 0);
     this.runGpuFrame(0.016, 0.0, 0.0, 0, 0, 0, 0);
 
-    // Block ONLY this off-thread worker until the GPU command queue drains completely
-    this.gl.finish();
+    // Flush ONLY this off-thread worker's queued GPU commands with a 1px readback instead of
+    // a global gl.finish() barrier that stalls sibling workers on Chromium's shared GPU queue.
+    this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
+    this.gl.readPixels(0, 0, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, new Uint8Array(4));
   }
 
   initFrameInterval(dtSeconds: number) {

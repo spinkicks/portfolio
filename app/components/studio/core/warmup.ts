@@ -778,19 +778,26 @@ function scheduler(): WarmupScheduler {
   return singleton;
 }
 
+let cancelAutoStart: (() => void) | null = null;
+
 function armAutoStart(): void {
   if (autoStartArmed || typeof window === "undefined") return;
   autoStartArmed = true;
   const s = scheduler();
   let pollId = 0;
   let fallbackId = 0;
-  const begin = () => {
+  const clear = () => {
     window.clearInterval(pollId);
     window.clearTimeout(fallbackId);
     window.removeEventListener("scroll", begin);
     window.removeEventListener("wheel", begin);
+    cancelAutoStart = null;
+  };
+  const begin = () => {
+    clear();
     s.startWarmups();
   };
+  cancelAutoStart = clear;
   pollId = window.setInterval(() => {
     if (heroIntroDone()) begin();
   }, 250);
@@ -816,6 +823,7 @@ export function declareWarmup(name: string): void {
 
 export function startWarmups(): void {
   if (typeof window === "undefined") return;
+  cancelAutoStart?.();
   scheduler().startWarmups();
 }
 

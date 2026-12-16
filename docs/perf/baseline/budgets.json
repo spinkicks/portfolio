@@ -15,14 +15,14 @@
         "transformFeedbackVaryings"
       ]
     },
-    "worker:koi": "AsciiKoiPond ",
-    "worker:mineral": {
+    "worker:gallery": {
       "marker": [
-        "synthesizeLimestoneGrain",
-        "type:\"stone\""
-      ],
-      "chunks": 3
+        "paintRidge",
+        "seam1Far",
+        "WorkerGlobalScope"
+      ]
     },
+    "worker:koi": "AsciiKoiPond ",
     "worker:monolith": "terrarium:scene-build",
     "worker:wind": {
       "marker": "WIND_IDLE_SLEEP_MS",
@@ -40,11 +40,11 @@
   },
   "js": {
     "all-static-js": {
-      "measured": 813123,
+      "measured": 835223,
       "budget": 854016
     },
     "initial": {
-      "measured": 282152,
+      "measured": 282332,
       "budget": 289792
     },
     "on-demand:perf-api": {
@@ -60,11 +60,11 @@
       "budget": 3072
     },
     "on-demand:test-hooks-api": {
-      "measured": 1163,
+      "measured": 1153,
       "budget": 2048
     },
     "studio-total": {
-      "measured": 567398,
+      "measured": 567296,
       "budget": 582656
     },
     "three": {
@@ -72,35 +72,35 @@
       "budget": 153600
     },
     "worker-entry-total": {
-      "measured": 128438,
+      "measured": 128592,
       "budget": 132096
     },
     "worker:arena": {
-      "measured": 23109,
-      "budget": 23552
+      "measured": 28147,
+      "budget": 29696
     },
     "worker:face": {
-      "measured": 13065,
+      "measured": 13209,
       "budget": 14336
     },
     "worker:face-sw": {
-      "measured": 15376,
+      "measured": 15523,
       "budget": 16384
     },
+    "worker:gallery": {
+      "measured": 4953,
+      "budget": 6144
+    },
     "worker:koi": {
-      "measured": 19034,
+      "measured": 19063,
       "budget": 19456
     },
-    "worker:mineral": {
-      "measured": 12644,
-      "budget": 13312
-    },
     "worker:monolith": {
-      "measured": 37537,
+      "measured": 37812,
       "budget": 38912
     },
     "worker:wind": {
-      "measured": 17402,
+      "measured": 17394,
       "budget": 17408
     }
   },
@@ -310,6 +310,12 @@
     "public/scenes/face-particles.bin": {
       "measured": 720016,
       "bytes": 756736
+    },
+    "public/studio/kozo-tile.png": {
+      "measured": 38707,
+      "bytes": 40960,
+      "width": 256,
+      "height": 256
     }
   }
 }

@@ -12,7 +12,7 @@ function unusedCtx(overrides: Partial<Ctx> = {}): Ctx {
 }
 
 function lineText(line: Line) {
-  return "text" in line ? line.text : `${line.key} ${line.text}`;
+  return line.kind === "kv" ? `${line.key} ${line.text}` : line.text;
 }
 
 test("unique command prefixes complete to a single name with a trailing space", () => {

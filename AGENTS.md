@@ -14,7 +14,7 @@
 
 - **How it runs**: worst lag first, one measured fix at a time (decisions O14 and O21 in [`docs/perf/DECISIONS.md`](docs/perf/DECISIONS.md)). The goals and rules of [`PERFORMANCE_MASTER_PLAN.md`](PERFORMANCE_MASTER_PLAN.md) stand: every display's own refresh rate up to 240 Hz (G1), with full resolution and unweakened renders. Its phase order and tooling tasks are suspended.
 - **The record**: each fix has one row in [`docs/perf/RUNLOG.md`](docs/perf/RUNLOG.md) with the cause, the numbers before and after, the checks run and what was left unmeasured. Read a section's rows before changing that section; add a row when you change its cost.
-- **Ship check (O21)**, in this order: `npm run typecheck` (delete `tsconfig.typecheck.tsbuildinfo` first, it goes stale), `npm run lint`, `npm run test:unit`, `npm run build`, `npm run perf:budget`, `tests/studio/smoke.spec.ts` on the `studio` and `studio-phone` projects, and a measurement of the thing changed. Run `tests/studio/loader.spec.ts` only when loader **code** (`app/components/studio/loader/` logic, reveal, readiness, or prewarm) changes — and filter with `-g` to the relevant specs rather than running the full 31-test suite unless the whole lifecycle changed (for loader image swaps, `node tools/loader-pictures.mjs --check` plus `test:unit` suffices).
+- **Ship check (O21)**, in this order: `npm run typecheck`, `npm run lint`, `npm run test:unit`, `npm run build`, `npm run perf:budget`, `tests/studio/smoke.spec.ts` on the `studio` and `studio-phone` projects, and a measurement of the thing changed. Run `tests/studio/loader.spec.ts` only when loader **code** (`app/components/studio/loader/` logic, reveal, readiness, or prewarm) changes — and filter with `-g` to the relevant specs rather than running the full suite unless the whole lifecycle changed (for loader image swaps, `node tools/loader-pictures.mjs --check` plus `test:unit` suffices).
 - **Code is the truth**: DPR and cadence values in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describe the code today and are reductions to lift as headroom is proven (decision D6). When a doc and the code differ, correct the doc in the same change.
 
 ## Windows PowerShell 5.1 & Build Hygiene
@@ -26,7 +26,7 @@
   npm run dev
   ```
 - **Scripts**: `package.json` is the list. Note that `npm run benchmark:animation-lag` probes the `v2` Synthwave view and is no gate.
-- **CI** (`.github/workflows/ci.yml`): typecheck, lint, unit guards, build, size budget.
+- **CI** (`.github/workflows/ci.yml`): parallel `lint` (cached `.eslintcache`), `test:unit` (excluding machine-lock), and `build` (with TypeScript), followed by `perf:budget`; skips docs-only pushes via `paths-ignore`.
 
 ## Platform Invariants (Do NOT Break)
 

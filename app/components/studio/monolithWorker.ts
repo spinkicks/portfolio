@@ -21,6 +21,7 @@ export type MonolithWorkerIn =
   | {
       type: "init";
       canvas: OffscreenCanvas;
+      origin?: string;
       width: number;
       height: number;
       dpr: number;
@@ -281,6 +282,43 @@ function reportWarm(result: WarmResult) {
  * uploaded, a real draw submitted and forced to completion (a one-pixel read), so
  * the driver's lazy first-use work is over before the loader reports ready. Once.
  */
+const CLOUD_TEXTURE_PATHS = [
+  "/monolith/cloud-puff-a.webp",
+  "/monolith/cloud-puff-b.webp",
+  "/monolith/cloud-wisp-c.webp",
+] as const;
+
+let workerCloudsSettled = true;
+
+function startWorkerCloudFetch(origin: string, gen: number) {
+  workerCloudsSettled = false;
+  void Promise.all(
+    CLOUD_TEXTURE_PATHS.map(async (p) => {
+      const res = await fetch(`${origin}${p}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      return createImageBitmap(blob, {
+        imageOrientation: "flipY",
+        premultiplyAlpha: "none",
+      });
+    })
+  )
+    .then((bitmaps) => {
+      if (disposed || gen !== initGen) {
+        for (const b of bitmaps) b.close();
+        return;
+      }
+      applyCloudTextures(bitmaps);
+      workerCloudsSettled = true;
+      tryWarm();
+    })
+    .catch(() => {
+      if (disposed || gen !== initGen) return;
+      workerCloudsSettled = true;
+      tryWarm();
+    });
+}
+
 function tryWarm() {
   if (
     warmReported ||
@@ -292,6 +330,7 @@ function tryWarm() {
     !sceneCompiled ||
     !chambersStaged ||
     !assetsSettled ||
+    !workerCloudsSettled ||
     pendingTextBitmaps ||
     pendingCloudBitmaps
   ) {
@@ -587,10 +626,18 @@ async function initScene(
     monolithGroup.rotation.x = 0.035;
     scene.add(monolithGroup);
 
-    // Phase 1: build crystal vitrine chassis + Chamber 0 UT Austin Tower ONLY for fast first frame
+    // Build crystal vitrine chassis + dioramas. While hidden (under the loader), build all
+    // 4 chambers upfront so a single batched `compileAsync(scene, camera)` compiles every
+    // program in parallel on the GPU driver instead of 4 sequential compile/render barriers.
+    const batchAllChambers = !isDrawing();
     chassis = createVitrineChassis();
     monolithGroup.add(chassis.group);
     dioramas = populateBotanicalDioramasStaged(chassis.alcoveRoots);
+    if (batchAllChambers) {
+      dioramas.buildChamber(1);
+      dioramas.buildChamber(2);
+      dioramas.buildChamber(3);
+    }
     chassis.update(0, currentAngleY);
 
     shadowTex = createTerrariumShadowTexture();
@@ -633,15 +680,21 @@ async function initScene(
 
     // Wall time from init to compiled scene, async shader compile included.
     if (perf) perf.task("terrarium:scene-build", performance.now() - perfT0);
-    renderOnce();
     if (isDrawing()) {
+      renderOnce();
       startLoop();
     }
 
-    // Phase 2: stage Chambers 1, 2, 3 across non-blocking background frames
-    stageRemainingChambers(gen).catch((error: unknown) => {
-      reportWarm({ ok: false, reason: `chamber build failed: ${describeError(error)}` });
-    });
+    if (batchAllChambers) {
+      chambersStaged = true;
+      tryWarm();
+    } else {
+      renderOnce();
+      // Phase 2: stage Chambers 1, 2, 3 across non-blocking background frames
+      stageRemainingChambers(gen).catch((error: unknown) => {
+        reportWarm({ ok: false, reason: `chamber build failed: ${describeError(error)}` });
+      });
+    }
   } catch (error) {
     sceneCompiled = false;
     reportWarm({ ok: false, reason: `scene build failed: ${describeError(error)}` });
@@ -781,6 +834,9 @@ if (isDedicatedWorker) {
           }));
         }
         gpuTier = msg.gpuTier ?? "high";
+        if (msg.origin) {
+          startWorkerCloudFetch(msg.origin, initGen + 1);
+        }
         void initScene(msg.canvas, msg.width, msg.height, msg.dpr);
         break;
       case "textures":

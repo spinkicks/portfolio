@@ -29,6 +29,7 @@ const spaceGrotesk = Space_Grotesk({
   variable: "--font-space-grotesk",
   subsets: ["latin"],
   weight: ["700"],
+  preload: false,
 });
 
 // Display face for the hero. Monoton draws its own inline stroke, which is what
@@ -37,6 +38,7 @@ const monoton = Monoton({
   variable: "--font-monoton",
   subsets: ["latin"],
   weight: "400",
+  preload: false,
 });
 
 // High-contrast editorial serif for Studio DAVID hero backdrop
@@ -60,12 +62,14 @@ const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
   weight: ["500"],
+  preload: false,
 });
 
 const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin"],
   weight: ["300"],
+  preload: false,
 });
 
 const siteUrl =

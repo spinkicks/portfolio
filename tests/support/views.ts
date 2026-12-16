@@ -74,7 +74,12 @@ export async function openView(page: Page, view: ViewId, baseUrl?: string): Prom
   // Turbopack can replace the first document while compiling a cold route on the
   // dev server. Waiting only for the response commit avoids treating that as a
   // failed navigation; the visible trigger below is the real readiness gate.
-  await page.goto(baseUrl ?? "/", { waitUntil: "commit" });
+  const base = baseUrl ?? "/";
+  const target =
+    view === "v3"
+      ? base
+      : `${base}${base.includes("?") ? "&" : "?"}loader=skip`;
+  await page.goto(target, { waitUntil: "commit" });
   await expect(versionTrigger(page)).toBeVisible({ timeout: 30_000 });
   if (view === "v3") {
     await expect(viewMarker(page, "v3")).toBeAttached({ timeout: 30_000 });

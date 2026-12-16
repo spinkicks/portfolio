@@ -3,6 +3,7 @@
 import * as React from "react";
 import { getClientGpuTier } from "../gpuTier";
 import { loopProbe } from "../core/perfProbe";
+import { noParallelCompileRequested } from "../core/noParallelCompile";
 import { trackImageLoad } from "../core/pendingImages";
 import { layerEnabled } from "../core/testHooks";
 import { frameTime, isFrozen, layerNull } from "../core/testHooksCore";
@@ -184,31 +185,54 @@ void main() {
   fragColor = vec4(color * alpha, alpha);
 }`;
 
-function buildProgram(gl: WebGL2RenderingContext, vert: string, frag: string) {
+interface KHRParallelShaderCompile {
+  readonly COMPLETION_STATUS_KHR: number;
+}
+
+interface PendingHelixProgram {
+  program: WebGLProgram;
+  vs: WebGLShader;
+  fs: WebGLShader;
+}
+
+function startHelixProgramLink(
+  gl: WebGL2RenderingContext,
+  vert: string,
+  frag: string,
+): PendingHelixProgram | null {
+  const vs = gl.createShader(gl.VERTEX_SHADER);
+  const fs = gl.createShader(gl.FRAGMENT_SHADER);
   const program = gl.createProgram();
-  if (!program) return null;
-  for (const [type, source] of [
-    [gl.VERTEX_SHADER, vert],
-    [gl.FRAGMENT_SHADER, frag],
-  ] as const) {
-    const shader = gl.createShader(type);
-    if (!shader) return null;
-    gl.shaderSource(shader, source);
-    gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-      console.error(gl.getShaderInfoLog(shader));
-      return null;
-    }
-    gl.attachShader(program, shader);
-    gl.deleteShader(shader);
-  }
-  gl.bindAttribLocation(program, 0, "aPos");
-  gl.linkProgram(program);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error(gl.getProgramInfoLog(program));
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    if (program) gl.deleteProgram(program);
     return null;
   }
-  return program;
+  gl.shaderSource(vs, vert);
+  gl.compileShader(vs);
+  gl.shaderSource(fs, frag);
+  gl.compileShader(fs);
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.bindAttribLocation(program, 0, "aPos");
+  gl.linkProgram(program);
+  return { program, vs, fs };
+}
+
+function finalizeHelixProgram(
+  gl: WebGL2RenderingContext,
+  pending: PendingHelixProgram,
+): WebGLProgram | null {
+  const ok = gl.getProgramParameter(pending.program, gl.LINK_STATUS);
+  gl.deleteShader(pending.vs);
+  gl.deleteShader(pending.fs);
+  if (!ok) {
+    console.error(gl.getProgramInfoLog(pending.program));
+    gl.deleteProgram(pending.program);
+    return null;
+  }
+  return pending.program;
 }
 
 function makeUniforms(gl: WebGL2RenderingContext, program: WebGLProgram) {
@@ -332,12 +356,16 @@ export default function DitherHelixCarousel({
   }, [zoomedOpen]);
 
   React.useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas || !count) return;
     if (!layerEnabled("projects-sheet")) return;
-
     const nullHelix = layerNull("projects-sheet");
-    if (softwareTier && !nullHelix) return;
+    if ((softwareTier && !nullHelix) || !count) {
+      // Settle any declared warmup immediately on software / empty fallback so the loader never stalls.
+      return registerWarmup("projects-helix", () => {}, HELIX_WARMUP_ORDER);
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      return registerWarmup("projects-helix", () => {}, HELIX_WARMUP_ORDER);
+    }
 
     const gl = canvas.getContext("webgl2", {
       alpha: true,
@@ -347,15 +375,46 @@ export default function DitherHelixCarousel({
     });
     if (!gl) {
       const id = requestAnimationFrame(() => setGlFailed(true));
-      return () => cancelAnimationFrame(id);
+      const stopNoop = registerWarmup("projects-helix", () => {}, HELIX_WARMUP_ORDER);
+      return () => {
+        cancelAnimationFrame(id);
+        stopNoop();
+      };
     }
 
-    const cardProgram = buildProgram(gl, CARD_VERT, CARD_FRAG);
-    if (!cardProgram) {
+    const pendingProgram = startHelixProgramLink(gl, CARD_VERT, CARD_FRAG);
+    if (!pendingProgram) {
       const id = requestAnimationFrame(() => setGlFailed(true));
-      return () => cancelAnimationFrame(id);
+      const stopNoop = registerWarmup("projects-helix", () => {}, HELIX_WARMUP_ORDER);
+      return () => {
+        cancelAnimationFrame(id);
+        stopNoop();
+      };
     }
-    const cardU = makeUniforms(gl, cardProgram);
+    const parallelExt = noParallelCompileRequested()
+      ? null
+      : (gl.getExtension("KHR_parallel_shader_compile") as KHRParallelShaderCompile | null);
+    let cardProgram: WebGLProgram | null = null;
+    let cardU: ((name: string) => WebGLUniformLocation | null) | null = null;
+    let programPollTimer: ReturnType<typeof setTimeout> | null = null;
+    let programReadyResolve: ((ok: boolean) => void) | null = null;
+    const programReady = new Promise<boolean>((resolve) => {
+      programReadyResolve = resolve;
+    });
+
+    const completeProgramLink = () => {
+      if (disposed || cardProgram) return;
+      const linked = finalizeHelixProgram(gl, pendingProgram);
+      if (!linked) {
+        programReadyResolve?.(false);
+        setGlFailed(true);
+        return;
+      }
+      cardProgram = linked;
+      cardU = makeUniforms(gl, linked);
+      programReadyResolve?.(true);
+      syncLoop();
+    };
 
     const COLS = 40;
     const ROWS = 8;
@@ -937,6 +996,8 @@ export default function DitherHelixCarousel({
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
 
+      if (!cardProgram || !cardU) return;
+
       gl.useProgram(cardProgram);
       gl.bindVertexArray(cardMesh);
       gl.uniform1f(cardU("uAngleStep"), turn);
@@ -970,27 +1031,30 @@ export default function DitherHelixCarousel({
       "projects-helix",
       async (ctx) => {
         ctx.handoff();
-        await Promise.all(
-          images.map(async (img, idx) => {
-            if (disposed) return;
-            try {
-              if (!img.complete) {
-                await new Promise<void>((res) => {
-                  const done = () => res();
-                  img.addEventListener("load", done, { once: true });
-                  img.addEventListener("error", done, { once: true });
-                });
+        const [programOk] = await Promise.all([
+          programReady,
+          Promise.all(
+            images.map(async (img, idx) => {
+              if (disposed) return;
+              try {
+                if (!img.complete) {
+                  await new Promise<void>((res) => {
+                    const done = () => res();
+                    img.addEventListener("load", done, { once: true });
+                    img.addEventListener("error", done, { once: true });
+                  });
+                }
+                if (typeof img.decode === "function") {
+                  await img.decode().catch(() => {});
+                }
+                uploadImage(idx, img);
+              } catch {
+                // skip broken image
               }
-              if (typeof img.decode === "function") {
-                await img.decode().catch(() => {});
-              }
-              uploadImage(idx, img);
-            } catch {
-              // skip broken image
-            }
-          }),
-        );
-        if (!disposed && width > 0 && height > 0 && !renderedFirstFrame) {
+            }),
+          ),
+        ]);
+        if (programOk && !disposed && width > 0 && height > 0 && !renderedFirstFrame) {
           drawFrame(frameTime(performance.now()), true);
         }
       },
@@ -1000,6 +1064,7 @@ export default function DitherHelixCarousel({
     const isLoopAllowed = () =>
       !disposed &&
       !document.hidden &&
+      Boolean(cardProgram || nullHelix) &&
       inViewport &&
       activeStateRef.current.sheetVisible &&
       !activeStateRef.current.zoomedOpen &&
@@ -1054,10 +1119,36 @@ export default function DitherHelixCarousel({
     const onVisibility = () => syncLoop();
     document.addEventListener("visibilitychange", onVisibility);
 
+    const pollProgram = () => {
+      programPollTimer = null;
+      if (disposed || cardProgram) return;
+      if (
+        !parallelExt ||
+        gl.getProgramParameter(
+          pendingProgram.program,
+          parallelExt.COMPLETION_STATUS_KHR,
+        )
+      ) {
+        completeProgramLink();
+      } else {
+        programPollTimer = setTimeout(pollProgram, 4);
+      }
+    };
+    if (!parallelExt) {
+      completeProgramLink();
+    } else {
+      programPollTimer = setTimeout(pollProgram, 4);
+    }
+
     syncLoop();
 
     return () => {
       disposed = true;
+      if (programPollTimer !== null) {
+        clearTimeout(programPollTimer);
+        programPollTimer = null;
+      }
+      programReadyResolve?.(false);
       stopWarmup();
       probe.setActive(false);
       if (rafId) cancelAnimationFrame(rafId);
@@ -1075,7 +1166,13 @@ export default function DitherHelixCarousel({
       for (const card of cards) if (card.texture) gl.deleteTexture(card.texture);
       gl.deleteBuffer(cardBuffer);
       gl.deleteVertexArray(cardMesh);
-      gl.deleteProgram(cardProgram);
+      if (cardProgram) {
+        gl.deleteProgram(cardProgram);
+      } else {
+        gl.deleteShader(pendingProgram.vs);
+        gl.deleteShader(pendingProgram.fs);
+        gl.deleteProgram(pendingProgram.program);
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sourcesKey, count, reduced, softwareTier]);

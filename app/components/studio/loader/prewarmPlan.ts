@@ -65,23 +65,48 @@ export interface DwellOptions {
   floorFrames: number;
   /** Shortest stay at a stop (ms). */
   floorMs: number;
-  /** Consecutive on-time frames after which the page is judged quiet. */
+  /** Consecutive on-time frames needed when no frame at this stop was late. */
   quietFrames: number;
+  /** Consecutive on-time frames needed after a late frame (shader link) occurs at this stop. */
+  quietAfterStallFrames?: number;
   /** Longest stay at a stop (ms): the tour goes on even when frames stay late. */
   ceilingMs: number;
 }
 
-export const DEFAULT_DWELL: DwellOptions = { floorFrames: 4, floorMs: 40, quietFrames: 4, ceilingMs: 700 };
+/**
+ * Smarter adaptive dwell: quiet stops (zero late frames after arrival) leave after
+ * 3 frames (>= 16 ms) instead of burning 5+ frames / 40 ms; any stop where a frame
+ * arrives late (shader link / raster stall) requires 3 consecutive on-time frames
+ * afterwards before moving on.
+ */
+export const DEFAULT_DWELL: DwellOptions = {
+  floorFrames: 2,
+  floorMs: 16,
+  quietFrames: 2,
+  quietAfterStallFrames: 3,
+  ceilingMs: 700,
+};
+
+/** Fast verification dwell for cached repeat visits (escalates to DEFAULT_DWELL on any stall). */
+export const FAST_REPEAT_DWELL: DwellOptions = {
+  floorFrames: 2,
+  floorMs: 0,
+  quietFrames: 1,
+  quietAfterStallFrames: 3,
+  ceilingMs: 700,
+};
 
 /**
  * Adaptive dwell: the tour leaves a stop once it has stayed at least the floor (frames and ms) and the
- * last `quietFrames` frames all arrived on time, or when the ceiling passes. The first frames after a
- * jump are the ones that carry the raster and the program links, so they never count as quiet.
+ * last `quietFrames` (or `quietAfterStallFrames` after a late frame) frames all arrived on time, or when
+ * the ceiling passes. The first frame after arrival only shows the new position, so verdicts count from
+ * the second frame onward.
  */
 export class Dwell {
   private frames = 0;
   private quiet = 0;
   private startedAt = -1;
+  private stalled = false;
 
   constructor(private readonly opts: DwellOptions = DEFAULT_DWELL) {}
 
@@ -90,18 +115,34 @@ export class Dwell {
     this.frames = 0;
     this.quiet = 0;
     this.startedAt = now;
+    this.stalled = false;
+  }
+
+  /** True if at least one post-arrival frame at the current stop was late (indicating GPU/raster work). */
+  get hadStall(): boolean {
+    return this.stalled;
   }
 
   /** One frame at the stop: `onTime` is the pacer's verdict on the interval that ended with this frame. Returns true to leave. */
   frame(now: number, onTime: boolean): boolean {
     this.frames++;
     // The first frame after the jump only shows the new position; the verdict counts from the second.
-    if (this.frames > 1) this.quiet = onTime ? this.quiet + 1 : 0;
+    if (this.frames > 1) {
+      if (onTime) {
+        this.quiet++;
+      } else {
+        this.quiet = 0;
+        this.stalled = true;
+      }
+    }
     if (now - this.startedAt >= this.opts.ceilingMs) return true;
+    const neededQuiet = this.stalled
+      ? (this.opts.quietAfterStallFrames ?? this.opts.quietFrames)
+      : this.opts.quietFrames;
     return (
       this.frames >= this.opts.floorFrames &&
       now - this.startedAt >= this.opts.floorMs &&
-      this.quiet >= this.opts.quietFrames
+      this.quiet >= neededQuiet
     );
   }
 }

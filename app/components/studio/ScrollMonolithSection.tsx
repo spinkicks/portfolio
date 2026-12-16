@@ -141,6 +141,7 @@ function getOrCreateMonolithWorker(
     const initMsg: MonolithWorkerIn = {
       type: "init",
       canvas: offscreen,
+      origin: window.location.origin,
       width,
       height,
       dpr,
@@ -150,6 +151,7 @@ function getOrCreateMonolithWorker(
       ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
+    bridge.cloudsSent = true;
     monolithBridges.set(canvas, bridge);
     return bridge;
   } catch {
@@ -171,15 +173,18 @@ function yieldAnimationFrame(): Promise<void> {
  * snapshotting its ImageBitmap so every main-thread frame stays < 6ms.
  */
 async function buildTransferableTextBitmaps(
-  isCancelled: () => boolean
+  isCancelled: () => boolean,
+  fastMode = false
 ): Promise<ImageBitmap[]> {
   if (document.fonts?.ready) {
     await document.fonts.ready;
   }
   if (isCancelled()) return [];
 
-  await yieldAnimationFrame();
-  if (isCancelled()) return [];
+  if (!fastMode) {
+    await yieldAnimationFrame();
+    if (isCancelled()) return [];
+  }
 
   const computed = window.getComputedStyle(document.body);
   const serif =
@@ -207,10 +212,12 @@ async function buildTransferableTextBitmaps(
   const bitmaps: ImageBitmap[] = [];
 
   for (let i = 0; i < FACE_TEXTS.length; i++) {
-    await yieldAnimationFrame();
-    if (isCancelled()) {
-      for (const b of bitmaps) b.close();
-      return [];
+    if (!fastMode) {
+      await yieldAnimationFrame();
+      if (isCancelled()) {
+        for (const b of bitmaps) b.close();
+        return [];
+      }
     }
 
     const spec = FACE_TEXTS[i];
@@ -273,10 +280,12 @@ async function buildTransferableTextBitmaps(
     ctx.shadowOffsetY = 0;
 
     // Let Skia commit & rasterize this face before snapshotting to ImageBitmap
-    await yieldAnimationFrame();
-    if (isCancelled()) {
-      for (const b of bitmaps) b.close();
-      return [];
+    if (!fastMode) {
+      await yieldAnimationFrame();
+      if (isCancelled()) {
+        for (const b of bitmaps) b.close();
+        return [];
+      }
     }
 
     const bmp = await createImageBitmap(canvas, { imageOrientation: "flipY" });
@@ -386,7 +395,13 @@ export default function ScrollMonolithSection({
   const [earlyScrolled, setEarlyScrolled] = useState(false);
   const swVitrineRef = useRef<SoftwareVitrineController | null>(null);
   const koiRevealRef = useRef<KoiRevealSetter | null>(null);
-  const [startedUnderLoader, setStartedUnderLoader] = useState(false);
+  const [startedUnderLoader, setStartedUnderLoader] = useState(
+    () => Boolean(loaderUp && typeof window !== "undefined" && getClientGpuTier() !== "software")
+  );
+  const fastAssetsRef = useRef(Boolean(loaderUp || startedUnderLoader));
+  useEffect(() => {
+    fastAssetsRef.current = Boolean(loaderUp || startedUnderLoader);
+  }, [loaderUp, startedUnderLoader]);
 
   // Latched: the loader going away must not tear the pipelines down again. The software tier
   // (main-thread canvas and CSS, no GPU one-time work) keeps its start on real scroll.
@@ -481,12 +496,12 @@ export default function ScrollMonolithSection({
       else bridge.worker.postMessage(msg);
     };
 
-    const startDeferredAssets = (targetBridge: MonolithBridge) => {
+    const startDeferredAssets = (targetBridge: MonolithBridge, fastMode: boolean) => {
       if (cancelled) return;
       const settled: Promise<unknown>[] = [];
 
       if (!targetBridge.texturesSent) {
-        const texts = buildTransferableTextBitmaps(() => cancelled)
+        const texts = buildTransferableTextBitmaps(() => cancelled, fastMode)
           .then((bitmaps) => {
             if (cancelled) {
               for (const b of bitmaps) b.close();
@@ -546,23 +561,25 @@ export default function ScrollMonolithSection({
       if (b.warm) deliver(b.warm);
 
       if (!b.texturesSent || !b.cloudsSent) {
-        if (window.scrollY >= 1) {
+        if (fastAssetsRef.current) {
+          startDeferredAssets(b, true);
+        } else if (window.scrollY >= 1) {
           assetRafHandle = window.requestAnimationFrame(() => {
             assetRafHandle = 0;
-            startDeferredAssets(b);
+            startDeferredAssets(b, false);
           });
         } else if (typeof window.requestIdleCallback === "function") {
           idleTextHandle = window.requestIdleCallback(
             () => {
               idleTextHandle = null;
-              startDeferredAssets(b);
+              startDeferredAssets(b, false);
             },
             { timeout: 600 }
           );
         } else {
           idleTextTimer = window.setTimeout(() => {
             idleTextTimer = null;
-            startDeferredAssets(b);
+            startDeferredAssets(b, false);
           }, 120);
         }
       } else {

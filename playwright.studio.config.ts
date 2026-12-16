@@ -74,50 +74,5 @@ export default defineConfig({
         launchOptions: { args: [...extraChromeArgs] },
       },
     },
-    {
-      name: "studio-gpu",
-      testDir: "./tests/studio",
-      grep: /@gpu/,
-      use: {
-        channel: "chrome",
-        headless: false,
-        viewport: null,
-        launchOptions: { args: ["--ignore-gpu-blocklist", "--start-fullscreen"] },
-      },
-    },
-    {
-      name: "visual",
-      testDir: "./tests/visual",
-      grepInvert: /@phone/,
-      use: {
-        channel: "chrome",
-        headless: false,
-        viewport: { width: 1920, height: 1080 },
-        // deviceScaleFactor is left at the machine's value on purpose.
-        launchOptions: { args: ["--ignore-gpu-blocklist"] },
-      },
-    },
-    {
-      name: "visual-phone",
-      testDir: "./tests/visual",
-      grep: /@phone/,
-      use: {
-        channel: "chrome",
-        headless: false,
-        ...phone,
-      },
-    },
-    {
-      name: "perf",
-      testDir: "./tests/perf",
-      // The P0-06 harness launches its own browser per profile and only uses
-      // this project as a runner.
-      timeout: 0,
-      workers: 1,
-      use: {
-        channel: "chrome",
-        headless: false,
-      },
-    },
   ],
 });

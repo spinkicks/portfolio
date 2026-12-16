@@ -37,7 +37,7 @@ import { runFrames } from "../core/frameTick";
 import { whenTrackedImagesSettled } from "../core/pendingImages";
 import { PREWARM_ITEM_ID } from "./prewarmStart";
 import type { PrewarmOptions } from "./prewarmStart";
-import { DEFAULT_DWELL, Dwell, FixedDwell, FramePacer, planStops } from "./prewarmPlan";
+import { DEFAULT_DWELL, Dwell, FAST_REPEAT_DWELL, FixedDwell, FramePacer, planStops } from "./prewarmPlan";
 import type { ItemHandle, Readiness } from "./readiness";
 
 /** The share of the item that the stops take; the return and the images take the rest. */
@@ -47,12 +47,14 @@ const STOPS_SHARE = 0.8;
  * left display-compositor programs of the Projects sheet that appear only at some positions; 0.25 with the ramp below left none.
  */
 const STEP_FRACTION = 0.25;
+/** Fast coarse verification step for cached repeat visits (escalates to STEP_FRACTION on any stall). */
+const FAST_REPEAT_STEP_FRACTION = 0.75;
 /**
  * The move to a stop takes this many frames of equal steps (a real scroll moves, and the page's transforms and clips are
  * drawn differently while moving), and every second stop sits half a CSS pixel off the whole-pixel grid (the damper writes
  * fractional offsets, which the browser draws with anti-aliased edges that a whole-pixel jump never produces).
  */
-const RAMP_FRAMES = 3;
+const RAMP_FRAMES = 2;
 const HALF_PIXEL = 0.5;
 /**
  * The loader's opacity during the tour. The loader is an opaque cover, and the display compositor does not draw what an
@@ -63,7 +65,7 @@ const HALF_PIXEL = 0.5;
  */
 const COVER_OPACITY = 0.999;
 /** Frames at the start position before the Hero check and the quiet check count. */
-const HOME_MIN_FRAMES = 6;
+const HOME_MIN_FRAMES = 4;
 
 function mark(name: string): void {
   try {
@@ -121,13 +123,21 @@ export function whenDecoded(images: readonly HTMLImageElement[]): Promise<void> 
 export function runPrewarm(readiness: Readiness, item: ItemHandle, options: PrewarmOptions): () => void {
   const { held } = options;
 
+  const search = new URLSearchParams(window.location.search);
+  const hasManualOverride =
+    search.has("prewarmStep") ||
+    search.has("prewarmDwell") ||
+    search.has("prewarmRamp") ||
+    search.has("prewarmBounce");
   const stepFraction = numberParam("prewarmStep", STEP_FRACTION);
   const fixedFrames = Math.round(numberParam("prewarmDwell", 0));
-  const rampFrames = Math.round(numberParam("prewarmRamp", RAMP_FRAMES));
-  const bounce = new URLSearchParams(window.location.search).get("prewarmBounce") !== "0";
+  let rampFrames = Math.round(numberParam("prewarmRamp", RAMP_FRAMES));
+  const bounce = search.get("prewarmBounce") !== "0";
   const fraction = numberParam("prewarmFrac", HALF_PIXEL);
   const opacity = Math.min(1, numberParam("prewarmOpacity", COVER_OPACITY));
   const loaderRoot = document.querySelector<HTMLElement>("[data-loader]");
+  const cachedRepeat = loaderRoot?.dataset.loaderForm === "short";
+  const adaptiveFastEnabled = !hasManualOverride && fixedFrames === 0;
 
   let disposed = false;
   let started = false;
@@ -160,10 +170,21 @@ export function runPrewarm(readiness: Readiness, item: ItemHandle, options: Prew
     window.scrollTo(0, 1e7);
     const maxY = window.scrollY;
     window.scrollTo(0, startY);
-    const down = planStops(maxY, window.innerHeight, stepFraction);
-    // Down to the end and back up through the same stops: a visitor scrolls both ways, and several of the page's
-    // transforms and clips are drawn differently in each direction.
-    const stops = bounce ? [...down, ...down.slice(0, -1).reverse()] : down;
+    const vh = window.innerHeight;
+    let fastRepeatMode = adaptiveFastEnabled && cachedRepeat;
+    if (fastRepeatMode) rampFrames = 1;
+    const fullDown = planStops(maxY, vh, stepFraction);
+    const initialDown = fastRepeatMode
+      ? planStops(maxY, vh, FAST_REPEAT_STEP_FRACTION)
+      : fullDown;
+    let downCount = initialDown.length;
+    // Down to the end and back up through the same stops on a fresh/cold GPU cache.
+    // On a cached repeat visit we start with a fast coarse down-sweep (~0.5-1.0 s) and
+    // immediately escalate to the full down-and-up tour if ANY stop incurs a late frame.
+    let stops =
+      bounce && !fastRepeatMode
+        ? [...initialDown, ...initialDown.slice(0, -1).reverse()]
+        : [...initialDown];
     if (stops.length === 0) {
       finish();
       return;
@@ -194,11 +215,15 @@ export function runPrewarm(readiness: Readiness, item: ItemHandle, options: Prew
     const heroZone = document.querySelector<HTMLElement>('[data-zone="hero"]');
     const pacer = new FramePacer();
     const adaptive = fixedFrames === 0;
-    const dwell = adaptive ? new Dwell() : new FixedDwell(fixedFrames);
-    const homeDwell = new Dwell({ ...DEFAULT_DWELL, floorFrames: HOME_MIN_FRAMES, quietFrames: 6 });
+    let dwell: Dwell | FixedDwell = adaptive
+      ? new Dwell(fastRepeatMode ? FAST_REPEAT_DWELL : DEFAULT_DWELL)
+      : new FixedDwell(fixedFrames);
+    const homeDwell = new Dwell({ ...DEFAULT_DWELL, floorFrames: HOME_MIN_FRAMES, quietFrames: 3 });
     let phase: "tour" | "home" = "tour";
     let index = 0; // the stop being held
     let homeFrames = 0;
+    let stalledStops = 0;
+    let evaluatedWarmDown = false;
 
     // A move to the next stop: a jump, or (`prewarmRamp`) that many frames of equal steps, like a real scroll.
     let moveFrom = startY;
@@ -247,12 +272,36 @@ export function runPrewarm(readiness: Readiness, item: ItemHandle, options: Prew
       if (phase === "tour") {
         const leave = dwell instanceof Dwell ? dwell.frame(now, onTime) : dwell.frame();
         if (!leave) return true;
+        if (dwell instanceof Dwell && dwell.hadStall) {
+          stalledStops++;
+          // Safety escalation: a cached repeat visit hit a GPU/raster stall (e.g. GPU disk cache
+          // was cleared or driver updated). Switch immediately to the thorough full tour.
+          if (fastRepeatMode) {
+            fastRepeatMode = false;
+            rampFrames = RAMP_FRAMES;
+            dwell = new Dwell(DEFAULT_DWELL);
+            const currentY = stops[index] ?? 0;
+            const remainingDown = fullDown.filter((y) => y > currentY);
+            const fullReturn = bounce ? fullDown.slice(0, -1).reverse() : [];
+            stops = [...stops.slice(0, index + 1), ...remainingDown, ...fullReturn];
+            downCount = index + 1 + remainingDown.length;
+          }
+        }
         item.report(((index + 1) / stops.length) * STOPS_SHARE);
-        observeNewImages();
+        if (index === downCount - 1) {
+          observeNewImages();
+          // Warm-GPU shortcut on fresh-HTTP tabs: if EVERY quarter-viewport stop from top to
+          // bottom ran with 0 late frames, the GPU shader cache is already warm; skip the reverse pass.
+          if (adaptiveFastEnabled && !fastRepeatMode && !evaluatedWarmDown && stalledStops === 0) {
+            evaluatedWarmDown = true;
+            stops = stops.slice(0, downCount);
+          }
+        }
         index++;
         if (index < stops.length) {
           go(now, stops[index] + (index % 2 === 1 ? fraction : 0));
         } else {
+          observeNewImages();
           phase = "home";
           write(startY);
           homeDwell.begin(now);
