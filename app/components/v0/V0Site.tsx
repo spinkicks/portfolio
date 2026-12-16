@@ -188,7 +188,7 @@ export default function V0Site({
       <main className="relative min-h-[300vh] overflow-x-hidden bg-black">
         <div
           className="fixed inset-0 z-0 bg-cover bg-center bg-no-repeat opacity-50"
-          style={{ backgroundImage: "url('/v0/moonless-bg.png')" }}
+          style={{ backgroundImage: "url('/v0/moonless-bg.webp')" }}
         >
           <div className="absolute inset-0 bg-black/40" />
         </div>

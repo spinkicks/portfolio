@@ -312,26 +312,6 @@ const rotateY = (p: Vec3, degrees: number): Vec3 => {
   return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c];
 };
 
-const Digits = ({ value }: { value: number }) => (
-  <span className="circular-carousel__digits">
-    {String(value)
-      .padStart(2, "0")
-      .split("")
-      .map((digit, index) => (
-        <span key={index} className="circular-carousel__digit">
-          <span
-            className="circular-carousel__reel"
-            style={{ transform: `translateY(${-Number(digit) * 10}%)` }}
-          >
-            {"0123456789".split("").map((n) => (
-              <span key={n}>{n}</span>
-            ))}
-          </span>
-        </span>
-      ))}
-  </span>
-);
-
 const usePrefersReducedMotion = () => {
   const [reduced, setReduced] = useState(false);
   useEffect(() => {
@@ -1158,6 +1138,7 @@ const CircularCarousel = ({
           className="circular-carousel__frame"
           style={{ height: axis === "x" ? size : itemH, borderRadius: frameRadius }}
         >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             className="circular-carousel__photo"
             src={item.src}
@@ -1167,6 +1148,7 @@ const CircularCarousel = ({
             style={photoStyle}
           />
           {gone && (
+            // eslint-disable-next-line @next/next/no-img-element
             <img
               key={`leaving-${leaving.id}`}
               className="circular-carousel__photo circular-carousel__photo--leaving"

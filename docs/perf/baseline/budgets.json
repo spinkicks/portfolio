@@ -40,11 +40,11 @@
   },
   "js": {
     "all-static-js": {
-      "measured": 835223,
+      "measured": 829464,
       "budget": 854016
     },
     "initial": {
-      "measured": 282332,
+      "measured": 282160,
       "budget": 289792
     },
     "on-demand:perf-api": {
@@ -64,7 +64,7 @@
       "budget": 2048
     },
     "studio-total": {
-      "measured": 567296,
+      "measured": 562837,
       "budget": 582656
     },
     "three": {
@@ -72,19 +72,19 @@
       "budget": 153600
     },
     "worker-entry-total": {
-      "measured": 128592,
-      "budget": 132096
+      "measured": 124320,
+      "budget": 131072
     },
     "worker:arena": {
-      "measured": 28147,
-      "budget": 29696
+      "measured": 26954,
+      "budget": 28672
     },
     "worker:face": {
-      "measured": 13209,
+      "measured": 13175,
       "budget": 14336
     },
     "worker:face-sw": {
-      "measured": 15523,
+      "measured": 15500,
       "budget": 16384
     },
     "worker:gallery": {
@@ -100,7 +100,7 @@
       "budget": 38912
     },
     "worker:wind": {
-      "measured": 17394,
+      "measured": 17325,
       "budget": 17408
     }
   },

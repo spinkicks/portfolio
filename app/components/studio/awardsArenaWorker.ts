@@ -2,15 +2,8 @@
 
 import * as THREE from "three";
 import { detectGpuTierFromContext, type GpuTier } from "./gpuTier";
-import { clockNow, isFrozen, layerNull, NULL_FILL, seedMix } from "./core/testHooksCore";
+import { clockNow, isFrozen, layerNull, NULL_FILL } from "./core/testHooksCore";
 import { holdForHooks } from "./core/testHooksWorker";
-import type {
-  LimestoneGrainPayload,
-  MineralPattern,
-  MineralWorkerSpec,
-  RGB,
-  StoneMineralPayload,
-} from "./awardsMineralWorker";
 import {
   createGpuMineralSynthesizer,
   type GpuMineralSynthesizer,
@@ -26,6 +19,9 @@ import type {
   CreateAwardsArenaOptions,
   CursorMode,
   MineralPalette,
+  MineralPattern,
+  MineralWorkerSpec,
+  RGB,
 } from "./awards/arenaTypes";
 import {
   COIN_DIAMETER,
@@ -35,7 +31,6 @@ import {
   INLAY_RADIUS,
   createAlpineDaylightEnvironment,
   createCabochonStoneGeometry,
-  createDataTextureFromBuffer,
   createDewAlphaTexture,
   createDewHaloGeometry,
   createDomedInlayGeometry,
@@ -76,11 +71,6 @@ type VelocitySample = {
   t: number;
 };
 
-type Canvas2DLike = OffscreenCanvas | HTMLCanvasElement;
-type Context2DLike =
-  | OffscreenCanvasRenderingContext2D
-  | CanvasRenderingContext2D;
-
 type StoneRig = {
   index: number;
   palette: MineralPalette;
@@ -95,12 +85,8 @@ type StoneRig = {
   rearFaceMat: THREE.MeshPhysicalMaterial;
   frontTexture: THREE.Texture;
   frontBitmap: ImageBitmap | null;
-  rearCanvas: Canvas2DLike | null;
   rearTexture: THREE.Texture;
-  rearBumpCanvas: Canvas2DLike | null;
   rearBumpTexture: THREE.Texture;
-  rearBaseData: ImageData | null;
-  rearBumpBaseData: ImageData | null;
   rearAlbedoOverlay: ArenaSurfaceSource | null;
   rearBumpOverlay: ArenaSurfaceSource | null;
   rearCompositedFinal: boolean;
@@ -167,129 +153,6 @@ function closeIfBitmap(source: ArenaSurfaceSource | null): void {
 
 function isBitmapSource(source: ArenaSurfaceSource): source is ImageBitmap {
   return typeof ImageBitmap !== "undefined" && source instanceof ImageBitmap;
-}
-
-function create2DSurface(
-  width: number,
-  height: number,
-  mode: "worker" | "main"
-): Canvas2DLike | null {
-  if (mode === "worker") {
-    if (typeof OffscreenCanvas === "undefined") return null;
-    try {
-      const c = new OffscreenCanvas(width, height);
-      return c.getContext("2d") ? c : null;
-    } catch {
-      return null;
-    }
-  }
-  if (typeof document === "undefined") return null;
-  const c = document.createElement("canvas");
-  c.width = width;
-  c.height = height;
-  return c;
-}
-
-function get2DContext(surface: Canvas2DLike | null): Context2DLike | null {
-  if (!surface) return null;
-  return surface.getContext("2d") as Context2DLike | null;
-}
-
-/**
- * Composites a stone's marbled mineral rear base + satin radial pillow sheen +
- * main-thread-rendered typography/botanical-wreath overlay (and matching relief bump map).
- */
-function compositeStoneRearFace(
-  m: StoneRig,
-  stagingSurface: Canvas2DLike | null
-): void {
-  const ctx = get2DContext(m.rearCanvas);
-  if (ctx && m.rearCanvas) {
-    const size = m.rearCanvas.width;
-    const cx = size / 2;
-    const cy = size / 2;
-    const palette = m.palette;
-
-    if (m.rearBaseData && stagingSurface) {
-      const stageCtx = get2DContext(stagingSurface);
-      if (stageCtx) {
-        stageCtx.putImageData(m.rearBaseData, 0, 0);
-        ctx.drawImage(stagingSurface, 0, 0, size, size);
-      }
-    } else {
-      const fallbackGrad = ctx.createRadialGradient(
-        cx * 0.9,
-        cy * 0.85,
-        size * 0.06,
-        cx,
-        cy,
-        size * 0.56
-      );
-      fallbackGrad.addColorStop(
-        0,
-        `rgb(${palette.stoneHighlight[0]}, ${palette.stoneHighlight[1]}, ${palette.stoneHighlight[2]})`
-      );
-      fallbackGrad.addColorStop(
-        0.55,
-        `rgb(${palette.stoneBase[0]}, ${palette.stoneBase[1]}, ${palette.stoneBase[2]})`
-      );
-      fallbackGrad.addColorStop(
-        1,
-        `rgb(${palette.stoneDeep[0]}, ${palette.stoneDeep[1]}, ${palette.stoneDeep[2]})`
-      );
-      ctx.fillStyle = fallbackGrad;
-      ctx.fillRect(0, 0, size, size);
-    }
-
-    // Soft radial satin pillow sheen & subtle perimeter stone recess shadow
-    const radial = ctx.createRadialGradient(
-      cx * 0.85,
-      cy * 0.78,
-      24,
-      cx,
-      cy,
-      size * 0.53
-    );
-    radial.addColorStop(0, "rgba(255, 255, 255, 0.22)");
-    radial.addColorStop(0.62, "rgba(255, 255, 255, 0.02)");
-    radial.addColorStop(1, "rgba(14, 24, 19, 0.28)");
-    ctx.fillStyle = radial;
-    ctx.fillRect(0, 0, size, size);
-
-    if (m.rearAlbedoOverlay) {
-      ctx.drawImage(m.rearAlbedoOverlay, 0, 0, size, size);
-    }
-
-    m.rearTexture.needsUpdate = true;
-  }
-
-  const bCtx = get2DContext(m.rearBumpCanvas);
-  if (bCtx && m.rearBumpCanvas) {
-    const bumpSize = m.rearBumpCanvas.width;
-    if (m.rearBumpBaseData) {
-      bCtx.putImageData(m.rearBumpBaseData, 0, 0);
-    } else {
-      bCtx.fillStyle = "#808080";
-      bCtx.fillRect(0, 0, bumpSize, bumpSize);
-    }
-
-    if (m.rearBumpOverlay) {
-      bCtx.drawImage(m.rearBumpOverlay, 0, 0, bumpSize, bumpSize);
-    }
-
-    m.rearBumpTexture.needsUpdate = true;
-  }
-
-  // Once both mineral base AND typography overlay have been composited, free intermediate buffers
-  if (m.rearBaseData && m.rearAlbedoOverlay) {
-    m.rearCompositedFinal = true;
-    closeIfBitmap(m.rearAlbedoOverlay);
-    closeIfBitmap(m.rearBumpOverlay);
-    m.rearAlbedoOverlay = null;
-    m.rearBumpOverlay = null;
-    m.rearBaseData = null;
-    m.rearBumpBaseData = null;
-  }
 }
 
 function yieldMainFrame(): Promise<void> {
@@ -435,7 +298,6 @@ export async function createAwardsArenaEngine(
 
   const dewAlphaMap = createDewAlphaTexture();
   const shadowTex = createSoftStoneShadowTexture();
-  const rearStagingSurface = gpuSynth ? null : create2DSurface(512, 512, mode);
 
   // 1. Refined 72-segment C2-continuous pillowed river-stone cabochon body (32 Bezier profile segments)
   const stoneBodyGeo = createCabochonStoneGeometry();
@@ -560,29 +422,26 @@ export async function createAwardsArenaEngine(
       emissiveIntensity: 0.0,
     });
 
-    // 1024x1024 marbled mineral reverse + 512x512 carved relief bump:
-    // on WebGL2 composited directly on the GPU into WebGLRenderTargets (zero OffscreenCanvas RAM);
-    // on WebGL1 fallback composited via 2D surfaces.
-    const rearCanvas = gpuSynth ? null : create2DSurface(1024, 1024, mode);
-    const rearBumpCanvas = gpuSynth ? null : create2DSurface(512, 512, mode);
-
-    const rearTexture: THREE.Texture = rearCanvas
-      ? new THREE.CanvasTexture(rearCanvas as HTMLCanvasElement)
-      : createSolidDataTexture(
-          palette.stoneBase[0],
-          palette.stoneBase[1],
-          palette.stoneBase[2],
-          true,
-          maxAnisotropy
-        );
+    // 1024x1024 marbled mineral reverse + 512x512 carved relief bump composited on GPU into WebGLRenderTargets.
+    const rearTexture: THREE.Texture = createSolidDataTexture(
+      palette.stoneBase[0],
+      palette.stoneBase[1],
+      palette.stoneBase[2],
+      true,
+      maxAnisotropy
+    );
     rearTexture.colorSpace = THREE.SRGBColorSpace;
     rearTexture.anisotropy = maxAnisotropy;
     rearTexture.minFilter = THREE.LinearMipmapLinearFilter;
     rearTexture.magFilter = THREE.LinearFilter;
 
-    const rearBumpTexture: THREE.Texture = rearBumpCanvas
-      ? new THREE.CanvasTexture(rearBumpCanvas as HTMLCanvasElement)
-      : createSolidDataTexture(128, 128, 128, false, maxAnisotropy);
+    const rearBumpTexture: THREE.Texture = createSolidDataTexture(
+      128,
+      128,
+      128,
+      false,
+      maxAnisotropy
+    );
     rearBumpTexture.anisotropy = maxAnisotropy;
 
     const rearFaceMat = new THREE.MeshPhysicalMaterial({
@@ -656,12 +515,8 @@ export async function createAwardsArenaEngine(
       rearFaceMat,
       frontTexture,
       frontBitmap: null,
-      rearCanvas,
       rearTexture,
-      rearBumpCanvas,
       rearBumpTexture,
-      rearBaseData: null,
-      rearBumpBaseData: null,
       rearAlbedoOverlay: null,
       rearBumpOverlay: null,
       rearCompositedFinal: false,
@@ -699,8 +554,6 @@ export async function createAwardsArenaEngine(
       scale: 1,
     };
 
-    // Paint initial gradient fallback onto rear canvases before compile
-    compositeStoneRearFace(stoneRig, rearStagingSurface);
     stones.push(stoneRig);
   });
 
@@ -759,9 +612,6 @@ export async function createAwardsArenaEngine(
   let ambientEnvelope = 0;
   let contextLost = false;
 
-  let synthTimer: ReturnType<typeof setTimeout> | null = null;
-  let fallbackMineralWorker: Worker | null = null;
-  let localSynthesisStarted = false;
   let synthesisCompleted = false;
   const frontInlaysApplied = new Uint8Array(stones.length);
   let frontInlaysCount = 0;
@@ -1617,99 +1467,6 @@ export async function createAwardsArenaEngine(
     }
   };
 
-  const applyLimestoneGrain = (payload: LimestoneGrainPayload) => {
-    if (disposed) return;
-    const nextGrain = createDataTextureFromBuffer(
-      payload.data,
-      payload.width,
-      payload.height,
-      {
-        srgb: false,
-        wrapS: THREE.RepeatWrapping,
-        wrapT: THREE.RepeatWrapping,
-        maxAnisotropy,
-      }
-    );
-    const prevGrain = inlayGrainMap;
-    inlayGrainMap = nextGrain;
-    for (let i = 0; i < stones.length; i++) {
-      stones[i].frontFaceMat.bumpMap = nextGrain;
-    }
-    prevGrain.dispose();
-
-    afterPieceApplied();
-  };
-
-  const applyStoneMineralPayload = (payload: StoneMineralPayload) => {
-    if (disposed) return;
-    const m = stones[payload.index];
-    if (!m) return;
-
-    const nextAlbedo = createDataTextureFromBuffer(
-      payload.albedo,
-      payload.stoneWidth,
-      payload.stoneHeight,
-      {
-        srgb: true,
-        wrapS: THREE.RepeatWrapping,
-        wrapT: THREE.ClampToEdgeWrapping,
-        maxAnisotropy,
-      }
-    );
-    const nextNormal = createDataTextureFromBuffer(
-      payload.normal,
-      payload.stoneWidth,
-      payload.stoneHeight,
-      {
-        srgb: false,
-        wrapS: THREE.RepeatWrapping,
-        wrapT: THREE.ClampToEdgeWrapping,
-        maxAnisotropy,
-      }
-    );
-    const nextRough = createDataTextureFromBuffer(
-      payload.roughness,
-      payload.stoneWidth,
-      payload.stoneHeight,
-      {
-        srgb: false,
-        wrapS: THREE.RepeatWrapping,
-        wrapT: THREE.ClampToEdgeWrapping,
-        maxAnisotropy,
-      }
-    );
-
-    const prevAlbedo = m.stoneAlbedoTex;
-    const prevNormal = m.stoneNormalTex;
-    const prevRough = m.stoneRoughTex;
-
-    m.stoneAlbedoTex = nextAlbedo;
-    m.stoneNormalTex = nextNormal;
-    m.stoneRoughTex = nextRough;
-
-    m.stoneBodyMat.map = nextAlbedo;
-    m.stoneBodyMat.normalMap = nextNormal;
-    m.stoneBodyMat.roughnessMap = nextRough;
-
-    prevAlbedo.dispose();
-    prevNormal.dispose();
-    prevRough.dispose();
-
-    m.rearBaseData = new ImageData(
-      new Uint8ClampedArray(payload.rearBase),
-      payload.rearSize,
-      payload.rearSize
-    );
-    m.rearBumpBaseData = new ImageData(
-      new Uint8ClampedArray(payload.rearBumpBase),
-      payload.rearSize,
-      payload.rearSize
-    );
-    compositeStoneRearFace(m, rearStagingSurface);
-
-    afterPieceApplied();
-  };
-
   const onContextLost = (event: Event) => {
     event.preventDefault();
     contextLost = true;
@@ -1782,52 +1539,8 @@ export async function createAwardsArenaEngine(
 
   const finishSynthesis = () => {
     synthesisCompleted = true;
-    if (fallbackMineralWorker) {
-      fallbackMineralWorker.terminate();
-      fallbackMineralWorker = null;
-    }
     if (disposed) return;
     afterPieceApplied();
-  };
-
-  const runChunkedLocalSynthesis = () => {
-    if (localSynthesisStarted || synthesisCompleted || disposed) return;
-    localSynthesisStarted = true;
-    void import("./awardsMineralWorker")
-      .then((mod) => {
-        if (disposed || synthesisCompleted) return;
-        mod.setMineralSeedMix(seedMix);
-        // Yield between grain and each stone so incoming pointer/resize/inlay messages never queue up
-        let step = 0;
-        const runNextStep = () => {
-          synthTimer = null;
-          if (disposed || synthesisCompleted) return;
-          const taskT0 = perfTask ? performance.now() : 0;
-          if (step === 0) {
-            applyLimestoneGrain(mod.synthesizeLimestoneGrain(512));
-            if (perfTask) perfTask("awards-arena:mineral:grain", performance.now() - taskT0);
-          } else if (step <= mineralSpecs.length) {
-            applyStoneMineralPayload(
-              mod.synthesizeStoneMineralAssets(mineralSpecs[step - 1], 1024, 384, 512)
-            );
-            if (perfTask) {
-              perfTask(
-                `awards-arena:mineral:${mineralSpecs[step - 1].index}`,
-                performance.now() - taskT0
-              );
-            }
-          } else {
-            finishSynthesis();
-            return;
-          }
-          step += 1;
-          synthTimer = setTimeout(runNextStep, mode === "main" ? 16 : 8);
-        };
-        synthTimer = setTimeout(runNextStep, 0);
-      })
-      .catch(() => {
-        finishSynthesis();
-      });
   };
 
   const compositeRearFaceOnGpu = (m: StoneRig) => {
@@ -1920,14 +1633,10 @@ export async function createAwardsArenaEngine(
     finishSynthesis();
   };
 
-  if (gpuSynth && !options.useExternalMineralWorker) {
+  if (gpuSynth) {
     runGpuMineralSynthesis();
-  } else if (mode === "worker") {
-    if (!options.useExternalMineralWorker) {
-      runChunkedLocalSynthesis();
-    }
   } else {
-    runChunkedLocalSynthesis();
+    finishSynthesis();
   }
 
   return {
@@ -2033,33 +1742,13 @@ export async function createAwardsArenaEngine(
       m.rearAlbedoOverlay = albedoOverlay;
       m.rearBumpOverlay = bumpOverlay;
 
-      if (gpuSynth) {
-        compositeRearFaceOnGpu(m);
-      } else {
-        compositeStoneRearFace(m, rearStagingSurface);
-      }
+      compositeRearFaceOnGpu(m);
 
       if (rearOverlaysApplied[index] === 0) {
         rearOverlaysApplied[index] = 1;
         rearOverlaysCount += 1;
       }
       afterPieceApplied();
-    },
-
-    applyExternalLimestoneGrain(payload: LimestoneGrainPayload) {
-      applyLimestoneGrain(payload);
-    },
-
-    applyExternalStoneMineral(payload: StoneMineralPayload) {
-      applyStoneMineralPayload(payload);
-    },
-
-    finishExternalMineralSynthesis() {
-      finishSynthesis();
-    },
-
-    fallbackToLocalMineralSynthesis() {
-      runChunkedLocalSynthesis();
     },
 
     onPointerEnter(
@@ -2312,17 +2001,9 @@ export async function createAwardsArenaEngine(
       canvasEventTarget.removeEventListener("webglcontextlost", onContextLost);
       canvasEventTarget.removeEventListener("webglcontextrestored", onContextRestored);
 
-      if (synthTimer !== null) {
-        clearTimeout(synthTimer);
-        synthTimer = null;
-      }
       if (hiddenRenderTimer !== null) {
         clearTimeout(hiddenRenderTimer);
         hiddenRenderTimer = null;
-      }
-      if (fallbackMineralWorker) {
-        fallbackMineralWorker.terminate();
-        fallbackMineralWorker = null;
       }
 
       for (let i = 0; i < stones.length; i++) {
@@ -2340,8 +2021,6 @@ export async function createAwardsArenaEngine(
         closeIfBitmap(m.rearBumpOverlay);
         m.rearAlbedoOverlay = null;
         m.rearBumpOverlay = null;
-        m.rearBaseData = null;
-        m.rearBumpBaseData = null;
         if (m.gpuPbrRT) {
           m.gpuPbrRT.dispose();
         } else {
@@ -2427,7 +2106,6 @@ if (isDedicatedWorker) {
           reducedMotion: msg.reducedMotion,
           visible: msg.visible,
           palettes: msg.palettes,
-          useExternalMineralWorker: msg.useExternalMineralWorker,
           gpuTier: msg.gpuTier,
           onInteractiveState: (activeIndex, cursorMode) => {
             const out: AwardsArenaWorkerOut = {
@@ -2509,18 +2187,6 @@ if (isDedicatedWorker) {
           msg.albedoOverlay,
           msg.bumpOverlay
         );
-        break;
-      case "limestoneGrain":
-        engine?.applyExternalLimestoneGrain(msg);
-        break;
-      case "stoneMineral":
-        engine?.applyExternalStoneMineral(msg);
-        break;
-      case "mineralDone":
-        engine?.finishExternalMineralSynthesis();
-        break;
-      case "fallbackMineralSynthesis":
-        engine?.fallbackToLocalMineralSynthesis();
         break;
       case "pointerenter":
         engine?.onPointerEnter(

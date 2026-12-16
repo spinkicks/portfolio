@@ -8,7 +8,7 @@
 - **Data ownership**:
   - `v3` Studio reads `app/components/studio/studioData.ts`.
   - `v1` Terminal and `v2` Synthwave share `app/content.ts` (verified by `npm run test:parity`).
-- **Removed & archived paths**: `/prototypes` has been removed. Preserved non-production experiments live under `app/components/studio/archive/` — keep them excluded from runtime imports.
+- **Removed paths**: `/prototypes` and `app/components/studio/archive/` have been removed.
 
 ## Performance Work on Studio `v3`
 
@@ -25,7 +25,7 @@
   npm run build; if ($LASTEXITCODE -eq 0) { Remove-Item -Recurse -Force .next }
   npm run dev
   ```
-- **Scripts**: `package.json` is the list. Note that `npm run benchmark:animation-lag` probes the `v2` Synthwave view and is no gate.
+- **Scripts**: `package.json` is the list.
 - **CI** (`.github/workflows/ci.yml`): parallel `lint` (cached `.eslintcache`), `test:unit` (excluding machine-lock), and `build` (with TypeScript), followed by `perf:budget`; skips docs-only pushes via `paths-ignore`.
 
 ## Platform Invariants (Do NOT Break)

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { seedMix } from "../core/testHooksCore";
-import type { MineralPattern, MineralWorkerSpec } from "../awardsMineralWorker";
+import type { MineralPattern, MineralWorkerSpec } from "./arenaTypes";
 import type { ArenaSurfaceSource } from "./arenaTypes";
 
 /**

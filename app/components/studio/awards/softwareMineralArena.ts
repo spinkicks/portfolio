@@ -542,10 +542,6 @@ export function createSoftwareMineralArena(
       }
       draw();
     },
-    applyExternalLimestoneGrain() {},
-    applyExternalStoneMineral() {},
-    finishExternalMineralSynthesis() {},
-    fallbackToLocalMineralSynthesis() {},
     onPointerEnter(nx, ny, _cx, _cy, timeMs) {
       const p = ndcToPx(nx, ny);
       ptrX = p.x;

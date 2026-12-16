@@ -607,6 +607,7 @@ function Projects() {
                     <div className="flex flex-col gap-3">
                       <div className="relative flex max-h-[380px] items-center justify-center overflow-hidden">
                         {selectedProject.image && (
+                          // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={selectedProject.image}
                             alt={selectedProject.name}

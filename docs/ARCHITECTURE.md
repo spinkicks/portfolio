@@ -67,7 +67,7 @@ Seven studio worker modules, created at seven `new Worker(` sites:
 - `app/components/studio/ScrollMonolithSection.tsx` (`getOrCreateMonolithWorker`): `app/components/studio/monolithWorker.ts`.
 - `app/components/studio/AsciiKoiPondCanvas.tsx` (`getOrCreateKoiPondWorker`): `app/components/studio/asciiKoiPondWorker.ts`.
 - `app/components/studio/CustomWindCursor.tsx` (`getOrCreateWindWorkerBridge`): `app/components/studio/windFluidWorker.ts`.
-- `app/components/studio/AwardsThrowableMedallions.tsx`: `app/components/studio/awardsArenaWorker.ts` (synthesizes all 5 mineral stones and limestone grain directly on WebGL2 GPU via `awards/gpuMineralSynthesizer.ts`; `awardsMineralWorker.ts` is kept only as a lazy-imported non-WebGL2 CPU fallback).
+- `app/components/studio/AwardsThrowableMedallions.tsx`: `app/components/studio/awardsArenaWorker.ts` (synthesizes all 5 mineral stones and limestone grain directly on WebGL2 GPU via `awards/gpuMineralSynthesizer.ts`).
 - `app/components/studio/galleryBackdrop/galleryPaintPool.ts` (`spawnSlot`): `app/components/studio/galleryBackdrop/galleryPaintWorker.ts` — a bounded `1–3` worker pool (`OffscreenCanvas` Canvas2D) that paints the 8 watercolor ridges and 12 fog strips in parallel on GPU tiers, transfers zero-copy `ImageBitmap`s, and terminates workers 2 s after draining.
 
 Every worker drives a transferred or pooled `OffscreenCanvas` (`softwareFaceWorker.ts` and `galleryPaintWorker.ts` with Canvas2D, the rest with WebGL2 / Three.js). Every worker module gates `self.onmessage` with `typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope`. The four GPU pipelines the loader waits for (koi, terrarium, wind, Awards arena) post a `warm` message (`core/warmMessage.ts`) once shaders are linked, textures uploaded and a real draw forced to completion.
@@ -107,7 +107,7 @@ Frame callbacks in these loops read the page's scroll offset from `core/scrollOf
 
 - **Readiness** (`readiness.ts`, `items.ts` `MANIFEST`): weighted items that report done or failed: `fonts`, the four Hero plates, `hero-particles`, `loader-picture-1`, `koi`, `terrarium`, `wind`, `awards-arena`, `warmups` and `prewarm` (unless `?prewarm=off`). The counter shows `floor(60 * progress)` and holds at 59 until the set is sealed and every item has settled; there is no time cap on loading, except that a GPU pipeline that never reports is marked failed after `GPU_PIPELINE_REPORT_TIMEOUT_MS` (30 s). Koi, terrarium, wind and the Awards arena start under the loader on the hardware tiers (`loaderUp`).
 - **Counter** (`counter.ts`): `NN / 60 fps`, at most one whole step per frame and `MAX_STEPS_PER_SECOND = 90`; below 60 fps it keeps wall-clock pace (60 steps a second).
-- **Pictures** (`pictures.ts`): `LOADER_PICTURE_STEMS` is the loop set (8 of the 16 pictures in `public/loader/`; AVIF with WebP fallback, hard cuts, `PICTURE_DWELL_MS = 750`, same sequence on every visit). Picture 0 is in the server HTML and preloaded.
+- **Pictures** (`pictures.ts`): `LOADER_PICTURE_STEMS` is the loop set (8 Unsplash photographs in `public/loader/`; AVIF with WebP fallback, hard cuts, `PICTURE_DWELL_MS = 750`, same sequence on every visit). Picture 0 is in the server HTML and preloaded.
 - **Prewarm tour** (`prewarm.ts`, `prewarmPlan.ts`, `prewarmStart.ts`; its own chunk): once every other item has settled it scrolls the page under the loader with the cover at opacity `0.999` so the compositor links Chrome's own GPU programs before the visitor's first scroll. Fresh visits sweep down in `0.25×vh` stops (`DEFAULT_DWELL`: 2 floor frames / 16 ms, 2 quiet frames) and skip the reverse pass if zero stops stalled; cached repeat visits (`form === "short"`) run a `0.75×vh` fast-repeat sweep (`FAST_REPEAT_DWELL`) and immediately escalate to the full down-and-up tour if any stop stalls. It returns to the start, waits for Hero observers and pending images (`core/pendingImages.ts`), and finishes.
 - **Reveal** (`controller.ts`, `reveal.ts`): when the counter reads 60 the picture on screen finishes its slot, then the window cuts to the live Hero stage scaled to the window (`scaleHeroToWindow`), holds `HOLD_MS` (one picture slot) and expands over `EXPAND_MS = 1100` while the paper panels slide away (Web Animations, `transform` and `opacity` only). Reduced motion cross-fades. At the cut the Hero stage gets `will-change: transform` (cleared in `dispose`): without it Chrome redraws the Hero's layers at the reduced scale and frees their textures in one batch a few seconds after the loader goes. Then `StudioSite` unmounts the loader, releases the Hero particle `"Hi." → portrait` morph, the withheld Hero parts fade in (`data-loader-state="release"`) and 700 ms later `settled` clears the state.
 - **Notice** (`accelNotice.ts`, `LoaderNotice.tsx`, loaded only when needed): a dismissible line when acceleration looks off or 3D is unavailable; silent for a merely weak GPU.
@@ -123,9 +123,9 @@ After the loader the scheduler in `core/warmup.ts` is idle-only again. Warm-ups 
 - `testHooks*.ts`: URL switches that do nothing without a parameter. `?freeze=<ms>` fixes every routed clock, `?seed=<n>` seeds `Math.random` and the PRNGs, `?only=a,b` / `?without=a,b` select layers, `?null=1` (with `?only`) draws a flat `#808080`, `?tier=high|low|software` forces the tier. Layer ids: `hero-plates`, `hero-clouds`, `hero-fog`, `hero-particles`, `wave`, `koi`, `terrarium`, `wind`, `damper`, `projects-sheet`, `projects-sky`, `gallery-sky`, `gallery-mountains`, `gallery-fog`, `archive-preview`, `experience-deck`, `awards-arena`, `editorial`, `footer-ridgeline`. Workers get the switches in their init message. `?scissorProbe=1` paints unrevealed koi and terrarium rows magenta.
 - `perf*.ts` (only `perfProbe.ts` is in the initial JS): the frame registry and the `?perf` diagnostics overlay (`?perf=headless` for tests). The rest loads on demand; with no parameter nothing is wrapped or sent.
 
-## 4. Module Directory Map & Archived Components
+## 4. Module Directory Map
 
-`/prototypes` (`app/prototypes/` and `app/components/prototypes/`) has been removed. Non-production Studio experiments remain quarantined in `app/components/studio/archive/` outside the runtime graph (nothing outside it imports it).
+`/prototypes` (`app/prototypes/` and `app/components/prototypes/`) and `app/components/studio/archive/` have been removed.
 
 ```text
 app/
@@ -175,10 +175,6 @@ app/
         ├── RidgelineDitherFooter.tsx       # Minimal links-only Alpine Cloud-Eye Bayer-dither footer (+ public/icons/*.svg + public/footer/*)
         ├── ridgeline/alpineFooterEngine.ts # WebGL2 Cloud-Eye Bayer shader, lettering baker, asset preloader & software 2D renderer
         ├── ridgeline/alpineEyeKinematics.ts # Zero-DOM ocular spring gaze, blink, pupil & intermittent glitch physics
-        └── archive/                        # Preserved non-production experiments (excluded from runtime)
-            ├── HeroFloatingGlyphs.tsx
-            ├── heroThemes/                 # HeroBgD01AsciiClouds, HeroBgD03Risograph, HeroBgD05SumiePeaks, HeroBgN02Ocean
-            └── footer/                     # Archived Fukibokashi footer (FukibokashiBackdropCanvas, FukibokashiVectors, SxlvxRevealFooter)
 .github/workflows/ci.yml                    # CI gate
 tests/                                      # Top level: v1/v2 specs; studio/ (Studio v3 specs, playwright.studio.config.ts); unit/ (`npm run test:unit`);
                                             #   guards/ (size budget); perf/ (test server, machine lock, scroll and loader scripts); support/

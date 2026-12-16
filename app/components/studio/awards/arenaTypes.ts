@@ -1,13 +1,19 @@
-import type {
-  LimestoneGrainPayload,
-  MineralPattern,
-  RGB,
-  StoneMineralPayload,
-} from "../awardsMineralWorker";
 import type { GpuTier } from "../gpuTier";
 import type { TestHooks } from "../core/testHooksCore";
 
-export type { MineralPattern, RGB };
+export type RGB = readonly [number, number, number];
+
+export type MineralPattern = "jade" | "slate" | "agate" | "basalt" | "travertine";
+
+export type MineralWorkerSpec = {
+  index: number;
+  pattern: MineralPattern;
+  seed: number;
+  stoneBase: RGB;
+  stoneDeep: RGB;
+  stoneVein: RGB;
+  stoneHighlight: RGB;
+};
 
 export type CursorMode = "default" | "grab" | "grabbing";
 
@@ -56,7 +62,6 @@ export type AwardsArenaWorkerIn =
       reducedMotion: boolean;
       visible: boolean;
       palettes: MineralPalette[];
-      useExternalMineralWorker?: boolean;
       gpuTier?: GpuTier;
       /** `?noParallelCompile=1`: the worker's context behaves as without `KHR_parallel_shader_compile`. */
       noParallelCompile?: boolean;
@@ -89,18 +94,6 @@ export type AwardsArenaWorkerIn =
       index: number;
       albedoOverlay: ImageBitmap;
       bumpOverlay: ImageBitmap;
-    }
-  | ({
-      type: "limestoneGrain";
-    } & LimestoneGrainPayload)
-  | ({
-      type: "stoneMineral";
-    } & StoneMineralPayload)
-  | {
-      type: "mineralDone";
-    }
-  | {
-      type: "fallbackMineralSynthesis";
     }
   | {
       type: "pointerenter";
@@ -183,10 +176,6 @@ export interface AwardsArenaEngine {
     albedoOverlay: ArenaSurfaceSource,
     bumpOverlay: ArenaSurfaceSource
   ) => void;
-  applyExternalLimestoneGrain: (payload: LimestoneGrainPayload) => void;
-  applyExternalStoneMineral: (payload: StoneMineralPayload) => void;
-  finishExternalMineralSynthesis: () => void;
-  fallbackToLocalMineralSynthesis: () => void;
   onPointerEnter: (
     nx: number,
     ny: number,
@@ -231,7 +220,6 @@ export interface CreateAwardsArenaOptions {
   reducedMotion: boolean;
   visible: boolean;
   palettes: MineralPalette[];
-  useExternalMineralWorker?: boolean;
   gpuTier?: GpuTier;
   onInteractiveState: (activeIndex: number | null, cursorMode: CursorMode) => void;
   onGrabState: (grabbing: boolean, pointerId: number) => void;

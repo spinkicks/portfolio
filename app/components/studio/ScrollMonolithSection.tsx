@@ -30,12 +30,6 @@ const TERRARIUM_W = 640;
 const TERRARIUM_H = 1140;
 const TEXT_SAFE_MARGIN_X = 46;
 
-const CLOUD_TEXTURE_URLS = [
-  "/monolith/cloud-puff-a.webp",
-  "/monolith/cloud-puff-b.webp",
-  "/monolith/cloud-wisp-c.webp",
-] as const;
-
 const FACE_TEXTS: FaceTextSpec[] = [
   {
     id: 0,
@@ -71,7 +65,6 @@ type MonolithBridge = {
   worker: Worker;
   disposeTimer: ReturnType<typeof setTimeout> | null;
   texturesSent: boolean;
-  cloudsSent: boolean;
   lastW: number;
   lastH: number;
   lastDpr: number;
@@ -119,7 +112,6 @@ function getOrCreateMonolithWorker(
       worker,
       disposeTimer: null,
       texturesSent: false,
-      cloudsSent: false,
       lastW: width,
       lastH: height,
       lastDpr: dpr,
@@ -151,7 +143,6 @@ function getOrCreateMonolithWorker(
       ...hooksField(),
     };
     worker.postMessage(initMsg, [offscreen]);
-    bridge.cloudsSent = true;
     monolithBridges.set(canvas, bridge);
     return bridge;
   } catch {
@@ -298,26 +289,6 @@ async function buildTransferableTextBitmaps(
   }
 
   return bitmaps;
-}
-
-/**
- * Fetches & decodes the 3 sunlit cumulus cloud cutout WebPs into transferable ImageBitmaps
- * for the curved atmospheric sky layers inside all 4 crystal vitrine chambers.
- */
-async function buildTransferableCloudBitmaps(): Promise<ImageBitmap[]> {
-  return Promise.all(
-    CLOUD_TEXTURE_URLS.map(async (url) => {
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`Failed to fetch cloud cutout ${url}: ${res.status}`);
-      }
-      const blob = await res.blob();
-      return createImageBitmap(blob, {
-        imageOrientation: "flipY",
-        premultiplyAlpha: "none",
-      });
-    })
-  );
 }
 
 /**
@@ -516,25 +487,6 @@ export default function ScrollMonolithSection({
         settled.push(texts);
       }
 
-      if (!targetBridge.cloudsSent) {
-        const clouds = buildTransferableCloudBitmaps()
-          .then((cloudBitmaps) => {
-            if (cancelled) {
-              for (const b of cloudBitmaps) b.close();
-              return;
-            }
-            if (cloudBitmaps.length > 0) {
-              targetBridge.cloudsSent = true;
-              sendToWorker(
-                { type: "cloudTextures", bitmaps: cloudBitmaps },
-                cloudBitmaps
-              );
-            }
-          })
-          .catch(() => {});
-        settled.push(clouds);
-      }
-
       // Everything the worker will be sent has been sent (or given up on): it can report warm.
       void Promise.all(settled).then(() => {
         if (!cancelled) sendToWorker({ type: "assetsSettled" });
@@ -560,7 +512,7 @@ export default function ScrollMonolithSection({
       // A reused bridge (a remount) may be warm already.
       if (b.warm) deliver(b.warm);
 
-      if (!b.texturesSent || !b.cloudsSent) {
+      if (!b.texturesSent) {
         if (fastAssetsRef.current) {
           startDeferredAssets(b, true);
         } else if (window.scrollY >= 1) {

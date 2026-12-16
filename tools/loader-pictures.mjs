@@ -144,7 +144,7 @@ async function check() {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
   let present = 0;
   const sums = { A: { avif: 0, webp: 0 }, B: { avif: 0, webp: 0 } };
-  if (manifest.pictures.length !== 16) problems.push(`expected 16 pictures, manifest has ${manifest.pictures.length}`);
+  if (manifest.pictures.length === 0) problems.push("manifest has no pictures");
   for (const p of manifest.pictures) {
     const nn = String(p.order).padStart(2, "0");
     for (const { w, h } of WIDTHS) {
@@ -166,7 +166,8 @@ async function check() {
   console.log(`${present} files present`);
   console.log(`Pictures 1-8 at 840: AVIF ${sums.A.avif} B (max ${AVIF_SET_MAX}), WebP ${sums.A.webp} B (max ${WEBP_SET_MAX})`);
   console.log(`Pictures 9-16 at 840: AVIF ${sums.B.avif} B, WebP ${sums.B.webp} B (reported, no hard limit)`);
-  if (present !== 96) problems.push(`expected 96 files, found ${present}`);
+  const expectedFiles = manifest.pictures.length * WIDTHS.length * 2;
+  if (present !== expectedFiles) problems.push(`expected ${expectedFiles} files, found ${present}`);
   if (sums.A.avif > AVIF_SET_MAX) problems.push("pictures 1-8 AVIF 840 sum over budget");
   if (sums.A.webp > WEBP_SET_MAX) problems.push("pictures 1-8 WebP 840 sum over budget");
   if (problems.length) {

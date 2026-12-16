@@ -595,7 +595,12 @@ export default function FaceParticleStage({
         }
         startLoop();
       } catch {
-        // WebGL2 fallback failed silently
+        // WebGL2 unavailable on main-thread fallback: still settle readiness so the loader never hangs.
+        readyCbRef.current?.();
+        if (!settledCalled) {
+          settledCalled = true;
+          settledCbRef.current?.();
+        }
       }
     };
 
@@ -604,7 +609,14 @@ export default function FaceParticleStage({
         cloudData = data;
         initEngine(data);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (disposed) return;
+        readyCbRef.current?.();
+        if (!settledCalled) {
+          settledCalled = true;
+          settledCbRef.current?.();
+        }
+      });
 
     const updatePointer = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;

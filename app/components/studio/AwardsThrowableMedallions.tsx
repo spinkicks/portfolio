@@ -189,7 +189,6 @@ function getOrCreateArenaWorker(
       reducedMotion,
       visible,
       palettes: STONE_PALETTES,
-      useExternalMineralWorker: false,
       gpuTier,
       ...(noParallelCompileRequested() ? { noParallelCompile: true } : null),
       ...(PERF ? { perf: true } : null),
