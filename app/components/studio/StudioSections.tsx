@@ -2,7 +2,6 @@
 
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
-import StudioArchiveM3 from "./StudioArchiveM3";
 import StudioExperienceP3 from "./StudioExperienceP3";
 import StudioFeaturedH2 from "./StudioFeaturedH2";
 import StudioGalleryBackdrop from "./StudioGalleryBackdrop";
@@ -52,8 +51,9 @@ export default function StudioSections() {
 
       {/* B–D. Linked Natural Gallery Backdrop (B6 Sky -> B3 Misty Alpine Pines -> White Morning Fog) */}
       <StudioGalleryBackdrop>
-        <StudioArchiveM3 />
-        <StudioExperienceP3 />
+        <div className="pt-8 md:pt-14">
+          <StudioExperienceP3 />
+        </div>
         <AwardsThrowableMedallions />
       </StudioGalleryBackdrop>
     </div>

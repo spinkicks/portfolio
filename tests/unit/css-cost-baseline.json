@@ -39,13 +39,6 @@
     "app/components/studio/RidgelineDitherFooter.tsx": {
       "willChange": 0,
       "mask": 2,
-      "backdrop": 2,
-      "filterBlur": 3,
-      "infiniteAnimation": 0
-    },
-    "app/components/studio/StudioArchiveM3.tsx": {
-      "willChange": 1,
-      "mask": 0,
       "backdrop": 0,
       "filterBlur": 0,
       "infiniteAnimation": 0
@@ -58,7 +51,7 @@
       "infiniteAnimation": 0
     },
     "app/components/studio/StudioFeaturedH2.tsx": {
-      "willChange": 7,
+      "willChange": 1,
       "mask": 0,
       "backdrop": 0,
       "filterBlur": 0,

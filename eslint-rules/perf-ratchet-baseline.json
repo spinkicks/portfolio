@@ -71,12 +71,6 @@
     "layoutRead": 0,
     "hotLayoutRead": 0
   },
-  "app/components/studio/StudioArchiveM3.tsx": {
-    "raf": 2,
-    "scrollListener": 1,
-    "layoutRead": 6,
-    "hotLayoutRead": 0
-  },
   "app/components/studio/StudioExperienceP3.tsx": {
     "raf": 2,
     "scrollListener": 0,
@@ -84,9 +78,9 @@
     "hotLayoutRead": 0
   },
   "app/components/studio/StudioFeaturedH2.tsx": {
-    "raf": 7,
+    "raf": 5,
     "scrollListener": 1,
-    "layoutRead": 10,
+    "layoutRead": 4,
     "hotLayoutRead": 0
   },
   "app/components/studio/StudioGalleryBackdrop.tsx": {
@@ -117,6 +111,18 @@
     "raf": 3,
     "scrollListener": 0,
     "layoutRead": 0,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/featuredH2/DitherHelixCarousel.tsx": {
+    "raf": 4,
+    "scrollListener": 0,
+    "layoutRead": 8,
+    "hotLayoutRead": 0
+  },
+  "app/components/studio/featuredH2/ProjectZoomShowcase.tsx": {
+    "raf": 2,
+    "scrollListener": 0,
+    "layoutRead": 1,
     "hotLayoutRead": 0
   },
   "app/components/studio/galleryBackdrop/kozoAndSkySprites.ts": {

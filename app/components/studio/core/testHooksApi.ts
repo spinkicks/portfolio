@@ -16,7 +16,7 @@ import { HOOKS, HOOKS_ACTIVE, layerNull, NULL_FILL, type TestHooks } from "./tes
 
 /** Layer IDs from `docs/perf/tasks/CONVENTIONS.md`. */
 const LAYER_IDS =
-  "hero-plates hero-clouds hero-fog hero-particles wave koi terrarium wind damper projects-sheet projects-sky gallery-sky gallery-mountains gallery-fog archive-preview experience-deck awards-arena editorial footer-ridgeline".split(
+  "hero-plates hero-clouds hero-fog hero-particles wave koi terrarium wind damper projects-sheet projects-sky gallery-sky gallery-mountains gallery-fog experience-deck awards-arena editorial footer-ridgeline".split(
     " "
   );
 

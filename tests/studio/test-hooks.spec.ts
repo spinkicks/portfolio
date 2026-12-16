@@ -554,7 +554,7 @@ function tasksOutside(s: Snapshot, prefix: string): string[] {
 }
 
 test.describe("test hooks: isolation of the remaining layers", () => {
-  for (const layer of ["archive-preview", "experience-deck"] as const) {
+  for (const layer of ["experience-deck"] as const) {
     test(`?only=${layer}: only its own loops, no context, worker or foreign task to the footer`, async ({ page }) => {
       test.setTimeout(150_000);
       await openStudio(page, `?only=${layer}&perf=headless`);
@@ -562,8 +562,7 @@ test.describe("test hooks: isolation of the remaining layers", () => {
       await waitHooks(page);
       await scrollToFooter(page);
       // Bring the layer into view and hover it, so its own loop has a reason to run.
-      const target =
-        layer === "archive-preview" ? "[data-directory-item]" : '[data-deck-card][data-deck-depth="0"]';
+      const target = '[data-deck-card][data-deck-depth="0"]';
       const el = page.locator(target).first();
       await el.scrollIntoViewIfNeeded();
       await page.waitForTimeout(800);
