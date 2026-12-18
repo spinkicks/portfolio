@@ -104,12 +104,15 @@ GEMINI_API_KEY=your_api_key_here
 ### Scripts
 
 ```bash
-npm run dev                      # Start Next.js dev server
-npm run build                    # Production build + TypeScript check
-npm run start                    # Run production build locally
-npm run lint                     # ESLint check
-npm run test:parity              # Playwright content-parity verification
-npm run benchmark:animation-lag  # Playwright animation smoothness benchmark
+npm run dev           # Start Next.js dev server
+npm run build         # Production build + TypeScript check
+npm run start         # Run production build locally
+npm run typecheck     # Standalone TypeScript check
+npm run lint          # Cached ESLint + perf ratchet check
+npm run test:unit     # Fast pure-Node unit & CSS-cost guards
+npm run perf:budget   # Bundle & asset size budget check
+npm run test:studio   # Local Studio v3 Playwright specs (desktop + phone)
+npm run test:parity   # Playwright v1/v2 content-parity verification
 ```
 
 ---

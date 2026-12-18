@@ -84,9 +84,9 @@ Everything a section needs for its first frame (worker start, shader programs, l
 Keep every Studio section restrained, tactile, and free of decorative clutter:
 
 - **Upright serifs**: Render display headings upright (`fontStyle: "normal"`) in `--font-harvey` (`DM Serif Display`) or `--font-cormorant` (`Cormorant Garamond`), paired with `--font-geist-sans` body text.
-- **Clean editorial chrome**: Present only project titles, one-line summaries, and subtle `↗` links — omit counter badges (`01/04`), `"SCROLL →"` prompts, skill/tech tag soup, and any `"More Works"` heading above `StudioArchiveM3`.
+- **Clean editorial chrome**: Present only project titles, one-line summaries, and subtle `↗` links — omit counter badges (`01/04`), `"SCROLL →"` prompts, and skill/tech tag soup.
 - **Hero (`HeroBgD02AlpineHills`)**: Keep parallax strictly vertical (`Y`-only, `tx = 0px` permanently). Omit cursor spotlight or flashlight effects across the entire site.
-- **Uncropped archive previews (`StudioArchiveM3`)**: Render floating hover screenshots at their natural aspect ratio (`max-w-[400px] max-h-[280px]`, routed through `/_next/image?w=828&q=75`).
+- **Uncropped project previews (`DitherHelixCarousel` + `ProjectZoomShowcase`)**: Render all 9 image projects at their natural uncropped aspect ratio (`/_next/image?w=1080&q=75` in the WebGL2 helix; `quality={90}` in full-screen zoom) alongside the minimal 2-column hairline grid for text-only projects.
 - **Open mineral Recognition (`AwardsThrowableMedallions`)**: Render the 3D arena borderless directly over the misty alpine backdrop — omit any enclosing frame, interaction hint, or visible bottom legend (keep only the `sr-only` list). Keep **zero gold** on all five mineral stones (alpine basalt, celadon jade, glacier slate, moss agate, river travertine; `app/components/studio/awards/mineralPalettes.ts`, matching the five `protoAwards`).
 - **Minimal links-only footer (`MonumentRidgelineFooter` + `RidgelineDitherFooter`)**: Display only `identity.name`, `identity.email`, `identity.links`, and `Back to top ↑` over the `evergreen` (`#f3f8f5`) ordered-dither ridgeline.
 - **Consistent view switchers**: Preserve the shared top-right `app/components/VersionSwitcher.tsx` in all four views (`StudioSite.tsx`, `MainSite.tsx`, `TerminalSite.tsx`, `V0Site.tsx`): a single trigger (aria-label "Switch portfolio version" while closed) that expands to `v0` (the trigger itself) plus a `v1` / `v2` / `v3` list, with the current view marked `aria-current`.
@@ -99,4 +99,4 @@ Read [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) whenever a task touches:
 - **View switching & routing**: `v3` / `v2` / `v1` / `v0` mounting, dynamic imports, and data split.
 - **Scroll geometry or color seams on `/`**: negative-margin overlap stack (`-mt-[200lvh]`, `-185lvh`), `tailHoldVh`, and exact hex handoffs (`#EBF2F7 → #F7F4EC → #FFFFFF → #f3f8f5`).
 - **Workers, GPU shaders or the loader**: the studio worker modules and main-thread shaders with today's DPR and cadence values, the pause and occlusion contracts, and the loading screen's readiness items and reveal.
-- **Module inventory or rationale**: active vs. `archive/` studio tree and Architecture Decision Records (ADRs).
+- **Module inventory or rationale**: Studio module map and Architecture Decision Records (ADRs).
