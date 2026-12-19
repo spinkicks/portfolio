@@ -10,7 +10,6 @@
     "lint": "eslint --cache --cache-strategy content",
     "test:parity": "playwright test tests/content-parity.spec.ts --workers=1",
     "perf:serve": "node tests/perf/serve.mjs",
-    "gates": "node tests/perf/gates.mjs",
     "test:studio": "playwright test -c playwright.studio.config.ts --project=studio --project=studio-phone",
     "test:unit": "playwright test -c playwright.unit.config.ts",
     "perf:budget": "node tests/guards/budget.mjs"

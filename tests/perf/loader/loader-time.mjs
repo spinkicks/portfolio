@@ -10,7 +10,7 @@
 // Env: PHONE=1 (412x915 at DPR 2.625). Each visit also prints one SUMMARY line: ready, sixty, end, end-sixty, the item that finished last, gaps after sixty.
 // Env: CDP_PORT (default 9377): the browser's debugging port. Two runs at once need different ports, or both attach to the same browser.
 // Pass "headed" as the last argument for a visible window. Closes only the Chrome it started.
-const libUrl = new URL("../scroll/lib.mjs", import.meta.url).href;
+const libUrl = new URL("./lib.mjs", import.meta.url).href;
 const headed = process.argv.includes("headed");
 const { launch, newPage, BASE, sleep } = await import(libUrl);
 import fs from "node:fs";

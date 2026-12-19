@@ -4,10 +4,30 @@
 // tree it started, by PID. Never deletes `.next`: the caller does that after
 // the server stops.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import net from "node:net";
-import { acquireUnlessHeld, release } from "./machine-lock.mjs";
-import { REPO_ROOT, NEXT_BIN, killTree } from "./process-utils.mjs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
+const NEXT_BIN = path.join(REPO_ROOT, "node_modules", "next", "dist", "bin", "next");
+
+function killTree(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  try {
+    process.kill(-pid, "SIGTERM");
+  } catch {
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {
+      // Already gone.
+    }
+  }
+}
 
 const PERF_HOST = "127.0.0.1";
 const PERF_PORT = 8433;
@@ -57,7 +77,6 @@ async function main() {
     try {
       process.on(signal, () => {
         stopChild();
-        release();
         process.exit(signal === "SIGINT" ? 130 : 143);
       });
     } catch {
@@ -73,20 +92,15 @@ async function main() {
     return 1;
   }
 
-  await acquireUnlessHeld("perf:serve");
-  try {
-    if (process.env.PERF_SERVE_SKIP_BUILD !== "1") {
-      const buildCode = await run(["build"]);
-      if (buildCode !== 0) return buildCode;
-    }
-    if (await portInUse(PERF_HOST, PERF_PORT)) {
-      console.error(`perf:serve: port ${PERF_PORT} was taken during the build; not starting.`);
-      return 1;
-    }
-    return await run(["start", "--hostname", PERF_HOST, "--port", String(PERF_PORT)]);
-  } finally {
-    release();
+  if (process.env.PERF_SERVE_SKIP_BUILD !== "1") {
+    const buildCode = await run(["build"]);
+    if (buildCode !== 0) return buildCode;
   }
+  if (await portInUse(PERF_HOST, PERF_PORT)) {
+    console.error(`perf:serve: port ${PERF_PORT} was taken during the build; not starting.`);
+    return 1;
+  }
+  return await run(["start", "--hostname", PERF_HOST, "--port", String(PERF_PORT)]);
 }
 
 main().then(

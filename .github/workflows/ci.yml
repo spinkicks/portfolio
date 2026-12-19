@@ -44,14 +44,13 @@ jobs:
 
       # Run lint, pure-Node unit guards, and production build (which runs TypeScript against
       # tsconfig.json + generated .next/types) concurrently after a single `npm ci`.
-      # The machine-lock tests time competing local processes so they stay off shared runners.
       - name: Lint, Unit guards, and Build (parallel)
         shell: bash
         run: |
           set +e
           npm run lint > /tmp/ci-lint.log 2>&1 &
           PID_LINT=$!
-          npm run test:unit -- --grep-invert "machine lock" > /tmp/ci-unit.log 2>&1 &
+          npm run test:unit > /tmp/ci-unit.log 2>&1 &
           PID_UNIT=$!
           npm run build > /tmp/ci-build.log 2>&1 &
           PID_BUILD=$!

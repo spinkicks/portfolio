@@ -1,8 +1,6 @@
 # Portfolio Architecture Reference
 
-Performance work follows `PERFORMANCE_MASTER_PLAN.md`; see 'Performance plan precedence' in `AGENTS.md`. P6-04 rewrites this file around the shared runtime.
-
-Technical map for the repository root, checked against the code on 2026-12-16. For agent rules, shell conventions, and hard invariants, see [`AGENTS.md`](../AGENTS.md). DPR and cadence values in §3 describe the code today; they are not rules (master-plan Rule R8). Citations name the function, constant or ref that holds a thing, not a line number. What changed and why: first table of [`docs/perf/RUNLOG.md`](perf/RUNLOG.md).
+Technical map for the repository root, checked against the code on 2026-12-18. For agent rules, shell conventions, and hard invariants, see [`AGENTS.md`](../AGENTS.md). DPR and cadence values in §3 describe the code today; they are reductions to lift as headroom is proven (decision D6). Citations name the function, constant or ref that holds a thing, not a line number. What changed and why: first table of [`docs/perf/RUNLOG.md`](perf/RUNLOG.md).
 
 ## 1. Portfolio Views & Switcher Conventions
 
@@ -176,8 +174,8 @@ app/
         ├── ridgeline/alpineFooterEngine.ts # WebGL2 Cloud-Eye Bayer shader, lettering baker, asset preloader & software 2D renderer
         ├── ridgeline/alpineEyeKinematics.ts # Zero-DOM ocular spring gaze, blink, pupil & intermittent glitch physics
 .github/workflows/ci.yml                    # CI gate
-tests/                                      # Top level: v1/v2 specs; studio/ (Studio v3 specs, playwright.studio.config.ts); unit/ (`npm run test:unit`);
-                                            #   guards/ (size budget); perf/ (test server, machine lock, scroll and loader scripts); support/
+tests/                                      # content-parity.spec.ts (v1/v2); studio/ (smoke + loader specs, playwright.studio.config.ts); unit/ (`npm run test:unit`);
+                                            #   guards/ (size budget); perf/ (serve.mjs, loader/loader-time.mjs); support/
 tools/                                      # Offline asset generators (face-particles.py, depth.py, split-layers.py, loader-pictures.mjs)
 ```
 

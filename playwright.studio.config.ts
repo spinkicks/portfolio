@@ -43,9 +43,7 @@ export default defineConfig({
   webServer: {
     command: "npm run perf:serve",
     url: BASE_URL,
-    // Under `npm run gates` the server is already running (started by gates.mjs,
-    // which holds the machine lock), so it is always reused there.
-    reuseExistingServer: !process.env.CI || process.env.PORTFOLIO_MACHINE_LOCK_HELD === "1",
+    reuseExistingServer: !process.env.CI,
     // `perf:serve` runs a production build first, which takes minutes.
     timeout: 600_000,
   },
